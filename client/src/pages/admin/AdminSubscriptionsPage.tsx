@@ -17,6 +17,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Select } from '../../components/ui/Input';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { ReceiptPreviewModal } from '../../components/receipts/ReceiptPreviewModal';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import type { ReceiptDocumentInput } from '../../lib/receiptGenerator';
@@ -62,6 +63,7 @@ export function AdminSubscriptionsPage() {
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [receiptModal, setReceiptModal] = useState<ReceiptDocumentInput | null>(null);
+  const subsPage = useVisiblePagination(subscriptions, `${statusFilter}|${cycleFilter}|${search}`);
 
   function openSubscriptionReceipt(sub: SubscriptionRow) {
     const statusLabel =
@@ -270,7 +272,7 @@ export function AdminSubscriptionsPage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {subscriptions.map((sub) => {
+          {subsPage.visibleItems.map((sub) => {
             const pct =
               sub.granted_sessions > 0
                 ? Math.min(100, Math.round((sub.completed_sessions / sub.granted_sessions) * 100))
@@ -427,6 +429,13 @@ export function AdminSubscriptionsPage() {
               </Card>
             );
           })}
+          <LoadMoreFooter
+            visibleCount={subsPage.visibleCount}
+            totalCount={subsPage.totalCount}
+            onShowMore={subsPage.showMore}
+            onShowAll={subsPage.showAll}
+            itemLabel="assinaturas"
+          />
         </div>
       )}
 

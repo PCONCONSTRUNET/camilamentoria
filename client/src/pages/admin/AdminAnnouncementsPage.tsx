@@ -3,6 +3,7 @@ import { Megaphone, Trash2 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/Input';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { apiFetch, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -20,6 +21,7 @@ export function AdminAnnouncementsPage() {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [saving, setSaving] = useState(false);
+  const announcementsPage = useVisiblePagination(list);
 
   async function load() {
     const res = await apiFetch<{ announcements: AnnouncementRow[] }>('/api/admin/announcements');
@@ -63,7 +65,7 @@ export function AdminAnnouncementsPage() {
       </Card>
 
       <div className="space-y-2.5">
-        {list.map((item) => (
+        {announcementsPage.visibleItems.map((item) => (
           <Card key={item.id} padding="sm" className="flex items-start justify-between gap-3">
             <div>
               <p className="text-sm font-semibold">{item.title}</p>
@@ -82,6 +84,13 @@ export function AdminAnnouncementsPage() {
             </Button>
           </Card>
         ))}
+        <LoadMoreFooter
+          visibleCount={announcementsPage.visibleCount}
+          totalCount={announcementsPage.totalCount}
+          onShowMore={announcementsPage.showMore}
+          onShowAll={announcementsPage.showAll}
+          itemLabel="avisos"
+        />
       </div>
     </div>
   );

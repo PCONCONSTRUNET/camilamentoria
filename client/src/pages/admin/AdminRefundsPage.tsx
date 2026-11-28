@@ -12,6 +12,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import {
   apiFetch,
   ApiError,
@@ -58,6 +59,7 @@ export function AdminRefundsPage() {
   const [counts, setCounts] = useState({ pending: 0, approved: 0, rejected: 0 });
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [loading, setLoading] = useState(true);
+  const refundsPage = useVisiblePagination(requests, filter);
 
   const [selected, setSelected] = useState<RefundRequestRow | null>(null);
   const [decisionMode, setDecisionMode] = useState<'approve' | 'reject' | null>(null);
@@ -203,7 +205,7 @@ export function AdminRefundsPage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {requests.map((rr) => {
+          {refundsPage.visibleItems.map((rr) => {
             const badge = STATUS_BADGE[rr.status];
             return (
               <Card key={rr.id} className="space-y-3">
@@ -270,6 +272,13 @@ export function AdminRefundsPage() {
               </Card>
             );
           })}
+          <LoadMoreFooter
+            visibleCount={refundsPage.visibleCount}
+            totalCount={refundsPage.totalCount}
+            onShowMore={refundsPage.showMore}
+            onShowAll={refundsPage.showAll}
+            itemLabel="solicitações"
+          />
         </div>
       )}
 

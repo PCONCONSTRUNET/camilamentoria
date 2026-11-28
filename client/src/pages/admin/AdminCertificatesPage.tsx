@@ -17,6 +17,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { CertificatePreviewModal } from '../../components/certificates/CertificatePreviewModal';
 import {
   ClientSearchPicker,
@@ -357,6 +358,10 @@ export function AdminCertificatesPage() {
     [certificates, pageSearch],
   );
 
+  const mentorCertsPage = useVisiblePagination(mentorCerts, activeTab);
+  const clientProgressPage = useVisiblePagination(filteredClients, `${activeTab}|${pageSearch}`);
+  const issuedCertsPage = useVisiblePagination(filteredCertificates, `${activeTab}|${pageSearch}`);
+
   return (
     <div className="space-y-5 animate-fade-slide">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -424,8 +429,9 @@ export function AdminCertificatesPage() {
               </p>
             </Card>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {mentorCerts.map((cert) => {
+            <>
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {mentorCertsPage.visibleItems.map((cert) => {
                 const isPdf =
                   cert.mime_type === 'application/pdf' ||
                   cert.file_url.toLowerCase().endsWith('.pdf');
@@ -502,7 +508,15 @@ export function AdminCertificatesPage() {
                   </Card>
                 );
               })}
-            </div>
+              </div>
+              <LoadMoreFooter
+                visibleCount={mentorCertsPage.visibleCount}
+                totalCount={mentorCertsPage.totalCount}
+                onShowMore={mentorCertsPage.showMore}
+                onShowAll={mentorCertsPage.showAll}
+                itemLabel="certificados"
+              />
+            </>
           )}
         </div>
       ) : (
@@ -565,7 +579,7 @@ export function AdminCertificatesPage() {
           <p className="text-sm text-[#594E5C]">Nenhuma cliente corresponde à busca.</p>
         ) : (
           <div className="space-y-2.5">
-            {filteredClients.map((c) => {
+            {clientProgressPage.visibleItems.map((c) => {
               const pct = Math.min(100, Math.round((c.completed_sessions / requiredSessions) * 100));
               return (
                 <div
@@ -619,6 +633,13 @@ export function AdminCertificatesPage() {
                 </div>
               );
             })}
+            <LoadMoreFooter
+              visibleCount={clientProgressPage.visibleCount}
+              totalCount={clientProgressPage.totalCount}
+              onShowMore={clientProgressPage.showMore}
+              onShowAll={clientProgressPage.showAll}
+              itemLabel="clientes"
+            />
           </div>
         )}
       </Card>
@@ -637,8 +658,9 @@ export function AdminCertificatesPage() {
             </p>
           </Card>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2">
-            {filteredCertificates.map((cert) => {
+          <>
+            <div className="grid gap-3 md:grid-cols-2">
+              {issuedCertsPage.visibleItems.map((cert) => {
               const renderInput: CertificateRenderInput = {
                 participantName: cert.participant_name,
                 workloadHours: cert.workload_hours,
@@ -693,7 +715,15 @@ export function AdminCertificatesPage() {
                 </Card>
               );
             })}
-          </div>
+            </div>
+            <LoadMoreFooter
+              visibleCount={issuedCertsPage.visibleCount}
+              totalCount={issuedCertsPage.totalCount}
+              onShowMore={issuedCertsPage.showMore}
+              onShowAll={issuedCertsPage.showAll}
+              itemLabel="certificados"
+            />
+          </>
         )}
       </div>
 

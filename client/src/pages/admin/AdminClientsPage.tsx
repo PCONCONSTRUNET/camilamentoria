@@ -22,6 +22,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import {
   apiFetch,
@@ -158,6 +159,7 @@ export function AdminClientsPage() {
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const clientsPage = useVisiblePagination(clients, `${search}|${statusFilter}`);
 
   // Quick Status Inspection BottomSheet & 3-dots Action Menu
   const [inspectClient, setInspectClient] = useState<ClientRow | null>(null);
@@ -440,7 +442,7 @@ export function AdminClientsPage() {
         />
       ) : (
         <div className="space-y-3">
-          {clients.map((c) => {
+          {clientsPage.visibleItems.map((c) => {
             const st = STATUS_BADGE[c.status];
             const isBusy = actionBusyId === c.id;
             const hasPendingPayment =
@@ -631,6 +633,13 @@ export function AdminClientsPage() {
               </Card>
             );
           })}
+          <LoadMoreFooter
+            visibleCount={clientsPage.visibleCount}
+            totalCount={clientsPage.totalCount}
+            onShowMore={clientsPage.showMore}
+            onShowAll={clientsPage.showAll}
+            itemLabel="clientes"
+          />
         </div>
       )}
 

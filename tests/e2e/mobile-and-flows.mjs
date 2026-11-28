@@ -418,18 +418,50 @@ async function run() {
     await aPage.waitForSelector('text=Modo de cobrança no Checkout Público');
     await aPage.getByText('/api/webhooks/mercadopago').first().waitFor();
 
-    // Admin Notifications Tab (/studio-elo-7k9m/notificacoes)
+    // Admin Notifications Tab (/studio-elo-7k9m/notificacoes) — verify 20-item pagination + Ver mais
+    const nowSec = Date.now();
+    for (let i = 1; i <= 42; i += 1) {
+      await db.run(
+        `INSERT INTO audit_logs (id, actor_id, actor_role, action, entity_type, entity_id, summary, metadata_json, created_at)
+         VALUES (?, NULL, 'system', 'system.pagination_probe', 'system', ?, ?, '{}', ?)`,
+        `log-page-probe-${i}`,
+        `probe-${i}`,
+        `Evento de paginação #${i}`,
+        new Date(nowSec - i * 1000).toISOString(),
+      );
+    }
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/notificacoes`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Notificações do Sistema');
+    assert.equal(
+      await aPage.locator('[role="button"]:has-text("Ver detalhes")').count(),
+      20,
+      'Notifications list should initially cap at 20 items',
+    );
+    await aPage.waitForSelector('text=Exibindo 20 de');
+    await aPage.getByRole('button', { name: /Ver mais/i }).click();
+    assert.ok(
+      (await aPage.locator('[role="button"]:has-text("Ver detalhes")').count()) > 20,
+      'Clicking Ver mais should load additional notifications beyond 20',
+    );
     await aPage.locator('[role="button"]:has-text("Ver detalhes")').first().click();
     await aPage.waitForSelector('text=Detalhes da Notificação');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await aPage.getByRole('button', { name: /Marcar todas como lidas/i }).click();
     await aPage.waitForSelector('text=Todas as notificações marcadas como lidas.');
 
-    // Admin Audit Logs Detail + PDF Proof Modal (/studio-elo-7k9m/auditoria)
+    // Admin Audit Logs Detail + PDF Proof Modal (/studio-elo-7k9m/auditoria) — verify 20-item pagination
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/auditoria`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Registro de Auditoria');
+    assert.equal(
+      await aPage.locator('button:has-text("Ver detalhes / Gerar PDF")').count(),
+      20,
+      'Audit logs should initially cap at 20 items',
+    );
+    await aPage.getByRole('button', { name: /Ver todos/i }).click();
+    assert.ok(
+      (await aPage.locator('button:has-text("Ver detalhes / Gerar PDF")').count()) > 20,
+      'Clicking Ver todos should reveal all audit logs',
+    );
     await aPage.locator('button:has-text("Ver detalhes / Gerar PDF")').first().click();
     await aPage.waitForSelector('text=Comprovante de Auditoria');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();

@@ -12,6 +12,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import {
   downloadAuditReportPdf,
   downloadSingleAuditProofPdf,
@@ -55,6 +56,8 @@ export function AdminAuditLogsPage() {
         l.id.toLowerCase().includes(q),
     );
   }, [logs, search]);
+
+  const logsPage = useVisiblePagination(filteredLogs, search);
 
   async function handleExportSinglePdf(entry: AuditLogRecord) {
     setGeneratingPdf(true);
@@ -141,7 +144,7 @@ export function AdminAuditLogsPage() {
         </Card>
       ) : (
         <div className="space-y-2">
-          {filteredLogs.map((l) => (
+          {logsPage.visibleItems.map((l) => (
             <button
               key={l.id}
               type="button"
@@ -180,6 +183,13 @@ export function AdminAuditLogsPage() {
               </Card>
             </button>
           ))}
+          <LoadMoreFooter
+            visibleCount={logsPage.visibleCount}
+            totalCount={logsPage.totalCount}
+            onShowMore={logsPage.showMore}
+            onShowAll={logsPage.showAll}
+            itemLabel="registros"
+          />
         </div>
       )}
 

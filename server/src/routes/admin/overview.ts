@@ -485,7 +485,7 @@ export function createAdminOverviewRouter(getDb: () => DbClient): Router {
   router.get('/notifications', async (req, res, next) => {
     try {
       const db = getDb();
-      const limit = Math.min(150, Math.max(20, Number(req.query.limit ?? 100)));
+      const limit = Math.min(300, Math.max(20, Number(req.query.limit ?? 100)));
       const rows = await db.all<{
         id: string;
         actor_id: string | null;

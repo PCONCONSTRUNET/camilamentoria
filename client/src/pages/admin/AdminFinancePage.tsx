@@ -22,6 +22,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { ReceiptPreviewModal } from '../../components/receipts/ReceiptPreviewModal';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import type { ReceiptDocumentInput } from '../../lib/receiptGenerator';
@@ -134,6 +135,10 @@ export function AdminFinancePage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [showCustomDates, setShowCustomDates] = useState(false);
+  const paymentsPage = useVisiblePagination(
+    payments,
+    `${statusFilter}|${gatewayFilter}|${search}|${from}|${to}`,
+  );
 
   // Manual payment modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -697,7 +702,8 @@ export function AdminFinancePage() {
             </p>
           </Card>
         ) : (
-          payments.map((p) => {
+          <>
+            {paymentsPage.visibleItems.map((p) => {
             const st = STATUS_META[p.status];
             return (
               <button
@@ -743,7 +749,15 @@ export function AdminFinancePage() {
                 </Card>
               </button>
             );
-          })
+            })}
+            <LoadMoreFooter
+              visibleCount={paymentsPage.visibleCount}
+              totalCount={paymentsPage.totalCount}
+              onShowMore={paymentsPage.showMore}
+              onShowAll={paymentsPage.showAll}
+              itemLabel="pagamentos"
+            />
+          </>
         )}
       </div>
 

@@ -16,6 +16,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import {
   apiFetch,
   ApiError,
@@ -125,6 +126,8 @@ export function AdminProductsPage() {
     if (statusFilter === 'visible') return products.filter((p) => p.status !== 'archived');
     return products.filter((p) => p.status === statusFilter);
   }, [products, statusFilter]);
+
+  const productsPage = useVisiblePagination(filteredProducts, statusFilter);
 
   function handleCycleChange(nextCycle: BillingCycle) {
     setBillingCycle(nextCycle);
@@ -373,8 +376,9 @@ export function AdminProductsPage() {
           <p className="text-sm text-[#665B69]">Nenhum pacote encontrado neste filtro.</p>
         </Card>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {filteredProducts.map((p) => {
+        <>
+          <div className="grid gap-3 md:grid-cols-2">
+            {productsPage.visibleItems.map((p) => {
             const cycle = p.billing_cycle ?? 'avulsa';
             const format = p.mentorship_format === 'grupo' ? 'individual' : (p.mentorship_format ?? 'hibrida');
             const isContentOnly = format === 'conteudo' || p.individual_mentorships_count === 0;
@@ -480,7 +484,15 @@ export function AdminProductsPage() {
               </Card>
             );
           })}
-        </div>
+          </div>
+          <LoadMoreFooter
+            visibleCount={productsPage.visibleCount}
+            totalCount={productsPage.totalCount}
+            onShowMore={productsPage.showMore}
+            onShowAll={productsPage.showAll}
+            itemLabel="pacotes"
+          />
+        </>
       )}
 
       {/* Create / Edit BottomSheet */}

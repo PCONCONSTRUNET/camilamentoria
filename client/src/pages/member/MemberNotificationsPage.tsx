@@ -4,6 +4,7 @@ import { Bell, Check, CheckCheck } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -23,6 +24,7 @@ export function MemberNotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [markingAll, setMarkingAll] = useState(false);
+  const notifsPage = useVisiblePagination(items);
 
   async function load() {
     try {
@@ -92,7 +94,7 @@ export function MemberNotificationsPage() {
         />
       ) : (
         <div className="space-y-2.5">
-          {items.map((n) => (
+          {notifsPage.visibleItems.map((n) => (
             <Card
               key={n.id}
               padding="sm"
@@ -123,6 +125,13 @@ export function MemberNotificationsPage() {
               </p>
             </Card>
           ))}
+          <LoadMoreFooter
+            visibleCount={notifsPage.visibleCount}
+            totalCount={notifsPage.totalCount}
+            onShowMore={notifsPage.showMore}
+            onShowAll={notifsPage.showAll}
+            itemLabel="notificações"
+          />
         </div>
       )}
     </div>

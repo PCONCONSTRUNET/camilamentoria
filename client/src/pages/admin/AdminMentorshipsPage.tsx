@@ -23,6 +23,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { ChannelBrandIcon, GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import { ClientSearchPicker } from '../../components/admin/ClientSearchPicker';
 import {
@@ -464,8 +465,19 @@ export function AdminMentorshipsPage() {
     return groups;
   }
 
-  const calendarGroupedDays = useMemo(() => groupMentorshipsByDay(calendarList), [calendarList]);
-  const filteredGroupedDays = useMemo(() => groupMentorshipsByDay(filteredList), [filteredList]);
+  const calendarPage = useVisiblePagination(calendarList, `${agendaView}|${selectedDate}`);
+  const filteredPage = useVisiblePagination(
+    filteredList,
+    `${agendaView}|${statusFilter}|${channelFilter}|${cycleFilter}|${periodFilter}|${search}`,
+  );
+  const calendarGroupedDays = useMemo(
+    () => groupMentorshipsByDay(calendarPage.visibleItems),
+    [calendarPage.visibleItems],
+  );
+  const filteredGroupedDays = useMemo(
+    () => groupMentorshipsByDay(filteredPage.visibleItems),
+    [filteredPage.visibleItems],
+  );
 
   // KPI metrics
   const kpis = useMemo(() => {
@@ -914,7 +926,16 @@ export function AdminMentorshipsPage() {
                 </div>
               </Card>
             ) : (
-              renderSessionGroups(calendarGroupedDays)
+              <div className="space-y-4">
+                {renderSessionGroups(calendarGroupedDays)}
+                <LoadMoreFooter
+                  visibleCount={calendarPage.visibleCount}
+                  totalCount={calendarPage.totalCount}
+                  onShowMore={calendarPage.showMore}
+                  onShowAll={calendarPage.showAll}
+                  itemLabel="sessões"
+                />
+              </div>
             )}
           </div>
         </div>
@@ -1024,7 +1045,16 @@ export function AdminMentorshipsPage() {
               </Button>
             </Card>
           ) : (
-            renderSessionGroups(filteredGroupedDays)
+            <div className="space-y-4">
+              {renderSessionGroups(filteredGroupedDays)}
+              <LoadMoreFooter
+                visibleCount={filteredPage.visibleCount}
+                totalCount={filteredPage.totalCount}
+                onShowMore={filteredPage.showMore}
+                onShowAll={filteredPage.showAll}
+                itemLabel="sessões"
+              />
+            </div>
           )}
         </div>
       )}

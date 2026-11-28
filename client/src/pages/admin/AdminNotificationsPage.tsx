@@ -15,6 +15,7 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import {
   apiFetch,
   ApiError,
@@ -136,7 +137,7 @@ export function AdminNotificationsPage() {
       const res = await apiFetch<{
         notifications: AdminNotificationRow[];
         unreadCount: number;
-      }>('/api/admin/notifications?limit=120');
+      }>('/api/admin/notifications?limit=300');
       setNotifications(res.notifications);
       setUnreadCount(res.unreadCount);
       broadcastUnreadCount(res.unreadCount);
@@ -222,6 +223,8 @@ export function AdminNotificationsPage() {
     return notifications.filter((n) => n.tone === filterTone);
   }, [notifications, filterTone]);
 
+  const notifsPage = useVisiblePagination(filtered, filterTone);
+
   let parsedMeta: Record<string, unknown> = {};
   if (selected?.metadata_json) {
     try {
@@ -297,7 +300,7 @@ export function AdminNotificationsPage() {
         </Card>
       ) : (
         <div className="space-y-2.5">
-          {filtered.map((item) => {
+          {notifsPage.visibleItems.map((item) => {
             const meta = TONE_STYLES[item.tone];
             const Icon = meta.Icon;
             return (
@@ -365,6 +368,13 @@ export function AdminNotificationsPage() {
               </div>
             );
           })}
+          <LoadMoreFooter
+            visibleCount={notifsPage.visibleCount}
+            totalCount={notifsPage.totalCount}
+            onShowMore={notifsPage.showMore}
+            onShowAll={notifsPage.showAll}
+            itemLabel="notificações"
+          />
         </div>
       )}
 
