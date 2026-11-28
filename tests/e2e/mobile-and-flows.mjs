@@ -373,7 +373,7 @@ async function run() {
 
     // Certificate Generator Flow (/admin/certificados) + Search by CPF/name/phone/email
     await aPage.goto(`${baseUrl}/admin/certificados`, { waitUntil: 'networkidle' });
-    await aPage.waitForSelector('text=Gerador de Certificados — Mentoria ELO');
+    await aPage.waitForSelector('h1:has-text("Certificados")');
     await aPage.getByRole('button', { name: /^Emitir certificado$/i }).first().click();
     await aPage
       .locator('[role="dialog"] input[type="search"]')

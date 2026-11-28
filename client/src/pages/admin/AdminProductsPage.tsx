@@ -29,6 +29,7 @@ import {
   type BillingCycle,
   type MentorshipFormat,
 } from '../../lib/api';
+import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
 
 interface ProductRow {
@@ -235,14 +236,19 @@ export function AdminProductsPage() {
   async function handleCoverUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const fd = new FormData();
-    fd.append('file', file);
-    const res = await apiFetch<{ url: string }>('/api/admin/upload-cover', {
-      method: 'POST',
-      body: fd,
-    });
-    setCoverImageUrl(res.url);
-    showToast('Imagem de capa enviada.', 'success');
+    try {
+      const res = await uploadFileSmart({
+        file,
+        scope: 'cover',
+        presignEndpoint: '/api/admin/uploads/presign',
+        fallbackEndpoint: '/api/admin/upload-cover',
+        fallbackFieldName: 'file',
+      });
+      if (res.url) setCoverImageUrl(res.url);
+      showToast('Imagem de capa enviada.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao enviar capa.', 'error');
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {

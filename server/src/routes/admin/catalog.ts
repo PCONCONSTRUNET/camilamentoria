@@ -6,6 +6,14 @@ import { nowIso } from '../../utils/timezone.js';
 import { uploadLessonMedia, uploadPublicImage } from '../../utils/uploads.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { notifyUsers } from '../../services/notifications/NotificationService.js';
+import { createPresignedUpload, type UploadScope } from '../../services/storage/R2StorageService.js';
+
+const presignSchema = z.object({
+  scope: z.enum(['cover', 'logo', 'mentor-photo', 'mentor-cert', 'intro-video', 'lesson-media', 'generated-pdf']),
+  filename: z.string().min(1).max(240),
+  contentType: z.string().min(1).max(160),
+  fileSize: z.number().int().positive().optional(),
+});
 
 function slugify(value: string): string {
   return value
@@ -79,6 +87,25 @@ const reorderSchema = z.object({
 
 export function createAdminCatalogRouter(getDb: () => DbClient): Router {
   const router = Router();
+
+  router.post('/uploads/presign', async (req, res, next) => {
+    try {
+      const parsed = presignSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Parâmetros de upload inválidos.' });
+        return;
+      }
+      const result = await createPresignedUpload({
+        scope: parsed.data.scope as UploadScope,
+        filename: parsed.data.filename,
+        contentType: parsed.data.contentType,
+        fileSize: parsed.data.fileSize,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.post('/upload-cover', uploadPublicImage.single('file'), (req, res) => {
     if (!req.file) {

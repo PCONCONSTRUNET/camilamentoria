@@ -68,4 +68,14 @@ export const env = {
   livekitUrl: process.env.LIVEKIT_URL ?? '',
   livekitApiKey: process.env.LIVEKIT_API_KEY ?? '',
   livekitApiSecret: process.env.LIVEKIT_API_SECRET ?? '',
+
+  // Cloudflare R2 Object Storage
+  r2AccountId: (process.env.R2_ACCOUNT_ID ?? '035bd9883c0e81fccfb11fa57143752a').trim(),
+  r2AccessKeyId: (process.env.R2_ACCESS_KEY_ID ?? '').trim(),
+  r2SecretAccessKey: (process.env.R2_SECRET_ACCESS_KEY ?? '').trim(),
+  r2PublicBucket: (process.env.R2_PUBLIC_BUCKET ?? 'camila-mentoria-public').trim(),
+  r2PrivateBucket: (process.env.R2_PRIVATE_BUCKET ?? 'camila-mentoria-private').trim(),
+  r2PublicUrl: (process.env.R2_PUBLIC_URL ?? 'https://pub-d8a1670e07b54525873bc529f12f30a9.r2.dev')
+    .trim()
+    .replace(/\/+$/, ''),
 };

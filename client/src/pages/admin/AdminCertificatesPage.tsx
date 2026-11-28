@@ -28,6 +28,7 @@ import {
   renderCertificateDataUrl,
   type CertificateRenderInput,
 } from '../../lib/certificateGenerator';
+import { uploadFileSmart } from '../../lib/r2Upload';
 import {
   apiFetch,
   ApiError,
@@ -177,17 +178,18 @@ export function AdminCertificatesPage() {
     if (!file) return;
     setMcUploading(true);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await apiFetch<{ url: string; mimeType: string }>(
-        '/api/admin/mentor-certificates/upload',
-        { method: 'POST', body: fd },
-      );
-      setMcFileUrl(res.url);
+      const res = await uploadFileSmart({
+        file,
+        scope: 'mentor-cert',
+        presignEndpoint: '/api/admin/uploads/presign',
+        fallbackEndpoint: '/api/admin/mentor-certificates/upload',
+        fallbackFieldName: 'file',
+      });
+      if (res.url) setMcFileUrl(res.url);
       setMcMimeType(res.mimeType);
       showToast('Arquivo enviado!', 'success');
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Erro ao enviar arquivo.', 'error');
+      showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro ao enviar arquivo.'), 'error');
     } finally {
       setMcUploading(false);
       e.target.value = '';

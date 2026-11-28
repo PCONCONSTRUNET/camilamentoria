@@ -5,6 +5,11 @@ import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
 import { canMemberAccessLesson } from '../services/access/AccessService.js';
+import {
+  createPresignedDownloadUrl,
+  isR2Configured,
+  isR2StorageRef,
+} from '../services/storage/R2StorageService.js';
 
 export function createMediaRouter(getDb: () => DbClient): Router {
   const router = Router();
@@ -37,6 +42,19 @@ export function createMediaRouter(getDb: () => DbClient): Router {
         }
       }
 
+      // Cloudflare R2 protected object -> issue short-lived signed URL and redirect
+      if (isR2StorageRef(lesson.storage_filename)) {
+        if (!isR2Configured()) {
+          res.status(503).json({ error: 'Armazenamento Cloudflare R2 não configurado.' });
+          return;
+        }
+        res.setHeader('Cache-Control', 'private, no-store');
+        const signedUrl = await createPresignedDownloadUrl(lesson.storage_filename, 7200);
+        res.redirect(302, signedUrl);
+        return;
+      }
+
+      // Legacy local filesystem fallback (dev / tests)
       const safeFile = path.basename(lesson.storage_filename);
       const fullPath = path.join(env.uploadsDir, 'protected', safeFile);
       if (!fs.existsSync(fullPath)) {

@@ -659,3 +659,75 @@ test('7-day legal refund flow (within 7 days succeeds & revokes on admin approva
     await db.close();
   }
 });
+
+test('Cloudflare R2 presigned upload + private signed lesson URL separation', async () => {
+  const { createPresignedUpload, createPresignedDownloadUrl, isR2StorageRef } = await import(
+    '../src/services/storage/R2StorageService.js'
+  );
+
+  const prevAcc = env.r2AccountId;
+  const prevKey = env.r2AccessKeyId;
+  const prevSec = env.r2SecretAccessKey;
+  const prevPubUrl = env.r2PublicUrl;
+
+  try {
+    // 1. Without R2 credentials -> graceful local mode fallback
+    env.r2AccessKeyId = '';
+    env.r2SecretAccessKey = '';
+    const localRes = await createPresignedUpload({
+      scope: 'cover',
+      filename: 'capa.webp',
+      contentType: 'image/webp',
+      fileSize: 1024,
+    });
+    assert.equal(localRes.mode, 'local');
+
+    // 2. With R2 credentials -> public scopes get r2.dev URL, private scopes get r2: ref + signed URL
+    env.r2AccountId = '035bd9883c0e81fccfb11fa57143752a';
+    env.r2AccessKeyId = 'test-access-key-id';
+    env.r2SecretAccessKey = 'test-secret-access-key';
+    env.r2PublicUrl = 'https://pub-d8a1670e07b54525873bc529f12f30a9.r2.dev';
+
+    const publicRes = await createPresignedUpload({
+      scope: 'cover',
+      filename: 'capa.webp',
+      contentType: 'image/webp',
+      fileSize: 2048,
+    });
+    assert.equal(publicRes.mode, 'r2');
+    assert.ok(publicRes.uploadUrl.includes('camila-mentoria-public'));
+    assert.ok(publicRes.publicUrl?.startsWith('https://pub-d8a1670e07b54525873bc529f12f30a9.r2.dev/covers/'));
+    assert.equal(publicRes.storageFilename, null);
+
+    const privateRes = await createPresignedUpload({
+      scope: 'lesson-media',
+      filename: 'aula-hipnose.mp4',
+      contentType: 'video/mp4',
+      fileSize: 1024 * 1024,
+    });
+    assert.equal(privateRes.mode, 'r2');
+    assert.ok(privateRes.uploadUrl.includes('camila-mentoria-private'));
+    assert.equal(privateRes.publicUrl, null);
+    assert.ok(isR2StorageRef(privateRes.storageFilename));
+
+    const signedGet = await createPresignedDownloadUrl(privateRes.storageFilename!);
+    assert.ok(signedGet.includes('camila-mentoria-private'));
+    assert.ok(signedGet.includes('X-Amz-Signature'));
+
+    // 3. Invalid MIME rejected
+    await assert.rejects(
+      () =>
+        createPresignedUpload({
+          scope: 'cover',
+          filename: 'malicious.exe',
+          contentType: 'application/x-msdownload',
+        }),
+      /Tipo de arquivo não permitido/,
+    );
+  } finally {
+    env.r2AccountId = prevAcc;
+    env.r2AccessKeyId = prevKey;
+    env.r2SecretAccessKey = prevSec;
+    env.r2PublicUrl = prevPubUrl;
+  }
+});

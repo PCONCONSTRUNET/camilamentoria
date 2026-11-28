@@ -29,6 +29,7 @@ import { BottomSheet } from '../../components/ui/BottomSheet';
 import { GoogleMeetIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
 import { apiFetch, ApiError, formatDateTimeSp, type TestimonialItem } from '../../lib/api';
+import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
 import { useConfig } from '../../context/ConfigContext';
 
@@ -264,17 +265,20 @@ export function AdminSettingsPage() {
     if (!file) return;
     setUploadingVideo(true);
     try {
-      const fd = new FormData();
-      fd.append('video', file);
-      const res = await apiFetch<{ url: string }>('/api/admin/settings/intro-video', {
-        method: 'POST',
-        body: fd,
+      const res = await uploadFileSmart({
+        file,
+        scope: 'intro-video',
+        presignEndpoint: '/api/admin/uploads/presign',
+        fallbackEndpoint: '/api/admin/settings/intro-video',
+        fallbackFieldName: 'video',
+        confirmEndpoint: '/api/admin/settings/intro-video',
+        confirmPayloadKey: 'url',
       });
-      setIntroVideoUrl(res.url);
+      if (res.url) setIntroVideoUrl(res.url);
       await refreshConfig();
       showToast('Vídeo de apresentação enviado com sucesso!', 'success');
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Erro ao enviar vídeo.', 'error');
+      showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro ao enviar vídeo.'), 'error');
     } finally {
       setUploadingVideo(false);
     }
@@ -285,17 +289,20 @@ export function AdminSettingsPage() {
     if (!file) return;
     setUploadingMentorPhoto(true);
     try {
-      const fd = new FormData();
-      fd.append('photo', file);
-      const res = await apiFetch<{ url: string }>('/api/admin/settings/mentor-photo', {
-        method: 'POST',
-        body: fd,
+      const res = await uploadFileSmart({
+        file,
+        scope: 'mentor-photo',
+        presignEndpoint: '/api/admin/uploads/presign',
+        fallbackEndpoint: '/api/admin/settings/mentor-photo',
+        fallbackFieldName: 'photo',
+        confirmEndpoint: '/api/admin/settings/mentor-photo',
+        confirmPayloadKey: 'url',
       });
-      setMentorPhotoUrl(res.url);
+      if (res.url) setMentorPhotoUrl(res.url);
       await refreshConfig();
       showToast('Foto da mentora atualizada!', 'success');
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Erro ao enviar foto.', 'error');
+      showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro ao enviar foto.'), 'error');
     } finally {
       setUploadingMentorPhoto(false);
       e.target.value = '';

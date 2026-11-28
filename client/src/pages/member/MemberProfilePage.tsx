@@ -33,6 +33,7 @@ import {
   formatPhoneBrMask,
   urlBase64ToUint8Array,
 } from '../../lib/api';
+import { uploadFileSmart } from '../../lib/r2Upload';
 import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
@@ -188,20 +189,25 @@ export function MemberProfilePage() {
   async function handleAvatarChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const fd = new FormData();
-    fd.append('avatar', file);
     try {
-      const res = await apiFetch<{ avatarUrl: string }>('/api/member/profile/avatar', {
-        method: 'POST',
-        body: fd,
+      const res = await uploadFileSmart({
+        file,
+        scope: 'avatar',
+        presignEndpoint: '/api/member/uploads/presign',
+        fallbackEndpoint: '/api/member/profile/avatar',
+        fallbackFieldName: 'avatar',
+        confirmEndpoint: '/api/member/profile/avatar',
+        confirmPayloadKey: 'avatarUrl',
       });
-      setProfile((prev) =>
-        prev ? { ...prev, user: { ...prev.user, avatarUrl: res.avatarUrl } } : prev,
-      );
+      if (res.url) {
+        setProfile((prev) =>
+          prev ? { ...prev, user: { ...prev.user, avatarUrl: res.url } } : prev,
+        );
+      }
       await refreshUser();
       showToast('Foto de perfil atualizada.', 'success');
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Erro ao enviar foto.', 'error');
+      showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro ao enviar foto.'), 'error');
     }
   }
 

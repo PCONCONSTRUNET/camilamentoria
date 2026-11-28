@@ -11,6 +11,7 @@ import { recordAuditLog } from '../services/audit.js';
 import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { uploadPublicImage } from '../utils/uploads.js';
+import { createPresignedUpload } from '../services/storage/R2StorageService.js';
 
 const REFUND_WINDOW_DAYS = 7;
 
@@ -840,14 +841,47 @@ export function createMemberRouter(getDb: () => DbClient): Router {
     }
   });
 
+  router.post('/uploads/presign', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        scope: z.literal('avatar'),
+        filename: z.string().min(1).max(240),
+        contentType: z.string().min(1).max(160),
+        fileSize: z.number().int().positive().optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Parâmetros de upload inválidos.' });
+        return;
+      }
+      const result = await createPresignedUpload({
+        scope: 'avatar',
+        filename: parsed.data.filename,
+        contentType: parsed.data.contentType,
+        fileSize: parsed.data.fileSize,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/profile/avatar', uploadPublicImage.single('avatar'), async (req, res, next) => {
     try {
-      if (!req.file) {
+      const directUrl =
+        typeof (req.body as { avatarUrl?: unknown })?.avatarUrl === 'string'
+          ? (req.body as { avatarUrl: string }).avatarUrl.trim()
+          : '';
+      let avatarUrl = '';
+      if (req.file) {
+        avatarUrl = `/uploads/public/${req.file.filename}`;
+      } else if (/^(https:\/\/|\/uploads\/)/i.test(directUrl)) {
+        avatarUrl = directUrl;
+      } else {
         res.status(400).json({ error: 'Envie uma imagem válida.' });
         return;
       }
 
-      const avatarUrl = `/uploads/public/${req.file.filename}`;
       const db = getDb();
       await db.run(
         'UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ?',

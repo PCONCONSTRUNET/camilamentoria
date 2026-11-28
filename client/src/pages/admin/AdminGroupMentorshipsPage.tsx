@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { apiFetch, ApiError, formatDateTimeSp, toSpInputDateAndTime } from '../../lib/api';
+import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
 
 interface GroupRow {
@@ -223,10 +224,18 @@ export function AdminGroupMentorshipsPage() {
               onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
-                const fd = new FormData();
-                fd.append('file', file);
-                const res = await apiFetch<{ url: string }>('/api/admin/upload-cover', { method: 'POST', body: fd });
-                setCoverImageUrl(res.url);
+                try {
+                  const res = await uploadFileSmart({
+                    file,
+                    scope: 'cover',
+                    presignEndpoint: '/api/admin/uploads/presign',
+                    fallbackEndpoint: '/api/admin/upload-cover',
+                    fallbackFieldName: 'file',
+                  });
+                  if (res.url) setCoverImageUrl(res.url);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Erro ao enviar capa.', 'error');
+                }
               }}
               className="text-xs"
             />

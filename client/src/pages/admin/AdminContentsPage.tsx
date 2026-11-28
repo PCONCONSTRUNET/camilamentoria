@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { apiFetch, ApiError } from '../../lib/api';
+import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
 
 interface LessonRow {
@@ -183,17 +184,18 @@ export function AdminContentsPage() {
     if (!file) return;
     setUploadingMedia(true);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await apiFetch<{ storageFilename: string; mimeType: string }>(
-        '/api/admin/upload-lesson-media',
-        { method: 'POST', body: fd },
-      );
+      const res = await uploadFileSmart({
+        file,
+        scope: 'lesson-media',
+        presignEndpoint: '/api/admin/uploads/presign',
+        fallbackEndpoint: '/api/admin/upload-lesson-media',
+        fallbackFieldName: 'file',
+      });
       setLStorageFile(res.storageFilename);
       setLMime(res.mimeType);
       showToast('Arquivo protegido enviado.', 'success');
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Erro no upload.', 'error');
+      showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro no upload.'), 'error');
     } finally {
       setUploadingMedia(false);
     }
@@ -360,10 +362,18 @@ export function AdminContentsPage() {
               onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
-                const fd = new FormData();
-                fd.append('file', file);
-                const res = await apiFetch<{ url: string }>('/api/admin/upload-cover', { method: 'POST', body: fd });
-                setModCover(res.url);
+                try {
+                  const res = await uploadFileSmart({
+                    file,
+                    scope: 'cover',
+                    presignEndpoint: '/api/admin/uploads/presign',
+                    fallbackEndpoint: '/api/admin/upload-cover',
+                    fallbackFieldName: 'file',
+                  });
+                  if (res.url) setModCover(res.url);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Erro ao enviar capa.', 'error');
+                }
               }}
               className="text-xs"
             />

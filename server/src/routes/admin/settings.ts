@@ -234,11 +234,19 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
 
   router.post('/settings/mentor-photo', uploadPublicImage.single('photo'), async (req, res, next) => {
     try {
-      if (!req.file) {
+      const directUrl =
+        typeof (req.body as { url?: unknown })?.url === 'string'
+          ? (req.body as { url: string }).url.trim()
+          : '';
+      let url = '';
+      if (req.file) {
+        url = `/uploads/public/${req.file.filename}`;
+      } else if (/^(https:\/\/|\/uploads\/)/i.test(directUrl)) {
+        url = directUrl;
+      } else {
         res.status(400).json({ error: 'Selecione uma imagem PNG, JPG, WEBP ou SVG.' });
         return;
       }
-      const url = `/uploads/public/${req.file.filename}`;
       await getDb().run(
         'UPDATE platform_settings SET mentor_photo_url = ?, updated_at = ? WHERE id = 1',
         url,
@@ -252,11 +260,19 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
 
   router.post('/settings/intro-video', uploadPublicVideo.single('video'), async (req, res, next) => {
     try {
-      if (!req.file) {
+      const directUrl =
+        typeof (req.body as { url?: unknown })?.url === 'string'
+          ? (req.body as { url: string }).url.trim()
+          : '';
+      let url = '';
+      if (req.file) {
+        url = `/uploads/public/${req.file.filename}`;
+      } else if (/^(https:\/\/|\/uploads\/)/i.test(directUrl)) {
+        url = directUrl;
+      } else {
         res.status(400).json({ error: 'Selecione um arquivo de vídeo válido (MP4, WebM ou MOV).' });
         return;
       }
-      const url = `/uploads/public/${req.file.filename}`;
       await getDb().run(
         'UPDATE platform_settings SET intro_video_url = ?, updated_at = ? WHERE id = 1',
         url,
