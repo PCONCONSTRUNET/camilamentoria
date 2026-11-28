@@ -14,6 +14,7 @@ import {
   FileText,
   Headphones,
   Layers,
+  Lock,
   Menu,
   PlayCircle,
   ShieldCheck,
@@ -183,6 +184,19 @@ export function LandingPage() {
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-safe">
+              {/* Área de Membros */}
+              <Link
+                to="/login"
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-[42px] items-center justify-between gap-2.5 rounded-xl bg-[#3E0049] px-3.5 py-2 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#530A61] active:scale-[0.99]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Lock className="h-3.5 w-3.5 text-[#F6D37E]" />
+                  Área de Membros
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-[#F6D37E]" />
+              </Link>
+
               {/* Navegação da página */}
               <div className="space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A86F05]">
