@@ -38,6 +38,9 @@ async function run() {
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
   env.appUrl = baseUrl;
+  // Isolate offline E2E suite from touching live production Cloudflare R2 buckets
+  env.r2AccessKeyId = '';
+  env.r2SecretAccessKey = '';
 
   const browser = await chromium.launch({
     executablePath: CHROME_PATH,
@@ -142,15 +145,40 @@ async function run() {
       assert.ok(box && box.height >= 10, `Missing bottom nav tab: ${label}`);
     }
 
-    // Navigate to Conteúdos -> open first lesson -> save reflection & mark completed
+    // Navigate to Conteúdos -> open Module 1 welcome video lesson -> mark completed
     await page.locator('nav[aria-label="Navegação da área de membros"]').getByText('Conteúdos').click();
     await page.waitForURL('**/app/conteudos');
     await assertNoHorizontalOverflow(page, 'Member Contents 390px');
-    await page.getByText('Boas-vindas e Diretrizes da Mentoria').click();
+    await page.waitForSelector('text=Módulo 1 — Apresentação & Boas-vindas');
+    await page.waitForSelector('text=Módulo 2 — Atividade Inicial: Conhecendo o Seu Caso');
+    await page.getByText('Boas-vindas e Apresentação da Mentoria').click();
     await page.waitForURL('**/app/conteudos/aula/*');
     await page.getByRole('button', { name: /Marcar aula como concluída/i }).click();
     await page.waitForSelector('text=Concluída');
     await assertNoHorizontalOverflow(page, 'Member Lesson 390px');
+
+    // Open Module 2 Client Activity -> write text, attach file & audio, verify saved
+    await page.goto(`${baseUrl}/app/conteudos`, { waitUntil: 'networkidle' });
+    await page.getByText('Módulo 2 — Atividade Inicial: Conhecendo o Seu Caso').click();
+    await page.getByText('Atividade Inicial — Mapeamento do Caso e Objetivos').click();
+    await page.waitForURL('**/app/conteudos/aula/*');
+    await page.waitForSelector('text=Gravar áudio agora');
+    await page.locator('textarea').fill('Busco mais clareza emocional e foco antes das reuniões.');
+    await page.getByRole('button', { name: /Salvar respostas por escrito/i }).click();
+    await page.waitForSelector('text=Progresso e respostas salvos.');
+    await page.locator('input[type="file"][accept*="pdf"]').setInputFiles({
+      name: 'historico-inicial.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Anotações do meu caso para a Camila.', 'utf-8'),
+    });
+    await page.waitForSelector('text=historico-inicial.txt');
+    await page.locator('input[type="file"][accept="audio/*"]').setInputFiles({
+      name: 'relato-inicial.mp3',
+      mimeType: 'audio/mpeg',
+      buffer: Buffer.from('ID3mockaudio', 'utf-8'),
+    });
+    await page.waitForSelector('text=Áudios salvos nesta atividade (1)');
+    await assertNoHorizontalOverflow(page, 'Member Exercise Lesson 390px');
 
     // Navigate to Mentorias -> verify exact "Aguardando agendamento" empty card
     await page.locator('nav[aria-label="Navegação da área de membros"]').getByText('Mentorias').click();
@@ -266,6 +294,14 @@ async function run() {
     await aPage.waitForSelector('text=Situação atual da conta');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await assertNoHorizontalOverflow(aPage, 'Admin Clients 390px');
+
+    // Open Mariana Costa full detail -> verify "Atividades & Caso" shows text, audio & file
+    await aPage.getByText('Mariana Costa').first().click();
+    await aPage.waitForURL('**/studio-elo-7k9m/clientes/*');
+    await aPage.getByRole('button', { name: /Atividades & Caso/i }).click();
+    await aPage.waitForSelector('text=Busco mais clareza emocional e foco antes das reuniões.');
+    await aPage.waitForSelector('text=relato-inicial.mp3');
+    await aPage.waitForSelector('text=historico-inicial.txt');
 
     // Schedule individual mentorship for Mariana on Desktop viewport too
     await aPage.setViewportSize({ width: 1280, height: 800 });

@@ -7,7 +7,8 @@ export type ClientUploadScope =
   | 'avatar'
   | 'mentor-cert'
   | 'intro-video'
-  | 'lesson-media';
+  | 'lesson-media'
+  | 'exercise-attachment';
 
 interface PresignResponse {
   mode: 'local' | 'r2';

@@ -31,6 +31,17 @@ const LESSON_MEDIA_MIMES = new Set([
   'image/webp',
 ]);
 
+const EXERCISE_ATTACHMENT_MIMES = new Set([
+  ...LESSON_MEDIA_MIMES,
+  'audio/aac',
+  'audio/x-m4a',
+  'audio/mp4a-latm',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+]);
+
 function createDiskStorage(subFolder: 'public' | 'protected') {
   return multer.diskStorage({
     destination: (_req, _file, cb) => {
@@ -77,6 +88,16 @@ export const uploadLessonMedia = multer({
   limits: { fileSize: 250 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (LESSON_MEDIA_MIMES.has(file.mimetype)) cb(null, true);
+    else cb(new Error(`Tipo de arquivo não suportado: ${file.mimetype}`));
+  },
+});
+
+export const uploadExerciseAttachment = multer({
+  storage: createDiskStorage('protected'),
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const cleanMime = file.mimetype.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (EXERCISE_ATTACHMENT_MIMES.has(cleanMime)) cb(null, true);
     else cb(new Error(`Tipo de arquivo não suportado: ${file.mimetype}`));
   },
 });

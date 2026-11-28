@@ -5,6 +5,193 @@ import { hashPassword, newId } from '../utils/crypto.js';
 import { addDaysIso, nowIso } from '../utils/timezone.js';
 
 /**
+ * Ensures the 2 standard onboarding modules exist cleanly:
+ * 1) Apresentação & Boas-vindas (vídeo da mentora)
+ * 2) Atividade Inicial: Conhecendo o Seu Caso (exercício com texto, arquivos e gravação de áudio)
+ * Also upgrades untouched legacy dev-seed placeholder modules/lessons without touching custom admin content.
+ */
+export async function ensureStandardOnboardingCurriculum(db: DbClient): Promise<void> {
+  const now = nowIso();
+  const existingModules = await db.all<{ id: string; title: string }>(
+    'SELECT id, title FROM modules ORDER BY sort_order ASC, created_at ASC',
+  );
+
+  // Case 1: Fresh database with no modules -> create standard 2-module curriculum
+  if (existingModules.length === 0) {
+    const mod1 = newId();
+    const mod2 = newId();
+    const settings = await db.get<{ intro_video_url?: string | null }>(
+      'SELECT intro_video_url FROM platform_settings WHERE id = 1',
+    );
+    const introUrl = settings?.intro_video_url?.trim() || '';
+
+    await db.run(
+      `INSERT INTO modules (id, title, description, status, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, 'published', 1, ?, ?)`,
+      mod1,
+      'Módulo 1 — Apresentação & Boas-vindas',
+      'Vídeo oficial da Camila explicando como funciona a mentoria, a metodologia integrativa e dando as boas-vindas.',
+      now,
+      now,
+    );
+    await db.run(
+      `INSERT INTO modules (id, title, description, status, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, 'published', 2, ?, ?)`,
+      mod2,
+      'Módulo 2 — Atividade Inicial: Conhecendo o Seu Caso',
+      'Preencha esta atividade inicial com calma para que a Camila conheça melhor a sua história e saiba como e por onde iniciar sua mentoria.',
+      now,
+      now,
+    );
+
+    await db.run(
+      `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, media_url, duration_seconds, status, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'video', ?, ?, 300, 'published', 1, ?, ?)`,
+      newId(),
+      mod1,
+      'Boas-vindas e Apresentação da Mentoria',
+      'Assista ao vídeo de boas-vindas da Camila explicando a jornada, o método integrativo e os primeiros passos.',
+      'Seja muito bem-vinda à Camila Integrativa Mentoria.\n\nAssista ao vídeo de apresentação acima para entender como funcionam as nossas sessões e como aproveitar ao máximo este ambiente exclusivo.\n\nEm seguida, avance para o Módulo 2 e preencha sua Atividade Inicial por texto, anexos ou áudio para prepararmos o início do seu acompanhamento.',
+      introUrl,
+      now,
+      now,
+    );
+
+    await db.run(
+      `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, duration_seconds, status, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'exercise', ?, 900, 'published', 1, ?, ?)`,
+      newId(),
+      mod2,
+      'Atividade Inicial — Mapeamento do Caso e Objetivos',
+      'Escreva suas respostas, anexe documentos de apoio e grave áudios livres para a Camila conhecer melhor o seu caso antes de iniciar.',
+      'Responda do seu jeito — você pode digitar abaixo, anexar arquivos e gravar quantos áudios quiser:\n\n• Qual é o principal desafio ou objetivo que trouxe você até a mentoria neste momento?\n• Há quanto tempo você percebe essa questão e como ela impacta sua vida pessoal ou profissional?\n• O que você já tentou até hoje e por onde sente que precisa começar primeiro?',
+      now,
+      now,
+    );
+
+    const products = await db.all<{ id: string }>('SELECT id FROM products');
+    for (const p of products) {
+      await db.run(
+        'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+        p.id,
+        mod1,
+      );
+      await db.run(
+        'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+        p.id,
+        mod2,
+      );
+    }
+    return;
+  }
+
+  // Case 2: Upgrade untouched legacy placeholder modules if still exact defaults
+  const legacyMod1 = existingModules.find(
+    (m) => m.title === 'Módulo 1 — Boas-vindas & Bases da Hipnose Integrativa',
+  );
+  const legacyMod2 = existingModules.find(
+    (m) => m.title === 'Módulo 2 — Áudios Terapêuticos & Exercícios Práticos',
+  );
+
+  if (legacyMod1 && legacyMod2 && existingModules.length === 2) {
+    const legacyLessons = await db.all<{
+      id: string;
+      module_id: string;
+      title: string;
+      storage_filename: string | null;
+      media_url: string | null;
+    }>('SELECT id, module_id, title, storage_filename, media_url FROM lessons');
+
+    const welcomeLesson = legacyLessons.find(
+      (l) => l.title === 'Boas-vindas e Diretrizes da Mentoria',
+    );
+    const exerciseLesson = legacyLessons.find(
+      (l) => l.title === 'Exercício — Mapeamento de Objetivos e Estado Desejado',
+    );
+    const linkPlaceholder = legacyLessons.find(
+      (l) => l.title === 'Checklist de Preparação para Sessão ao Vivo',
+    );
+    const guidePlaceholder = legacyLessons.find(
+      (l) => l.title === 'Guia de Respiração Coerente (Pré-Indução)',
+    );
+
+    if (welcomeLesson && exerciseLesson && legacyLessons.length <= 4) {
+      const settings = await db.get<{ intro_video_url?: string | null }>(
+        'SELECT intro_video_url FROM platform_settings WHERE id = 1',
+      );
+      const fallbackVideo = welcomeLesson.media_url || settings?.intro_video_url?.trim() || '';
+
+      await db.run(
+        `UPDATE modules
+         SET title = ?, description = ?, sort_order = 1, updated_at = ?
+         WHERE id = ?`,
+        'Módulo 1 — Apresentação & Boas-vindas',
+        'Vídeo oficial da Camila explicando como funciona a mentoria, a metodologia integrativa e dando as boas-vindas.',
+        now,
+        legacyMod1.id,
+      );
+
+      await db.run(
+        `UPDATE modules
+         SET title = ?, description = ?, sort_order = 2, updated_at = ?
+         WHERE id = ?`,
+        'Módulo 2 — Atividade Inicial: Conhecendo o Seu Caso',
+        'Preencha esta atividade inicial com calma para que a Camila conheça melhor a sua história e saiba como e por onde iniciar sua mentoria.',
+        now,
+        legacyMod2.id,
+      );
+
+      await db.run(
+        `UPDATE lessons
+         SET module_id = ?, title = ?, summary = ?, content_type = 'video',
+             body_text = ?, media_url = ?, sort_order = 1, updated_at = ?
+         WHERE id = ?`,
+        legacyMod1.id,
+        'Boas-vindas e Apresentação da Mentoria',
+        'Assista ao vídeo de boas-vindas da Camila explicando a jornada, o método integrativo e os primeiros passos.',
+        'Seja muito bem-vinda à Camila Integrativa Mentoria.\n\nAssista ao vídeo de apresentação acima para entender como funcionam as nossas sessões e como aproveitar ao máximo este ambiente exclusivo.\n\nEm seguida, avance para o Módulo 2 e preencha sua Atividade Inicial por texto, anexos ou áudio para prepararmos o início do seu acompanhamento.',
+        fallbackVideo,
+        now,
+        welcomeLesson.id,
+      );
+
+      await db.run(
+        `UPDATE lessons
+         SET module_id = ?, title = ?, summary = ?, content_type = 'exercise',
+             body_text = ?, sort_order = 1, updated_at = ?
+         WHERE id = ?`,
+        legacyMod2.id,
+        'Atividade Inicial — Mapeamento do Caso e Objetivos',
+        'Escreva suas respostas, anexe documentos de apoio e grave áudios livres para a Camila conhecer melhor o seu caso antes de iniciar.',
+        'Responda do seu jeito — você pode digitar abaixo, anexar arquivos e gravar quantos áudios quiser:\n\n• Qual é o principal desafio ou objetivo que trouxe você até a mentoria neste momento?\n• Há quanto tempo você percebe essa questão e como ela impacta sua vida pessoal ou profissional?\n• O que você já tentou até hoje e por onde sente que precisa começar primeiro?',
+        now,
+        exerciseLesson.id,
+      );
+
+      for (const extra of [linkPlaceholder, guidePlaceholder]) {
+        if (extra && !extra.storage_filename) {
+          await db.run('DELETE FROM lessons WHERE id = ?', extra.id);
+        }
+      }
+
+      const products = await db.all<{ id: string }>('SELECT id FROM products');
+      for (const p of products) {
+        await db.run(
+          'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+          p.id,
+          legacyMod1.id,
+        );
+        await db.run(
+          'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+          p.id,
+          legacyMod2.id,
+        );
+      }
+    }
+  }
+}
+
+/**
  * Seeds realistic sample data strictly in non-production environments.
  * In production, only the private admin account is ensured.
  */
@@ -12,6 +199,7 @@ export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boole
   await ensureAdminAccount(db);
 
   if (env.isProd) {
+    await ensureStandardOnboardingCurriculum(db);
     return { seeded: false };
   }
 
@@ -106,8 +294,8 @@ export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boole
      VALUES (?, ?, ?, ?, 'published', 1, ?, ?)`,
     mod1,
     cat1,
-    'Módulo 1 — Boas-vindas & Bases da Hipnose Integrativa',
-    'Alinhamento inicial da sua jornada, compreensão da mente consciente e subconsciente e preparo para os atendimentos.',
+    'Módulo 1 — Apresentação & Boas-vindas',
+    'Vídeo oficial da Camila explicando como funciona a mentoria, a metodologia integrativa e dando as boas-vindas.',
     now,
     now,
   );
@@ -116,8 +304,8 @@ export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boole
      VALUES (?, ?, ?, ?, 'published', 2, ?, ?)`,
     mod2,
     cat2,
-    'Módulo 2 — Áudios Terapêuticos & Exercícios Práticos',
-    'Induções guiadas de relaxamento profundo, protocolos de foco e caderno de exercícios integrativos.',
+    'Módulo 2 — Atividade Inicial: Conhecendo o Seu Caso',
+    'Preencha esta atividade inicial com calma para que a Camila conheça melhor a sua história e saiba como e por onde iniciar sua mentoria.',
     now,
     now,
   );
@@ -137,57 +325,35 @@ export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boole
     prodImersaoId,
     mod1,
   );
+  await db.run(
+    'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?)',
+    prodImersaoId,
+    mod2,
+  );
 
   const l1 = newId();
   const l2 = newId();
-  const l3 = newId();
-  const l4 = newId();
 
   await db.run(
     `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, duration_seconds, status, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'text', ?, 300, 'published', 1, ?, ?)`,
+     VALUES (?, ?, ?, ?, 'video', ?, 300, 'published', 1, ?, ?)`,
     l1,
     mod1,
-    'Boas-vindas e Diretrizes da Mentoria',
-    'Como aproveitar cada módulo, preparar seu ambiente e acompanhar sua evolução.',
-    'Seja muito bem-vinda à Camila Integrativa Mentoria.\n\nNeste espaço reservado, cada aula, áudio guiado e encontro individual foi estruturado para sustentar sua transformação pessoal e profissional com segurança, clareza e método.\n\nRecomendações iniciais:\n1. Reserve um ambiente silencioso para os áudios e práticas.\n2. Utilize fones de ouvido nas sessões de relaxamento integrativo.\n3. Registre suas percepções nos exercícios ao final de cada etapa.',
+    'Boas-vindas e Apresentação da Mentoria',
+    'Assista ao vídeo de boas-vindas da Camila explicando a jornada, o método integrativo e os primeiros passos.',
+    'Seja muito bem-vinda à Camila Integrativa Mentoria.\n\nAssista ao vídeo de apresentação acima para entender como funcionam as nossas sessões e como aproveitar ao máximo este ambiente exclusivo.\n\nEm seguida, avance para o Módulo 2 e preencha sua Atividade Inicial por texto, anexos ou áudio para prepararmos o início do seu acompanhamento.',
     now,
     now,
   );
 
   await db.run(
     `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, duration_seconds, status, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'exercise', ?, 600, 'published', 2, ?, ?)`,
+     VALUES (?, ?, ?, ?, 'exercise', ?, 900, 'published', 1, ?, ?)`,
     l2,
-    mod1,
-    'Exercício — Mapeamento de Objetivos e Estado Desejado',
-    'Atividade reflexiva para definir metas claras antes da sua sessão individual.',
-    'Responda com tranquilidade no campo de anotações abaixo:\n\n• Qual padrão emocional ou profissional você deseja ressignificar nos próximos 90 dias?\n• Como você saberá, na prática, que sua mente entrou em um novo estado de clareza e segurança?\n• Qual compromisso simples você assume com você mesma esta semana?',
-    now,
-    now,
-  );
-
-  await db.run(
-    `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, external_url, status, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'link', ?, ?, 'published', 3, ?, ?)`,
-    l3,
     mod2,
-    'Checklist de Preparação para Sessão ao Vivo',
-    'Guia rápido de preparo de áudio, postura e ambiente para máxima receptividade.',
-    'Acesse o roteiro de preparação antes de cada mentoria individual ou em grupo.',
-    'https://support.google.com/meet',
-    now,
-    now,
-  );
-
-  await db.run(
-    `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, status, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'material', ?, 'published', 4, ?, ?)`,
-    l4,
-    mod2,
-    'Guia de Respiração Coerente (Pré-Indução)',
-    'Técnica prática de 4 minutos para desacelerar o sistema nervoso autônomo.',
-    'Protocolo 4-4-6:\n• Inspire suavemente pelo nariz contando até 4.\n• Sustente o ar com conforto por 4 segundos.\n• Exale lentamente pela boca contando até 6.\n• Repita por 6 ciclos antes de iniciar sua escuta terapêutica.',
+    'Atividade Inicial — Mapeamento do Caso e Objetivos',
+    'Escreva suas respostas, anexe documentos de apoio e grave áudios livres para a Camila conhecer melhor o seu caso antes de iniciar.',
+    'Responda do seu jeito — você pode digitar abaixo, anexar arquivos e gravar quantos áudios quiser:\n\n• Qual é o principal desafio ou objetivo que trouxe você até a mentoria neste momento?\n• Há quanto tempo você percebe essa questão e como ela impacta sua vida pessoal ou profissional?\n• O que você já tentou até hoje e por onde sente que precisa começar primeiro?',
     now,
     now,
   );

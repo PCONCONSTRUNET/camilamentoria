@@ -261,7 +261,120 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
         req.params.id,
       );
 
-      res.json({ client, enrollments, payments, mentorships, overrides });
+      const exerciseProgress = await db.all<{
+        lesson_id: string;
+        lesson_title: string;
+        module_title: string;
+        content_type: string;
+        completed: number;
+        completed_at: string | null;
+        exercise_notes: string;
+        last_accessed_at: string;
+      }>(
+        `SELECT lp.lesson_id, l.title AS lesson_title, m.title AS module_title, l.content_type,
+                lp.completed, lp.completed_at, lp.exercise_notes, lp.last_accessed_at
+         FROM lesson_progress lp
+         JOIN lessons l ON l.id = lp.lesson_id
+         JOIN modules m ON m.id = l.module_id
+         WHERE lp.user_id = ?
+           AND (l.content_type = 'exercise' OR COALESCE(lp.exercise_notes, '') != '')
+         ORDER BY lp.last_accessed_at DESC`,
+        req.params.id,
+      );
+
+      const exerciseAttachments = await db.all<{
+        id: string;
+        lesson_id: string;
+        lesson_title: string;
+        module_title: string;
+        kind: 'file' | 'audio';
+        title: string;
+        mime_type: string;
+        file_size_bytes: number;
+        duration_seconds: number;
+        created_at: string;
+      }>(
+        `SELECT a.id, a.lesson_id, l.title AS lesson_title, m.title AS module_title,
+                a.kind, a.title, a.mime_type, a.file_size_bytes, a.duration_seconds, a.created_at
+         FROM lesson_exercise_attachments a
+         JOIN lessons l ON l.id = a.lesson_id
+         JOIN modules m ON m.id = l.module_id
+         WHERE a.user_id = ?
+         ORDER BY a.created_at DESC`,
+        req.params.id,
+      );
+
+      const responseMap = new Map<
+        string,
+        {
+          lessonId: string;
+          lessonTitle: string;
+          moduleTitle: string;
+          completed: boolean;
+          completedAt: string | null;
+          exerciseNotes: string;
+          lastAccessedAt: string;
+          attachments: Array<{
+            id: string;
+            kind: 'file' | 'audio';
+            title: string;
+            mimeType: string;
+            fileSizeBytes: number;
+            durationSeconds: number;
+            createdAt: string;
+            url: string;
+          }>;
+        }
+      >();
+
+      for (const row of exerciseProgress) {
+        responseMap.set(row.lesson_id, {
+          lessonId: row.lesson_id,
+          lessonTitle: row.lesson_title,
+          moduleTitle: row.module_title,
+          completed: row.completed === 1,
+          completedAt: row.completed_at,
+          exerciseNotes: row.exercise_notes ?? '',
+          lastAccessedAt: row.last_accessed_at,
+          attachments: [],
+        });
+      }
+
+      for (const att of exerciseAttachments) {
+        let entry = responseMap.get(att.lesson_id);
+        if (!entry) {
+          entry = {
+            lessonId: att.lesson_id,
+            lessonTitle: att.lesson_title,
+            moduleTitle: att.module_title,
+            completed: false,
+            completedAt: null,
+            exerciseNotes: '',
+            lastAccessedAt: att.created_at,
+            attachments: [],
+          };
+          responseMap.set(att.lesson_id, entry);
+        }
+        entry.attachments.push({
+          id: att.id,
+          kind: att.kind,
+          title: att.title,
+          mimeType: att.mime_type,
+          fileSizeBytes: Number(att.file_size_bytes ?? 0),
+          durationSeconds: Number(att.duration_seconds ?? 0),
+          createdAt: att.created_at,
+          url: `/api/media/exercise-attachments/${att.id}`,
+        });
+      }
+
+      res.json({
+        client,
+        enrollments,
+        payments,
+        mentorships,
+        overrides,
+        exerciseResponses: Array.from(responseMap.values()),
+      });
     } catch (err) {
       next(err);
     }

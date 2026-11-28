@@ -199,7 +199,7 @@ export function AdminProductsPage() {
     setStatus('active');
     setFeatured(false);
     setShowOnLanding(true);
-    setSelectedModules([]);
+    setSelectedModules(modules.map((m) => m.id));
     setOpen(true);
   }
 

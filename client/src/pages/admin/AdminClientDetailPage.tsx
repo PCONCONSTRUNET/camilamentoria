@@ -6,11 +6,15 @@ import {
   Award,
   Calendar,
   CheckCircle2,
+  ClipboardList,
   CreditCard,
+  Download,
   FileEdit,
+  FileText,
   Layers,
   Megaphone,
   MessageCircle,
+  Mic,
   PackageCheck,
   Plus,
   ShieldAlert,
@@ -73,9 +77,28 @@ interface ClientDetailData {
     lesson_title: string | null;
     reason: string;
   }>;
+  exerciseResponses?: Array<{
+    lessonId: string;
+    lessonTitle: string;
+    moduleTitle: string;
+    completed: boolean;
+    completedAt: string | null;
+    exerciseNotes: string;
+    lastAccessedAt: string;
+    attachments: Array<{
+      id: string;
+      kind: 'file' | 'audio';
+      title: string;
+      mimeType: string;
+      fileSizeBytes: number;
+      durationSeconds: number;
+      createdAt: string;
+      url: string;
+    }>;
+  }>;
 }
 
-type DetailTab = 'overview' | 'access' | 'payments' | 'profile';
+type DetailTab = 'overview' | 'activities' | 'access' | 'payments' | 'profile';
 
 const CLIENT_STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' }> = {
   active: { label: 'Ativo', tone: 'success' },
@@ -550,6 +573,12 @@ export function AdminClientDetailPage() {
         {[
           { key: 'overview' as const, label: 'Resumo & Agenda', icon: Calendar, count: data.mentorships.length },
           {
+            key: 'activities' as const,
+            label: 'Atividades & Caso',
+            icon: ClipboardList,
+            count: (data.exerciseResponses ?? []).length,
+          },
+          {
             key: 'access' as const,
             label: 'Produtos & Regras',
             icon: Layers,
@@ -837,6 +866,124 @@ export function AdminClientDetailPage() {
               </div>
             )}
           </Card>
+        </div>
+      )}
+
+      {/* TAB: Activities & Client Case Responses */}
+      {activeTab === 'activities' && (
+        <div className="space-y-4">
+          {(data.exerciseResponses ?? []).length === 0 ? (
+            <Card padding="lg" className="text-center space-y-1.5">
+              <p className="text-sm font-semibold text-[#3E0049]">
+                Nenhuma resposta ou arquivo enviado ainda
+              </p>
+              <p className="text-xs text-[#665B69]">
+                Quando a cliente preencher a atividade inicial por texto, arquivos ou áudio, tudo
+                aparecerá aqui para você preparar o início da mentoria.
+              </p>
+            </Card>
+          ) : (
+            (data.exerciseResponses ?? []).map((resp) => {
+              const audios = resp.attachments.filter((a) => a.kind === 'audio');
+              const files = resp.attachments.filter((a) => a.kind === 'file');
+              return (
+                <Card key={resp.lessonId} padding="sm" className="space-y-4 sm:p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EFEAE4] pb-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[#665B69]">{resp.moduleTitle}</p>
+                      <h2 className="text-base font-bold text-[#3E0049] sm:text-lg">
+                        {resp.lessonTitle}
+                      </h2>
+                    </div>
+                    <Badge tone={resp.completed ? 'success' : 'warning'}>
+                      {resp.completed ? 'Atividade concluída' : 'Em preenchimento'}
+                    </Badge>
+                  </div>
+
+                  {/* Text response */}
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#665B69]">
+                      Relato por escrito
+                    </p>
+                    {resp.exerciseNotes ? (
+                      <div className="whitespace-pre-line rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5 text-sm leading-relaxed text-[#1F1722]">
+                        {resp.exerciseNotes}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#746978]">Sem texto digitado.</p>
+                    )}
+                  </div>
+
+                  {/* Recorded Audios */}
+                  {audios.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#3E0049]">
+                        <Mic className="h-3.5 w-3.5" />
+                        Áudios gravados pela cliente ({audios.length})
+                      </p>
+                      <div className="space-y-2">
+                        {audios.map((att) => (
+                          <div
+                            key={att.id}
+                            className="space-y-2 rounded-xl border border-[#E3D0E8] bg-[#FAF6FB] p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="text-sm font-semibold text-[#1F1722]">{att.title}</p>
+                                <p className="text-[11px] text-[#665B69]">
+                                  {formatDateTimeSp(att.createdAt).full}
+                                </p>
+                              </div>
+                              <a href={att.url} target="_blank" rel="noreferrer">
+                                <Button size="sm" variant="outline" className="text-xs">
+                                  <Download className="h-3.5 w-3.5" />
+                                  Baixar áudio
+                                </Button>
+                              </a>
+                            </div>
+                            <audio controls preload="metadata" src={att.url} className="w-full" />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Attached Files */}
+                  {files.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#3E0049]">
+                        <FileText className="h-3.5 w-3.5" />
+                        Arquivos anexados ({files.length})
+                      </p>
+                      <div className="space-y-2">
+                        {files.map((att) => (
+                          <div
+                            key={att.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] px-3 py-2.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-[#1F1722]">
+                                {att.title}
+                              </p>
+                              <p className="text-[11px] text-[#665B69]">
+                                {formatDateTimeSp(att.createdAt).full}
+                              </p>
+                            </div>
+                            <a href={att.url} target="_blank" rel="noreferrer">
+                              <Button size="sm" variant="outline" className="text-xs">
+                                <Download className="h-3.5 w-3.5" />
+                                Abrir / Baixar
+                              </Button>
+                            </a>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              );
+            })
+          )}
         </div>
       )}
 

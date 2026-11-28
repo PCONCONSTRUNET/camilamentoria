@@ -275,6 +275,22 @@ CREATE TABLE IF NOT EXISTS lesson_progress (
   PRIMARY KEY (user_id, lesson_id)
 );
 
+CREATE TABLE IF NOT EXISTS lesson_exercise_attachments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  lesson_id TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('file', 'audio')),
+  title TEXT NOT NULL,
+  storage_filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  file_size_bytes INTEGER NOT NULL DEFAULT 0,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_exercise_attachments_user_lesson
+  ON lesson_exercise_attachments(user_id, lesson_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS mentorships (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

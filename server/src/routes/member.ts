@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import type { DbClient } from '../db/connection.js';
 import { requireMember } from '../middleware/auth.js';
 import {
@@ -10,8 +13,8 @@ import {
 import { recordAuditLog } from '../services/audit.js';
 import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
-import { uploadPublicImage } from '../utils/uploads.js';
-import { createPresignedUpload } from '../services/storage/R2StorageService.js';
+import { uploadExerciseAttachment, uploadPublicImage } from '../utils/uploads.js';
+import { createPresignedUpload, isR2StorageRef } from '../services/storage/R2StorageService.js';
 
 const REFUND_WINDOW_DAYS = 7;
 
@@ -404,9 +407,43 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         nowIso(),
       );
 
-      const secureMediaUrl = lesson.storage_filename
+      const attachments = await db.all<{
+        id: string;
+        kind: 'file' | 'audio';
+        title: string;
+        mime_type: string;
+        file_size_bytes: number;
+        duration_seconds: number;
+        created_at: string;
+      }>(
+        `SELECT id, kind, title, mime_type, file_size_bytes, duration_seconds, created_at
+         FROM lesson_exercise_attachments
+         WHERE user_id = ? AND lesson_id = ?
+         ORDER BY created_at DESC`,
+        userId,
+        lessonId,
+      );
+
+      let secureMediaUrl = lesson.storage_filename
         ? `/api/media/lessons/${lesson.id}`
         : (lesson.media_url as string) || null;
+
+      if (!secureMediaUrl && lesson.content_type === 'video') {
+        const lowerTitle = String(lesson.title ?? '').toLowerCase();
+        const lowerModule = String(lesson.module_title ?? '').toLowerCase();
+        if (
+          lowerTitle.includes('boas-vindas') ||
+          lowerTitle.includes('apresenta') ||
+          lowerModule.includes('apresenta')
+        ) {
+          const settings = await db.get<{ intro_video_url?: string | null }>(
+            'SELECT intro_video_url FROM platform_settings WHERE id = 1',
+          );
+          if (settings?.intro_video_url) {
+            secureMediaUrl = settings.intro_video_url;
+          }
+        }
+      }
 
       res.json({
         lesson: {
@@ -429,6 +466,16 @@ export function createMemberRouter(getDb: () => DbClient): Router {
           lastPositionSeconds: progress?.last_position_seconds ?? 0,
           exerciseNotes: progress?.exercise_notes ?? '',
         },
+        attachments: attachments.map((att) => ({
+          id: att.id,
+          kind: att.kind,
+          title: att.title,
+          mimeType: att.mime_type,
+          fileSizeBytes: Number(att.file_size_bytes ?? 0),
+          durationSeconds: Number(att.duration_seconds ?? 0),
+          createdAt: att.created_at,
+          url: `/api/media/exercise-attachments/${att.id}`,
+        })),
       });
     } catch (err) {
       next(err);
@@ -502,6 +549,145 @@ export function createMemberRouter(getDb: () => DbClient): Router {
           exerciseNotes: notes,
         },
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Fallback local upload for exercise attachments (when Cloudflare R2 is not configured)
+  router.post(
+    '/upload-exercise-attachment',
+    uploadExerciseAttachment.single('file'),
+    (req, res) => {
+      if (!req.file) {
+        res.status(400).json({ error: 'Selecione um arquivo ou áudio válido.' });
+        return;
+      }
+      res.json({
+        storageFilename: req.file.filename,
+        mimeType: req.file.mimetype,
+        fileSizeBytes: req.file.size,
+        originalName: req.file.originalname,
+      });
+    },
+  );
+
+  // Register an uploaded file or recorded audio attachment on an exercise lesson
+  router.post('/lessons/:lessonId/attachments', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        kind: z.enum(['file', 'audio']),
+        title: z.string().trim().min(1, 'Informe um nome para o arquivo.').max(200),
+        storageFilename: z.string().trim().min(1).max(400),
+        mimeType: z.string().trim().min(1).max(160),
+        fileSizeBytes: z.number().int().min(0).default(0),
+        durationSeconds: z.number().int().min(0).max(36000).default(0),
+      });
+
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados do anexo inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const userId = req.user!.id;
+      const lessonId = req.params.lessonId;
+
+      if (!(await canMemberAccessLesson(db, userId, lessonId))) {
+        res.status(403).json({ error: 'Acesso não autorizado a esta atividade.' });
+        return;
+      }
+
+      const id = newId();
+      const now = nowIso();
+      const cleanStorage = isR2StorageRef(parsed.data.storageFilename)
+        ? parsed.data.storageFilename
+        : path.basename(parsed.data.storageFilename);
+
+      await db.run(
+        `INSERT INTO lesson_exercise_attachments (
+          id, user_id, lesson_id, kind, title, storage_filename, mime_type,
+          file_size_bytes, duration_seconds, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        userId,
+        lessonId,
+        parsed.data.kind,
+        parsed.data.title,
+        cleanStorage,
+        parsed.data.mimeType,
+        parsed.data.fileSizeBytes,
+        parsed.data.durationSeconds,
+        now,
+      );
+
+      await db.run(
+        `INSERT INTO lesson_progress (user_id, lesson_id, completed, last_position_seconds, last_accessed_at)
+         VALUES (?, ?, 0, 0, ?)
+         ON CONFLICT(user_id, lesson_id) DO UPDATE SET last_accessed_at = excluded.last_accessed_at`,
+        userId,
+        lessonId,
+        now,
+      );
+
+      res.status(201).json({
+        attachment: {
+          id,
+          kind: parsed.data.kind,
+          title: parsed.data.title,
+          mimeType: parsed.data.mimeType,
+          fileSizeBytes: parsed.data.fileSizeBytes,
+          durationSeconds: parsed.data.durationSeconds,
+          createdAt: now,
+          url: `/api/media/exercise-attachments/${id}`,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Delete an exercise attachment owned by the current member
+  router.delete('/lessons/:lessonId/attachments/:attachmentId', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const { lessonId, attachmentId } = req.params;
+
+      const existing = await db.get<{ id: string; storage_filename: string }>(
+        `SELECT id, storage_filename
+         FROM lesson_exercise_attachments
+         WHERE id = ? AND user_id = ? AND lesson_id = ?
+         LIMIT 1`,
+        attachmentId,
+        userId,
+        lessonId,
+      );
+
+      if (!existing) {
+        res.status(404).json({ error: 'Anexo não encontrado.' });
+        return;
+      }
+
+      await db.run(
+        'DELETE FROM lesson_exercise_attachments WHERE id = ? AND user_id = ?',
+        attachmentId,
+        userId,
+      );
+
+      if (!isR2StorageRef(existing.storage_filename)) {
+        const localPath = path.join(env.uploadsDir, 'protected', path.basename(existing.storage_filename));
+        if (fs.existsSync(localPath)) {
+          try {
+            fs.unlinkSync(localPath);
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+      }
+
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }
@@ -844,7 +1030,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
   router.post('/uploads/presign', async (req, res, next) => {
     try {
       const schema = z.object({
-        scope: z.literal('avatar'),
+        scope: z.enum(['avatar', 'exercise-attachment']).default('avatar'),
         filename: z.string().min(1).max(240),
         contentType: z.string().min(1).max(160),
         fileSize: z.number().int().positive().optional(),
@@ -855,7 +1041,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         return;
       }
       const result = await createPresignedUpload({
-        scope: 'avatar',
+        scope: parsed.data.scope,
         filename: parsed.data.filename,
         contentType: parsed.data.contentType,
         fileSize: parsed.data.fileSize,

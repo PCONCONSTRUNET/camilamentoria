@@ -12,6 +12,7 @@ export type UploadScope =
   | 'mentor-cert'
   | 'intro-video'
   | 'lesson-media'
+  | 'exercise-attachment'
   | 'generated-pdf';
 
 const PUBLIC_IMAGE_MIMES = new Set([
@@ -43,6 +44,17 @@ const LESSON_MEDIA_MIMES = new Set([
   'image/jpg',
   'image/png',
   'image/webp',
+]);
+
+const EXERCISE_ATTACHMENT_MIMES = new Set([
+  ...LESSON_MEDIA_MIMES,
+  'audio/aac',
+  'audio/x-m4a',
+  'audio/mp4a-latm',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ]);
 
 interface ScopeRule {
@@ -94,6 +106,12 @@ const SCOPE_RULES: Record<UploadScope, ScopeRule> = {
     prefix: 'lessons',
     maxBytes: 250 * 1024 * 1024,
     allowedMimes: LESSON_MEDIA_MIMES,
+  },
+  'exercise-attachment': {
+    visibility: 'private',
+    prefix: 'exercise-submissions',
+    maxBytes: 50 * 1024 * 1024,
+    allowedMimes: EXERCISE_ATTACHMENT_MIMES,
   },
   'generated-pdf': {
     visibility: 'private',

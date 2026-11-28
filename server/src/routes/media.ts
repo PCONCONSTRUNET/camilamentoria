@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Request, Response } from 'express';
 import { Router } from 'express';
 import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
@@ -10,6 +11,61 @@ import {
   isR2Configured,
   isR2StorageRef,
 } from '../services/storage/R2StorageService.js';
+
+async function serveProtectedMedia(
+  storageFilename: string,
+  mimeTypeFallback: string,
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (isR2StorageRef(storageFilename)) {
+    if (!isR2Configured()) {
+      res.status(503).json({ error: 'Armazenamento Cloudflare R2 não configurado.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    const signedUrl = await createPresignedDownloadUrl(storageFilename, 7200);
+    res.redirect(302, signedUrl);
+    return;
+  }
+
+  const safeFile = path.basename(storageFilename);
+  const fullPath = path.join(env.uploadsDir, 'protected', safeFile);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: 'Arquivo não encontrado no armazenamento.' });
+    return;
+  }
+
+  const stat = fs.statSync(fullPath);
+  const fileSize = stat.size;
+  const mimeType = mimeTypeFallback || 'application/octet-stream';
+  const range = req.headers.range;
+
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Accept-Ranges', 'bytes');
+
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0] || '0', 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    if (isNaN(start) || isNaN(end) || start >= fileSize || end >= fileSize || start > end) {
+      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+      return;
+    }
+
+    const chunkSize = end - start + 1;
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+    res.setHeader('Content-Length', String(chunkSize));
+    res.setHeader('Content-Type', mimeType);
+    fs.createReadStream(fullPath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(fileSize));
+  res.setHeader('Content-Type', mimeType);
+  fs.createReadStream(fullPath).pipe(res);
+}
 
 export function createMediaRouter(getDb: () => DbClient): Router {
   const router = Router();
@@ -42,55 +98,49 @@ export function createMediaRouter(getDb: () => DbClient): Router {
         }
       }
 
-      // Cloudflare R2 protected object -> issue short-lived signed URL and redirect
-      if (isR2StorageRef(lesson.storage_filename)) {
-        if (!isR2Configured()) {
-          res.status(503).json({ error: 'Armazenamento Cloudflare R2 não configurado.' });
-          return;
-        }
-        res.setHeader('Cache-Control', 'private, no-store');
-        const signedUrl = await createPresignedDownloadUrl(lesson.storage_filename, 7200);
-        res.redirect(302, signedUrl);
+      await serveProtectedMedia(
+        lesson.storage_filename,
+        lesson.mime_type || 'application/octet-stream',
+        req,
+        res,
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/exercise-attachments/:attachmentId', requireAuth, async (req, res, next) => {
+    try {
+      const db = getDb();
+      const attachmentId = String(req.params.attachmentId);
+      const attachment = await db.get<{
+        id: string;
+        user_id: string;
+        storage_filename: string;
+        mime_type: string;
+      }>(
+        `SELECT id, user_id, storage_filename, mime_type
+         FROM lesson_exercise_attachments
+         WHERE id = ? LIMIT 1`,
+        attachmentId,
+      );
+
+      if (!attachment) {
+        res.status(404).json({ error: 'Anexo não encontrado.' });
         return;
       }
 
-      // Legacy local filesystem fallback (dev / tests)
-      const safeFile = path.basename(lesson.storage_filename);
-      const fullPath = path.join(env.uploadsDir, 'protected', safeFile);
-      if (!fs.existsSync(fullPath)) {
-        res.status(404).json({ error: 'Arquivo não encontrado no armazenamento.' });
+      if (req.user!.role !== 'admin' && attachment.user_id !== req.user!.id) {
+        res.status(403).json({ error: 'Você não possui permissão para acessar este anexo.' });
         return;
       }
 
-      const stat = fs.statSync(fullPath);
-      const fileSize = stat.size;
-      const mimeType = lesson.mime_type || 'application/octet-stream';
-      const range = req.headers.range;
-
-      res.setHeader('Cache-Control', 'private, no-store');
-      res.setHeader('Accept-Ranges', 'bytes');
-
-      if (range) {
-        const parts = range.replace(/bytes=/, '').split('-');
-        const start = parseInt(parts[0] || '0', 10);
-        const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-        if (isNaN(start) || isNaN(end) || start >= fileSize || end >= fileSize || start > end) {
-          res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
-          return;
-        }
-
-        const chunkSize = end - start + 1;
-        res.status(206);
-        res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
-        res.setHeader('Content-Length', String(chunkSize));
-        res.setHeader('Content-Type', mimeType);
-        fs.createReadStream(fullPath, { start, end }).pipe(res);
-        return;
-      }
-
-      res.setHeader('Content-Length', String(fileSize));
-      res.setHeader('Content-Type', mimeType);
-      fs.createReadStream(fullPath).pipe(res);
+      await serveProtectedMedia(
+        attachment.storage_filename,
+        attachment.mime_type || 'application/octet-stream',
+        req,
+        res,
+      );
     } catch (err) {
       next(err);
     }

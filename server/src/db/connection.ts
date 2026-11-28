@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Pool, types as pgTypes, type PoolClient } from 'pg';
 import { env } from '../config/env.js';
 import { initializeSchema } from './schema.js';
+import { ensureStandardOnboardingCurriculum } from './seed.js';
 import { syncGatewayConfigsFromDb } from '../services/payments/PaymentService.js';
 import { hashPassword, newId } from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
@@ -202,6 +203,7 @@ export async function ensureDatabaseReady(): Promise<DbClient> {
       await initializeSchema(db);
       await syncGatewayConfigsFromDb(db);
       await ensureAdminAccount(db);
+      await ensureStandardOnboardingCurriculum(db);
       return db;
     })();
   }
