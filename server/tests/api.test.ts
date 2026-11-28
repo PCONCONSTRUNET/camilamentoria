@@ -731,3 +731,99 @@ test('Cloudflare R2 presigned upload + private signed lesson URL separation', as
     env.r2PublicUrl = prevPubUrl;
   }
 });
+
+test('Auto-cancels pending checkout orders & users after 15 min, and Mercado Pago webhook reactivates on payment', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevMpToken = env.mercadoPagoAccessToken;
+  const prevMpSecret = env.mercadoPagoWebhookSecret;
+  env.mercadoPagoAccessToken = '';
+  env.mercadoPagoWebhookSecret = 'mp_test_secret_expiry_123';
+
+  try {
+    const prodsRes = await fetch(`${baseUrl}/api/public/products`);
+    const { products } = (await prodsRes.json()) as { products: Array<{ id: string }> };
+    const productId = products[0].id;
+
+    // 1. Checkout initiated creates pending user + pending payment
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        productId,
+        paymentMethod: 'pix',
+        gateway: 'mercadopago',
+        customer: {
+          fullName: 'Clara Expirada',
+          email: 'clara.expira@exemplo.com',
+          cpf: '52998224725',
+          phone: '48999287685',
+          password: 'SenhaSegura!99',
+          lgpdConsent: true,
+        },
+      }),
+    });
+    assert.equal(checkoutRes.status, 201);
+    const cookie = (checkoutRes.headers.get('set-cookie') ?? '').split(';')[0];
+    const body = (await checkoutRes.json()) as {
+      payment: { id: string; providerPaymentId: string };
+    };
+
+    // 2. Backdate created_at by 16 minutes -> polling status immediately auto-cancels order & user
+    const sixteenMinsAgo = new Date(Date.now() - 16 * 60_000).toISOString();
+    await db.run('UPDATE payments SET created_at = ? WHERE id = ?', sixteenMinsAgo, body.payment.id);
+
+    const statusRes = await fetch(`${baseUrl}/api/checkout/status/${body.payment.id}`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusData = (await statusRes.json()) as {
+      payment: { status: string };
+      accessUnlocked: boolean;
+    };
+    assert.equal(statusData.payment.status, 'canceled');
+    assert.equal(statusData.accessUnlocked, false);
+
+    const userRowAfterExpiry = await db.get<{ status: string }>(
+      'SELECT status FROM users WHERE email = ?',
+      'clara.expira@exemplo.com',
+    );
+    assert.equal(userRowAfterExpiry?.status, 'canceled');
+
+    // 3. If Mercado Pago webhook later confirms payment, user reactivates & receives automatic access
+    const reqId = 'req-exp-1';
+    const ts = String(Math.floor(Date.now() / 1000));
+    const manifest = `id:${body.payment.providerPaymentId};request-id:${reqId};ts:${ts};`;
+    const v1 = crypto
+      .createHmac('sha256', env.mercadoPagoWebhookSecret)
+      .update(manifest)
+      .digest('hex');
+
+    const mpWebhook = await fetch(`${baseUrl}/api/webhooks/mercadopago`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-request-id': reqId,
+        'x-signature': `ts=${ts},v1=${v1}`,
+      },
+      body: JSON.stringify({
+        type: 'payment',
+        data: { id: body.payment.providerPaymentId, status: 'approved' },
+      }),
+    });
+    assert.equal(mpWebhook.status, 200);
+    const mpJson = (await mpWebhook.json()) as { matchedPayment: boolean; enrollmentCreated: boolean };
+    assert.equal(mpJson.matchedPayment, true);
+    assert.equal(mpJson.enrollmentCreated, true);
+
+    const userRowAfterWebhook = await db.get<{ status: string }>(
+      'SELECT status FROM users WHERE email = ?',
+      'clara.expira@exemplo.com',
+    );
+    assert.equal(userRowAfterWebhook?.status, 'active');
+  } finally {
+    env.mercadoPagoAccessToken = prevMpToken;
+    env.mercadoPagoWebhookSecret = prevMpSecret;
+    server.close();
+    await db.close();
+  }
+});

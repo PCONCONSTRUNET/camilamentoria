@@ -5,6 +5,7 @@ import { newId } from '../../utils/crypto.js';
 import { nowIso, SAO_PAULO_TZ } from '../../utils/timezone.js';
 import {
   applyPaymentStatusTransition,
+  expireStalePendingPayments,
   listGatewayStatuses,
 } from '../../services/payments/PaymentService.js';
 import { recordAuditLog } from '../../services/audit.js';
@@ -33,6 +34,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
   router.get('/finance/summary', async (req, res, next) => {
     try {
       const db = getDb();
+      await expireStalePendingPayments(db);
       const rawFrom = typeof req.query.from === 'string' && req.query.from ? req.query.from : '';
       const rawTo = typeof req.query.to === 'string' && req.query.to ? req.query.to : '';
       const from = rawFrom
@@ -146,6 +148,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
   router.get('/finance/payments', async (req, res, next) => {
     try {
       const db = getDb();
+      await expireStalePendingPayments(db);
       const status = typeof req.query.status === 'string' ? req.query.status : '';
       const gateway = typeof req.query.gateway === 'string' ? req.query.gateway : '';
       const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';

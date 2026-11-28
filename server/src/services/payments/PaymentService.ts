@@ -232,7 +232,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           existingEnrollment.id,
         );
         await tx.run(
-          "UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND status = 'pending'",
+          "UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND status IN ('pending', 'canceled')",
           now,
           payment.user_id,
         );
@@ -271,7 +271,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
 
           await tx.run(
             `UPDATE users SET status = 'active', updated_at = ?
-             WHERE id = ? AND status = 'pending'`,
+             WHERE id = ? AND status IN ('pending', 'canceled')`,
             now,
             payment.user_id,
           );
@@ -327,4 +327,89 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
       enrollmentCreated,
     };
   });
+}
+
+export const PENDING_PAYMENT_EXPIRY_MINUTES = 15;
+
+/**
+ * Automatically cancels online checkout payments that remain 'pending' past TTL (default 15 min)
+ * and marks any pending-only customer without active enrollments/orders as 'canceled'.
+ */
+export async function expireStalePendingPayments(
+  db: DbClient,
+  ttlMinutes = PENDING_PAYMENT_EXPIRY_MINUTES,
+): Promise<number> {
+  const cutoffIso = new Date(Date.now() - ttlMinutes * 60_000).toISOString();
+  const stale = await db.all<{
+    id: string;
+    user_id: string;
+    gateway: string;
+    notes: string | null;
+  }>(
+    `SELECT id, user_id, gateway, notes
+     FROM payments
+     WHERE status = 'pending'
+       AND gateway != 'manual'
+       AND created_at <= ?`,
+    cutoffIso,
+  );
+
+  if (stale.length === 0) return 0;
+
+  const now = nowIso();
+  const reasonNote = `Pedido cancelado automaticamente após ${ttlMinutes} min sem confirmação de pagamento.`;
+
+  await db.transaction(async (tx) => {
+    for (const row of stale) {
+      const nextNotes = row.notes && row.notes.trim()
+        ? row.notes.includes('Cancelado automaticamente') || row.notes.includes('cancelado automaticamente')
+          ? row.notes
+          : `${row.notes} | ${reasonNote}`
+        : reasonNote;
+
+      const updated = await tx.run(
+        `UPDATE payments
+         SET status = 'canceled', notes = ?, updated_at = ?
+         WHERE id = ? AND status = 'pending'`,
+        nextNotes,
+        now,
+        row.id,
+      );
+
+      if (updated.changes === 0) continue;
+
+      const activeEnroll = await tx.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM enrollments WHERE user_id = ? AND status = 'active'",
+        row.user_id,
+      );
+      const openOrPaidPayments = await tx.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM payments WHERE user_id = ? AND status IN ('pending', 'approved')",
+        row.user_id,
+      );
+
+      if (
+        Number(activeEnroll?.cnt ?? 0) === 0 &&
+        Number(openOrPaidPayments?.cnt ?? 0) === 0
+      ) {
+        await tx.run(
+          "UPDATE users SET status = 'canceled', updated_at = ? WHERE id = ? AND status = 'pending'",
+          now,
+          row.user_id,
+        );
+      }
+
+      await recordAuditLog(tx, {
+        actorId: null,
+        actorRole: 'system',
+        action: 'payment.expired_canceled',
+        entityType: 'payment',
+        entityId: row.id,
+        summary: `Pedido ${row.id} (${row.gateway}) cancelado automaticamente após ${ttlMinutes} min pendente.`,
+        metadata: { ttlMinutes, gateway: row.gateway },
+        ipAddress: null,
+      });
+    }
+  });
+
+  return stale.length;
 }

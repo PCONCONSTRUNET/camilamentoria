@@ -7,6 +7,7 @@ import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
 import {
   applyPaymentStatusTransition,
+  expireStalePendingPayments,
   getGatewayAdapter,
 } from '../services/payments/PaymentService.js';
 import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
@@ -143,6 +144,13 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           userId = existingUser.id;
           customerName = existingUser.full_name;
           customerEmail = email;
+          if (existingUser.status === 'canceled') {
+            await db.run(
+              "UPDATE users SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'canceled'",
+              now,
+              userId,
+            );
+          }
           await db.run(
             "UPDATE users SET cpf = ?, updated_at = ? WHERE id = ? AND (cpf IS NULL OR cpf = '')",
             cleanCpf,
@@ -461,6 +469,13 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
             actorRole: 'poll:mercadopago',
             ipAddress: req.ip,
           });
+          row = await loadStatusRow();
+        }
+      }
+
+      if (row?.status === 'pending') {
+        const expired = await expireStalePendingPayments(db);
+        if (expired > 0) {
           row = await loadStatusRow();
         }
       }

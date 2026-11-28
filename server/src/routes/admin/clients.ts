@@ -6,6 +6,7 @@ import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { revokeUserSessions } from '../../middleware/auth.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { createNotification } from '../../services/notifications/NotificationService.js';
+import { expireStalePendingPayments } from '../../services/payments/PaymentService.js';
 
 const createClientSchema = z.object({
   fullName: z.string().min(2, 'Nome completo obrigatório.'),
@@ -45,6 +46,7 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
   router.get('/clients', async (req, res, next) => {
     try {
       const db = getDb();
+      await expireStalePendingPayments(db);
       const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
       const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
 
@@ -214,6 +216,7 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
   router.get('/clients/:id', async (req, res, next) => {
     try {
       const db = getDb();
+      await expireStalePendingPayments(db);
       const client = await db.get(
         `SELECT id, role, full_name, email, phone, cpf, avatar_url, status, admin_notes,
                 lgpd_consent_at, last_login_at, created_at, updated_at

@@ -10,6 +10,7 @@ import {
   Lock,
   ShieldCheck,
   Sparkles,
+  XCircle,
 } from 'lucide-react';
 import { BrandLogo } from '../../components/brand/BrandLogo';
 import { Button } from '../../components/ui/Button';
@@ -414,6 +415,32 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   Acessar minha área de membros
                 </Button>
               </div>
+            ) : paymentOrder.status === 'canceled' || paymentOrder.status === 'refused' ? (
+              <div className="space-y-4 text-center">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FDF0F2] text-[#942435]">
+                  <XCircle className="h-7 w-7" />
+                </div>
+                <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
+                  {paymentOrder.status === 'refused'
+                    ? 'Pagamento não autorizado'
+                    : 'Pedido cancelado / expirado'}
+                </h1>
+                <p className="text-sm leading-relaxed text-[#665B69]">
+                  {paymentOrder.status === 'refused'
+                    ? 'O pagamento foi recusado pela operadora. Você pode tentar novamente com outro método.'
+                    : 'Este pedido ficou pendente por mais de 15 minutos sem confirmação e foi cancelado automaticamente. Você pode gerar uma nova cobrança quando desejar.'}
+                </p>
+                <Button
+                  fullWidth
+                  size="lg"
+                  onClick={() => {
+                    setPaymentOrder(null);
+                    setError('');
+                  }}
+                >
+                  Gerar novo pedido
+                </Button>
+              </div>
             ) : (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -422,9 +449,15 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                     {formatCurrencyBrl(paymentOrder.amountCents)}
                   </span>
                 </div>
-                <h1 className="font-display text-2xl font-semibold text-[#3E0049]">
-                  Finalize seu pagamento
-                </h1>
+                <div>
+                  <h1 className="font-display text-2xl font-semibold text-[#3E0049]">
+                    Finalize seu pagamento
+                  </h1>
+                  <p className="mt-1 text-xs text-[#665B69]">
+                    A liberação do seu acesso acontece automaticamente assim que o Mercado Pago
+                    confirmar o pagamento. Pedidos sem pagamento expiram em 15 minutos.
+                  </p>
+                </div>
 
                 {(paymentOrder.pixQrCode || paymentOrder.pixCopyPaste) && (
                   <div className="space-y-3 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4">

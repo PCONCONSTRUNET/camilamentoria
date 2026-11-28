@@ -122,10 +122,20 @@ function getClientStatusReason(c: ClientRow): string {
     if (c.active_products_count > 0) {
       return `Acesso ativo com ${c.active_products_count} produto(s) liberado(s).`;
     }
+    if (c.latest_payment_status === 'canceled' && c.latest_payment_product_name) {
+      return `Cadastro ativo sem produto vinculado. O último pedido (${c.latest_payment_product_name}) foi cancelado (expirou após 15 min ou foi cancelado).`;
+    }
     return 'Cadastro ativo, mas sem produto ativo vinculado no momento.';
   }
   if (c.status === 'suspended') {
     return 'Acesso bloqueado temporariamente pela administração. A cliente não consegue entrar no app.';
+  }
+  if (c.latest_payment_status === 'canceled' && c.latest_payment_product_name) {
+    const value =
+      typeof c.latest_payment_amount_cents === 'number'
+        ? ` (${formatCurrencyBrl(c.latest_payment_amount_cents)})`
+        : '';
+    return `Pedido de "${c.latest_payment_product_name}"${value} foi cancelado (expirado após 15 minutos pendente ou cancelado).`;
   }
   return 'Conta encerrada / cancelada.';
 }
@@ -305,6 +315,7 @@ export function AdminClientsPage() {
           { value: 'active', label: 'Ativos', count: summary.active, accent: 'success' as const },
           { value: 'pending', label: 'Pendentes', count: summary.pending, accent: 'warning' as const },
           { value: 'suspended', label: 'Suspensos', count: summary.suspended, accent: 'danger' as const },
+          { value: 'canceled', label: 'Cancelados', count: summary.canceled, accent: 'default' as const },
         ].map((pill) => {
           const active = statusFilter === pill.value;
           return (
@@ -432,10 +443,25 @@ export function AdminClientsPage() {
                       <span>Cadastro em {formatDateTimeSp(c.created_at).date}</span>
                     </div>
 
-                    {/* Clear Reason Callout for Pending / Inactive or Latest Payment */}
-                    {(c.status === 'pending' || hasPendingPayment) && (
-                      <div className="mt-1.5 flex items-start gap-2 rounded-xl border border-[#F0DCAD] bg-[#FBF4E3]/80 px-3 py-2 text-xs text-[#7A5106]">
-                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B07408]" />
+                    {/* Clear Reason Callout for Pending / Canceled / Unlinked Latest Payment */}
+                    {(c.status === 'pending' ||
+                      c.status === 'canceled' ||
+                      hasPendingPayment ||
+                      (c.active_products_count === 0 && c.latest_payment_status === 'canceled')) && (
+                      <div
+                        className={`mt-1.5 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
+                          c.status === 'pending' || hasPendingPayment
+                            ? 'border-[#F0DCAD] bg-[#FBF4E3]/80 text-[#7A5106]'
+                            : 'border-[#E5DCE8] bg-[#F8F5FA] text-[#594E5C]'
+                        }`}
+                      >
+                        <AlertCircle
+                          className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                            c.status === 'pending' || hasPendingPayment
+                              ? 'text-[#B07408]'
+                              : 'text-[#746978]'
+                          }`}
+                        />
                         <span>{getClientStatusReason(c)}</span>
                       </div>
                     )}
@@ -586,25 +612,32 @@ export function AdminClientsPage() {
                   )}
 
                   {inspectClient.latest_payment_status === 'pending' && (
-                    <div className="flex flex-wrap gap-2 pt-2">
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={actionBusyId === inspectClient.id}
-                        onClick={() => void handleChangePaymentStatus(inspectClient, 'approved')}
-                      >
-                        <CheckCircle2 className="h-4 w-4" />
-                        Confirmar pagamento e liberar acesso
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        loading={actionBusyId === inspectClient.id}
-                        onClick={() => void handleChangePaymentStatus(inspectClient, 'canceled')}
-                      >
-                        <XCircle className="h-4 w-4" />
-                        Cancelar cobrança
-                      </Button>
+                    <div className="space-y-2 pt-2">
+                      <p className="rounded-lg border border-[#EFEAE4] bg-[#FAF8F5] px-2.5 py-2 text-[11px] text-[#564D58]">
+                        Quando o pagamento for confirmado via <strong>webhook do Mercado Pago</strong>,
+                        o acesso é liberado automaticamente. Pedidos online pendentes são cancelados
+                        automaticamente após <strong>15 minutos</strong>.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={actionBusyId === inspectClient.id}
+                          onClick={() => void handleChangePaymentStatus(inspectClient, 'approved')}
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          Confirmar manualmente e liberar acesso
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          loading={actionBusyId === inspectClient.id}
+                          onClick={() => void handleChangePaymentStatus(inspectClient, 'canceled')}
+                        >
+                          <XCircle className="h-4 w-4" />
+                          Cancelar cobrança
+                        </Button>
+                      </div>
                     </div>
                   )}
                 </div>

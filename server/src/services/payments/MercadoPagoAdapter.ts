@@ -115,6 +115,9 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
           ? { identification: { type: 'CPF', number: cleanCpf } }
           : {}),
       };
+      const pixExpiresAt = new Date(Date.now() + 15 * 60_000 - 3 * 3600_000)
+        .toISOString()
+        .replace('Z', '-03:00');
 
       const res = await fetch('https://api.mercadopago.com/v1/payments', {
         method: 'POST',
@@ -129,6 +132,7 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
           payment_method_id: 'pix',
           external_reference: input.paymentId,
           notification_url: notificationUrl,
+          date_of_expiration: pixExpiresAt,
           payer,
         }),
       });
