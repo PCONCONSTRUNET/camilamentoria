@@ -99,7 +99,7 @@ export function AdminSubscriptionsPage() {
   }
 
   async function loadAll() {
-    setLoading(true);
+    if (subscriptions.length === 0) setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (statusFilter !== 'all') qs.set('status', statusFilter);

@@ -131,7 +131,7 @@ export function AdminNotificationsPage() {
   useBodyScrollLock(Boolean(selected));
 
   async function loadAll() {
-    setLoading(true);
+    if (notifications.length === 0) setLoading(true);
     try {
       const res = await apiFetch<{
         notifications: AdminNotificationRow[];

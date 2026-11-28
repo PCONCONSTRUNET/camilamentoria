@@ -170,7 +170,7 @@ export function AdminClientDetailPage() {
 
   async function loadAll() {
     if (!id) return;
-    setLoading(true);
+    if (!data) setLoading(true);
     try {
       const [detail, prods, cont] = await Promise.all([
         apiFetch<ClientDetailData>(`/api/admin/clients/${id}`),
@@ -369,7 +369,10 @@ export function AdminClientDetailPage() {
     }
   }
 
-  if (loading || !data) {
+  if (!data && loading) {
+    return <div className="h-52 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />;
+  }
+  if (!data) {
     return <div className="h-52 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />;
   }
 

@@ -103,7 +103,7 @@ export function AdminProductsPage() {
   const [deleting, setDeleting] = useState(false);
 
   async function loadAll() {
-    setLoading(true);
+    if (products.length === 0) setLoading(true);
     try {
       const [pRes, cRes] = await Promise.all([
         apiFetch<{ products: ProductRow[] }>('/api/admin/products'),

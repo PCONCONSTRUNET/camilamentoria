@@ -198,7 +198,7 @@ export function AdminMentorshipsPage() {
   }
 
   async function loadAll() {
-    setLoading(true);
+    if (list.length === 0) setLoading(true);
     try {
       const [mRes, cRes] = await Promise.all([
         apiFetch<{

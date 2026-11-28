@@ -156,6 +156,7 @@ export function AdminClientsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   // Quick Status Inspection BottomSheet & 3-dots Action Menu
@@ -190,7 +191,7 @@ export function AdminClientsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   async function loadClients(q = search, st = statusFilter): Promise<ClientRow[]> {
-    setLoading(true);
+    if (!hasLoaded) setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (q) qs.set('search', q);
@@ -207,6 +208,7 @@ export function AdminClientsPage() {
       return res.clients;
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   }
 
@@ -281,13 +283,20 @@ export function AdminClientsPage() {
 
   async function handleDeleteClient() {
     if (!deleteTarget) return;
+    const removed = deleteTarget;
     setDeleting(true);
     try {
-      await apiFetch(`/api/admin/clients/${deleteTarget.id}`, { method: 'DELETE' });
-      showToast(`Cliente ${deleteTarget.full_name} excluída definitivamente.`, 'success');
-      if (inspectClient?.id === deleteTarget.id) setInspectClient(null);
+      await apiFetch(`/api/admin/clients/${removed.id}`, { method: 'DELETE' });
+      setClients((prev) => prev.filter((item) => item.id !== removed.id));
+      setSummary((prev) => ({
+        ...prev,
+        total: Math.max(0, prev.total - 1),
+        [removed.status]: Math.max(0, prev[removed.status] - 1),
+      }));
+      showToast(`Cliente ${removed.full_name} excluída definitivamente.`, 'success');
+      if (inspectClient?.id === removed.id) setInspectClient(null);
       setDeleteTarget(null);
-      await loadClients();
+      void loadClients();
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Erro ao excluir cliente.', 'error');
     } finally {
@@ -421,7 +430,7 @@ export function AdminClientsPage() {
         </Button>
       </Card>
 
-      {loading ? (
+      {loading && !hasLoaded ? (
         <div className="h-40 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
       ) : clients.length === 0 ? (
         <EmptyState

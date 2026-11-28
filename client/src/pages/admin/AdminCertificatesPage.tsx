@@ -124,7 +124,7 @@ export function AdminCertificatesPage() {
   const [previewCert, setPreviewCert] = useState<CertificateRenderInput | null>(null);
 
   async function loadAll() {
-    setLoading(true);
+    if (certificates.length === 0 && mentorCerts.length === 0 && clients.length === 0) setLoading(true);
     try {
       const [res, mentorRes] = await Promise.all([
         apiFetch<{

@@ -60,7 +60,7 @@ export function AdminGatewaysPage() {
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   async function loadAll() {
-    setLoading(true);
+    if (!mpGateway) setLoading(true);
     try {
       const res = await apiFetch<{
         activeGateway: 'none' | 'mercadopago' | 'efi' | 'stripe';

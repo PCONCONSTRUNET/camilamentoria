@@ -65,7 +65,7 @@ export function AdminRefundsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   async function loadAll(nextFilter = filter) {
-    setLoading(true);
+    if (requests.length === 0) setLoading(true);
     try {
       const qs = nextFilter !== 'all' ? `?status=${nextFilter}` : '';
       const res = await apiFetch<{
