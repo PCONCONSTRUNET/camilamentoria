@@ -290,12 +290,13 @@ async function run() {
     await aPage.waitForSelector('h1:has-text("Clientes")');
     await aPage.waitForSelector('button:has-text("Todas")');
     await aPage.waitForSelector('button:has-text("Pendentes")');
-    await aPage.getByRole('button', { name: /Ver status/i }).first().click();
+    await aPage.getByRole('button', { name: /^Ações de /i }).first().click();
+    await aPage.getByRole('menuitem', { name: /Ver status/i }).click();
     await aPage.waitForSelector('text=Situação atual da conta');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await assertNoHorizontalOverflow(aPage, 'Admin Clients 390px');
 
-    // Create and permanently delete a temporary client
+    // Create and permanently delete a temporary client via 3-dots menu
     await aPage.getByRole('button', { name: /Nova cliente/i }).click();
     await aPage.locator('[role="dialog"] input').nth(0).fill('Cliente Teste Excluir');
     await aPage.locator('[role="dialog"] input[type="email"]').fill('excluir.teste@exemplo.com');
@@ -303,7 +304,8 @@ async function run() {
     await aPage.locator('[role="dialog"] input[type="password"]').fill('SenhaSegura!99');
     await aPage.getByRole('button', { name: /Cadastrar cliente/i }).click();
     await aPage.waitForSelector('text=Cliente Teste Excluir');
-    await aPage.getByRole('button', { name: 'Excluir Cliente Teste Excluir' }).click();
+    await aPage.getByRole('button', { name: 'Ações de Cliente Teste Excluir' }).click();
+    await aPage.getByRole('menuitem', { name: /Excluir cliente/i }).click();
     await aPage.waitForSelector('text=Excluir Cliente Definitivamente');
     await aPage.getByRole('button', { name: /Confirmar exclusão/i }).click();
     await aPage.waitForSelector('text=Cliente Teste Excluir excluída definitivamente.');

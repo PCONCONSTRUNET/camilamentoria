@@ -7,6 +7,7 @@ import {
   Clock,
   CreditCard,
   Eye,
+  MoreVertical,
   Plus,
   Search,
   ShieldAlert,
@@ -157,10 +158,27 @@ export function AdminClientsPage() {
   const [loading, setLoading] = useState(true);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
-  // Quick Status Inspection BottomSheet
+  // Quick Status Inspection BottomSheet & 3-dots Action Menu
   const [inspectClient, setInspectClient] = useState<ClientRow | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClientRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    function handleCloseMenu() {
+      setOpenMenuId(null);
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    }
+    window.addEventListener('click', handleCloseMenu);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('click', handleCloseMenu);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [openMenuId]);
 
   // Create Modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -421,15 +439,17 @@ export function AdminClientsPage() {
             const digits = (c.phone || '').replace(/\D/g, '');
             const waPhone = digits ? (digits.startsWith('55') ? digits : `55${digits}`) : '';
 
+            const isMenuOpen = openMenuId === c.id;
+
             return (
               <Card
                 key={c.id}
                 padding="sm"
-                className={`space-y-3 transition hover:border-[#CBB9CE] sm:p-4 ${
-                  c.status === 'pending' ? 'border-[#EED8A6] bg-[#FFFDF8]' : ''
-                }`}
+                className={`relative overflow-visible transition hover:border-[#CBB9CE] sm:p-4 ${
+                  isMenuOpen ? 'z-20 border-[#3E0049]/40' : ''
+                } ${c.status === 'pending' ? 'border-[#EED8A6] bg-[#FFFDF8]' : ''}`}
               >
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start justify-between gap-3">
                   {/* Left: Client Identity + Why Status */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -486,76 +506,117 @@ export function AdminClientsPage() {
                     )}
                   </div>
 
-                  {/* Right: Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2 border-t border-[#EFEAE4] pt-2.5 lg:shrink-0 lg:border-t-0 lg:pt-0">
-                    {hasPendingPayment ? (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={isBusy}
-                        onClick={() => void handleConfirmPayment(c)}
-                        className="text-xs"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Confirmar pagamento
-                      </Button>
-                    ) : c.status === 'pending' ? (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={isBusy}
-                        onClick={() => void handleChangeClientStatus(c, 'active')}
-                        className="text-xs"
-                      >
-                        <UserCheck className="h-3.5 w-3.5" />
-                        Ativar cliente
-                      </Button>
-                    ) : null}
-
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setInspectClient(c)}
-                      className="text-xs"
+                  {/* Right: Compact 3-dots Action Menu */}
+                  <div
+                    className="relative shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      aria-label={`Ações de ${c.full_name}`}
+                      aria-expanded={isMenuOpen}
+                      aria-haspopup="menu"
+                      onClick={() => setOpenMenuId((prev) => (prev === c.id ? null : c.id))}
+                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2D6E6] bg-white text-[#3E0049] transition hover:border-[#3E0049]/50 hover:bg-[#FAF6FB] disabled:opacity-50"
                     >
-                      <Eye className="h-3.5 w-3.5" />
-                      Ver status
-                    </Button>
+                      <MoreVertical className="h-4 w-4" />
+                    </button>
 
-                    {waPhone && (
-                      <a
-                        href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
-                          c.status === 'pending'
-                            ? `Olá ${c.full_name.split(' ')[0]}! Vi seu cadastro na Mentoria ELO e quero confirmar se você precisa de ajuda para concluir seu acesso.`
-                            : `Olá ${c.full_name.split(' ')[0]}! Tudo bem?`
-                        )}`}
-                        target="_blank"
-                        rel="noreferrer"
+                    {isMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label={`Menu de ações para ${c.full_name}`}
+                        className="absolute right-0 top-12 z-30 w-56 rounded-2xl border border-[#DFD2E3] bg-white p-1.5 shadow-[0_14px_34px_rgba(41,0,49,0.16)]"
                       >
-                        <Button size="sm" variant="outline" className="text-xs">
-                          <WhatsAppIcon size={14} />
-                          WhatsApp
-                        </Button>
-                      </a>
+                        {hasPendingPayment ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              void handleConfirmPayment(c);
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#1C6445] transition hover:bg-[#ECF7F1]"
+                          >
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            Confirmar pagamento
+                          </button>
+                        ) : c.status === 'pending' ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              void handleChangeClientStatus(c, 'active');
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#1C6445] transition hover:bg-[#ECF7F1]"
+                          >
+                            <UserCheck className="h-4 w-4 shrink-0" />
+                            Ativar cliente
+                          </button>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setInspectClient(c);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1F1722] transition hover:bg-[#FAF6FB]"
+                        >
+                          <Eye className="h-4 w-4 shrink-0 text-[#3E0049]" />
+                          Ver status
+                        </button>
+
+                        {waPhone && (
+                          <a
+                            role="menuitem"
+                            href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
+                              c.status === 'pending'
+                                ? `Olá ${c.full_name.split(' ')[0]}! Vi seu cadastro na Mentoria ELO e quero confirmar se você precisa de ajuda para concluir seu acesso.`
+                                : `Olá ${c.full_name.split(' ')[0]}! Tudo bem?`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() => setOpenMenuId(null)}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1F1722] transition hover:bg-[#F4FBF7]"
+                          >
+                            <WhatsAppIcon size={16} />
+                            WhatsApp
+                          </a>
+                        )}
+
+                        <Link
+                          role="menuitem"
+                          to={`/studio-elo-7k9m/clientes/${c.id}`}
+                          onClick={() => setOpenMenuId(null)}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1F1722] transition hover:bg-[#FAF6FB]"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <Users className="h-4 w-4 shrink-0 text-[#3E0049]" />
+                            Ficha completa
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 text-[#746978]" />
+                        </Link>
+
+                        <div className="my-1 border-t border-[#EFEAE4]" />
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setDeleteTarget(c);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#942435] transition hover:bg-[#FDF0F2]"
+                        >
+                          <Trash2 className="h-4 w-4 shrink-0" />
+                          Excluir cliente
+                        </button>
+                      </div>
                     )}
-
-                    <Link to={`/studio-elo-7k9m/clientes/${c.id}`}>
-                      <Button size="sm" variant="outline" className="text-xs">
-                        Ficha completa
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </Button>
-                    </Link>
-
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setDeleteTarget(c)}
-                      aria-label={`Excluir ${c.full_name}`}
-                      className="text-xs text-[#942435] hover:bg-[#FDF0F2]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Excluir
-                    </Button>
                   </div>
                 </div>
               </Card>
