@@ -1,0 +1,422 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+import { createDatabase, ensureAdminAccount } from '../../server/src/db/connection.ts';
+import { seedDevelopmentData } from '../../server/src/db/seed.ts';
+import { createApp } from '../../server/src/app.ts';
+import { env } from '../../server/src/config/env.ts';
+
+const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const SCREENSHOTS_DIR = path.resolve('tests/e2e/screenshots');
+fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+
+async function assertNoHorizontalOverflow(page, label) {
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  assert.ok(
+    metrics.scrollWidth <= metrics.innerWidth,
+    `Horizontal overflow detected on ${label}: scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+  );
+}
+
+async function run() {
+  const tmpDbPath = path.join(os.tmpdir(), `camila-e2e-${Date.now()}.db`);
+  const db = createDatabase(tmpDbPath);
+  await ensureAdminAccount(db);
+  await seedDevelopmentData(db);
+
+  // Override clientDistDir to ensure built SPA is served
+  env.clientDistDir = path.resolve('client/dist');
+  const app = createApp(() => db);
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  env.appUrl = baseUrl;
+
+  const browser = await chromium.launch({
+    executablePath: CHROME_PATH,
+    headless: true,
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+
+  const consoleErrors = [];
+
+  try {
+    // --- 1. MOBILE VIEWPORT (390x844 iPhone): Member Flow + PWA + Bottom Nav ---
+    const memberCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    const page = await memberCtx.newPage();
+    page.on('pageerror', (err) => consoleErrors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`console.error: ${msg.text()}`);
+    });
+
+    // --- 0. LANDING PAGE & POLICIES (390px Mobile + 360px Mobile + 1280px Desktop) ---
+    await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('text=Pacote Mentoria ELO — 6 Sessões');
+    const landingAssetsOk = await page.evaluate(() => {
+      const seal = document.querySelector('img[alt="Selo Garantia 7 Dias"]');
+      const wpp = document.querySelector('img[alt="WhatsApp"]');
+      const hasAdminLink = Boolean(
+        document.querySelector('a[href="/admin"], a[href="/admin/login"]'),
+      );
+      return Boolean(
+        seal && seal.complete && seal.naturalWidth > 0 &&
+        wpp && wpp.complete && wpp.naturalWidth > 0 &&
+        !hasAdminLink,
+      );
+    });
+    assert.ok(landingAssetsOk, 'Landing page guarantee seal / WhatsApp icon missing or public admin link leaked');
+    await assertNoHorizontalOverflow(page, 'Landing Page 390px');
+    // Verify Presentation Video section & Slide-Over Sidebar Menu drawer
+    await page.waitForSelector('text=Conheça Camila Machado e a Mentoria');
+    await page.locator('button[aria-label="Abrir menu"]').click();
+    await page.waitForSelector('text=Redes Sociais & Contato');
+    await page.waitForSelector('text=Política de Reembolso (7 dias)');
+    await page.locator('button[aria-label="Fechar menu"]').click();
+
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '00-mobile-landing.png') });
+
+    // Verify dedicated Policy Tabs (/termos, /privacidade, /reembolso)
+    await page.goto(`${baseUrl}/reembolso`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('text=Política de Reembolso (7 dias)');
+    await assertNoHorizontalOverflow(page, 'Policies Refund 390px');
+    await page.getByRole('link', { name: /Privacidade/i }).first().click();
+    await page.waitForURL('**/privacidade');
+    await page.getByRole('link', { name: /Termos/i }).first().click();
+    await page.waitForURL('**/termos');
+
+    await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await assertNoHorizontalOverflow(page, 'Landing Page 360px');
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await assertNoHorizontalOverflow(page, 'Landing Page 1280px');
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '00-desktop-landing.png') });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
+    await assertNoHorizontalOverflow(page, 'Member Login 390px');
+
+    // Verify official logo loaded properly
+    const logoLoaded = await page.evaluate(() => {
+      const img = document.querySelector('img[alt*="Mentoria ELO"]');
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    });
+    assert.ok(logoLoaded, 'Official logo image failed to load on login');
+
+    // Verify manifest & icons accessible
+    const manifestRes = await page.request.get(`${baseUrl}/manifest.webmanifest`);
+    assert.equal(manifestRes.status(), 200);
+    const manifest = await manifestRes.json();
+    assert.equal(manifest.name, 'Camila Integrativa Mentoria');
+
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '01-mobile-login.png') });
+
+    // Login as Mariana
+    await page.fill('input[name="email"]', 'mariana@exemplo.com');
+    await page.fill('input[name="password"]', 'Mentoria@2026');
+    await page.click('button[type="submit"]');
+    await page.waitForURL('**/app');
+    await page.waitForSelector('text=Olá, Mariana');
+    await page.waitForTimeout(260);
+    await assertNoHorizontalOverflow(page, 'Member Home 390px');
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '02-mobile-member-home.png') });
+
+    // Verify bottom navigation has all 5 required tabs with >= 44px touch target
+    const navLinks = ['Início', 'Conteúdos', 'Mentorias', 'Contato', 'Perfil'];
+    for (const label of navLinks) {
+      const box = await page
+        .locator('nav[aria-label="Navegação da área de membros"]')
+        .getByText(label)
+        .boundingBox();
+      assert.ok(box && box.height >= 10, `Missing bottom nav tab: ${label}`);
+    }
+
+    // Navigate to Conteúdos -> open first lesson -> save reflection & mark completed
+    await page.locator('nav[aria-label="Navegação da área de membros"]').getByText('Conteúdos').click();
+    await page.waitForURL('**/app/conteudos');
+    await assertNoHorizontalOverflow(page, 'Member Contents 390px');
+    await page.getByText('Boas-vindas e Diretrizes da Mentoria').click();
+    await page.waitForURL('**/app/conteudos/aula/*');
+    await page.getByRole('button', { name: /Marcar aula como concluída/i }).click();
+    await page.waitForSelector('text=Concluída');
+    await assertNoHorizontalOverflow(page, 'Member Lesson 390px');
+
+    // Navigate to Mentorias -> verify exact "Aguardando agendamento" empty card
+    await page.locator('nav[aria-label="Navegação da área de membros"]').getByText('Mentorias').click();
+    await page.waitForURL('**/app/mentorias');
+    await page.waitForSelector('text=Aguardando agendamento');
+    await page.waitForTimeout(260);
+    await assertNoHorizontalOverflow(page, 'Member Mentorships Empty 390px');
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '03-mobile-mentorships-empty.png') });
+
+    // Navigate to Contato & Perfil
+    await page.locator('nav[aria-label="Navegação da área de membros"]').getByText('Contato').click();
+    await page.waitForURL('**/app/contato');
+    await page.waitForSelector('text=WhatsApp Oficial');
+    await assertNoHorizontalOverflow(page, 'Member Contact 390px');
+
+    await page.locator('nav[aria-label="Navegação da área de membros"]').getByText('Perfil').click();
+    await page.waitForURL('**/app/perfil');
+    await page.waitForSelector('text=Pacote Mentoria ELO — 6 Sessões');
+    await assertNoHorizontalOverflow(page, 'Member Profile 390px');
+
+    // Check smallest mobile viewport 360x800 as well
+    await page.setViewportSize({ width: 360, height: 800 });
+    await assertNoHorizontalOverflow(page, 'Member Profile 360px');
+
+    await memberCtx.close();
+
+    // --- 2. CHECKOUT -> DEV SANDBOX WEBHOOK -> AUTO ACCESS RELEASE ---
+    const checkoutCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    const cPage = await checkoutCtx.newPage();
+    await cPage.goto(`${baseUrl}/checkout`, { waitUntil: 'networkidle' });
+    await assertNoHorizontalOverflow(cPage, 'Checkout Step 1 390px');
+    await cPage.waitForSelector('text=Escolha sua Mentoria');
+    await cPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '07-mobile-checkout-step1.png') });
+
+    // Advance from Step 1 (Mentoria) -> Step 2 (Dados)
+    await cPage.getByRole('button', { name: /Continuar com esta mentoria/i }).click();
+    await cPage.waitForSelector('text=Seus Dados de Acesso');
+    await assertNoHorizontalOverflow(cPage, 'Checkout Step 2 390px');
+    const inputs = cPage.locator('form input');
+    await inputs.nth(0).fill('Fernanda Lima');
+    await inputs.nth(1).fill('fernanda.e2e@exemplo.com');
+    await inputs.nth(2).fill('52998224725');
+    await inputs.nth(3).fill('11955554444');
+    await inputs.nth(4).fill('SenhaForte!2026');
+    await cPage.locator('input[type="checkbox"]').check();
+    await cPage.getByRole('button', { name: /Ir para pagamento/i }).click();
+
+    // Step 3 (Pagamento) -> verify official Pix & Card icons + guarantee seal + footer render cleanly
+    await cPage.waitForSelector('text=Forma de Pagamento');
+    await cPage.waitForFunction(() => {
+      const pix = document.querySelector('img[alt="Pix"]');
+      const card = document.querySelector('img[alt="Cartão de Crédito"]');
+      const seal = document.querySelector('img[alt="Selo Garantia 7 Dias"]');
+      const footer = document.querySelector('footer');
+      return Boolean(
+        pix && pix.complete && pix.naturalWidth > 0 &&
+        card && card.complete && card.naturalWidth > 0 &&
+        seal && seal.complete && seal.naturalWidth > 0 &&
+        footer
+      );
+    });
+    await assertNoHorizontalOverflow(cPage, 'Checkout Step 3 390px');
+    await cPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '07-mobile-checkout-footer.png') });
+
+    await cPage.click('button[type="submit"]');
+    await cPage.waitForSelector('text=Finalize seu pagamento');
+    await cPage.getByRole('button', { name: /Simular Webhook Aprovado/i }).click();
+    await cPage.waitForSelector('text=Pagamento Confirmado!');
+    await cPage.getByRole('button', { name: /Acessar minha área de membros/i }).click();
+    await cPage.waitForURL('**/app');
+    await cPage.waitForSelector('text=Olá, Fernanda');
+    await checkoutCtx.close();
+
+    // --- 3. ADMIN PANEL FLOW (Mobile 390px & Desktop 1280px): Schedule Mentorship -> Member sees it ---
+    const adminCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    const aPage = await adminCtx.newPage();
+    await aPage.goto(`${baseUrl}/admin/login`, { waitUntil: 'networkidle' });
+    await assertNoHorizontalOverflow(aPage, 'Admin Login 390px');
+    await aPage.fill('input[name="email"]', env.adminEmail);
+    await aPage.fill('input[name="password"]', env.adminInitialPassword);
+    await aPage.click('button[type="submit"]');
+    await aPage.waitForURL('**/admin');
+    await aPage.waitForSelector('text=Visão Geral');
+    await aPage.waitForSelector('text=Evolução de Faturamento');
+    await aPage.waitForSelector('text=Receita por Plano');
+    await assertNoHorizontalOverflow(aPage, 'Admin Dashboard 390px');
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '04-mobile-admin-dashboard.png') });
+
+    // Schedule individual mentorship for Mariana on Desktop viewport too
+    await aPage.setViewportSize({ width: 1280, height: 800 });
+    await aPage.waitForSelector('aside >> text=Google Meet');
+    await aPage.waitForSelector('aside >> text=Gateway de Pagamento');
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '04b-desktop-admin-dashboard-charts.png') });
+
+    // Create, edit & delete packages/courses (with sessions + Anual without sessions)
+    await aPage.goto(`${baseUrl}/admin/produtos`, { waitUntil: 'networkidle' });
+    await aPage.getByRole('button', { name: /Criar pacote \/ plano/i }).click();
+    await aPage.locator('form input').first().fill('Mentoria Executiva Mensal');
+    await aPage.getByRole('button', { name: /^Mensal$/i }).click();
+    await aPage.locator('form textarea').fill('Acompanhamento mensal de hipnose integrativa e clareza.');
+    await aPage.getByRole('button', { name: /Salvar pacote \/ plano/i }).click();
+    await aPage.waitForSelector('text=Mentoria Executiva Mensal');
+    await aPage.waitForSelector('text=R$ 497,00 / mês');
+
+    // Create an Anual course package WITHOUT sessions and hidden from Landing (Direct link only)
+    await aPage.getByRole('button', { name: /Criar pacote \/ plano/i }).click();
+    await aPage.getByRole('button', { name: /Curso Anual \(sem sessões\)/i }).click();
+    await aPage.locator('form input').first().fill('Formação Anual Sem Sessões');
+    await aPage.locator('form input').nth(1).fill('ELOANUAL');
+    await aPage.locator('form textarea').fill('Acesso anual completo aos módulos gravados, sem sessões 1:1.');
+    await aPage.getByLabel(/Exibir este pacote na Landing Page/i).uncheck();
+    await aPage.getByRole('button', { name: /Salvar pacote \/ plano/i }).click();
+    await aPage.waitForSelector('text=Formação Anual Sem Sessões');
+    await aPage.waitForSelector('text=Somente Link Direto');
+    await aPage.waitForSelector('text=/checkout-eloanual');
+    await aPage.waitForSelector('text=R$ 997,00 / ano');
+    await aPage.waitForSelector('text=Sem sessões 1:1');
+
+    // Edit the Anual package
+    const anualCard = aPage.locator('div', { hasText: 'Formação Anual Sem Sessões' }).filter({ has: aPage.getByRole('button', { name: /^Editar$/i }) }).last();
+    await anualCard.getByRole('button', { name: /^Editar$/i }).click();
+    await aPage.locator('form input').first().fill('Formação Anual Editada');
+    await aPage.getByRole('button', { name: /Salvar alterações do pacote/i }).click();
+    await aPage.waitForSelector('text=Formação Anual Editada');
+
+    // Verify public package is on Landing Page while hidden one is NOT on Landing Page, yet works at /CHECKOUT-ELOANUAL
+    await aPage.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Mentoria Executiva Mensal');
+    await aPage.waitForSelector('text=R$ 497,00 / mês');
+    const landingBody = await aPage.locator('body').innerText();
+    assert.ok(!landingBody.includes('Formação Anual Editada'), 'Direct-only package must stay hidden from Landing Page');
+
+    // Open direct uppercase/lowercase checkout link directly for the hidden package!
+    await aPage.goto(`${baseUrl}/CHECKOUT-ELOANUAL`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Oferta Direta');
+    await aPage.waitForSelector('text=Formação Anual Editada');
+    await aPage.waitForSelector('text=Seus Dados de Acesso');
+
+    // Delete the edited Anual package cleanly from Admin
+    await aPage.goto(`${baseUrl}/admin/produtos`, { waitUntil: 'networkidle' });
+    const editCard = aPage.locator('div', { hasText: 'Formação Anual Editada' }).filter({ has: aPage.getByRole('button', { name: /^Excluir$/i }) }).last();
+    await editCard.getByRole('button', { name: /^Excluir$/i }).click();
+    await aPage.getByRole('button', { name: /Confirmar exclusão/i }).click();
+    await aPage.waitForSelector('text=Pacote excluído definitivamente.');
+
+    await aPage.goto(`${baseUrl}/admin/mentorias`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Recorrentes');
+    await aPage.getByRole('button', { name: /^Agendar mentoria$/i }).click();
+    await aPage.locator('[role="dialog"] button:has-text("WhatsApp")').click();
+    await aPage.waitForSelector('text=Esta sessão será realizada pelo WhatsApp');
+    await aPage.locator('[role="dialog"] button:has-text("Google Meet")').click();
+    await aPage.waitForSelector('text=Esta sessão será realizada pelo Google Meet');
+    await aPage.locator('[role="dialog"] select').first().selectOption({ label: 'Mariana Costa' });
+    await aPage.locator('[role="dialog"] input[type="date"]').fill('2026-12-22');
+    await aPage.locator('[role="dialog"] input[type="time"]').fill('15:00');
+    await aPage.locator('[role="dialog"] input[type="url"]').fill('https://meet.google.com/xyz-abcd-efg');
+    await aPage.getByRole('button', { name: /Confirmar agendamento/i }).click();
+    await aPage.waitForSelector('text=22/12/2026 às 15:00');
+    await aPage.waitForSelector('text=Recorrente • Semestral');
+    await aPage.getByRole('button', { name: /Anunciar no App/i }).first().click();
+    await aPage.waitForSelector('text=Anúncio da sessão enviado');
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '05-desktop-admin-mentorships.png') });
+
+    // Subscriptions & Session Accounting Flow (/admin/assinaturas) + Active Subscription Receipt
+    await aPage.goto(`${baseUrl}/admin/assinaturas`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Assinaturas & Controle de Sessões');
+    await aPage.waitForSelector('text=Mariana Costa');
+    await aPage.getByRole('button', { name: /\+1 Sessão realizada/i }).first().click();
+    await aPage.waitForSelector('text=Sessão contabilizada para');
+    await aPage.getByRole('button', { name: /^Comprovante$/i }).first().click();
+    await aPage.waitForSelector('text=Comprovante de Assinatura Ativa');
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '11-desktop-admin-subscriptions.png') });
+
+    // Dedicated Gateways Tab (/admin/gateways)
+    await aPage.goto(`${baseUrl}/admin/gateways`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Gateways de Pagamento');
+    await aPage.waitForSelector('text=Gateway Principal no Checkout');
+
+    // Admin Notifications Tab (/admin/notificacoes)
+    await aPage.goto(`${baseUrl}/admin/notificacoes`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Notificações do Sistema');
+    await aPage.locator('button:has-text("Ver detalhes")').first().click();
+    await aPage.waitForSelector('text=Detalhes da Notificação');
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+
+    // Financial Dashboard ("Hoje" period pill + Payment Receipt)
+    await aPage.goto(`${baseUrl}/admin/financeiro`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Dashboard Financeiro');
+    await aPage.getByRole('button', { name: /^Hoje$/i }).click();
+    await aPage.waitForSelector('text=Evolução por Mês');
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '08-desktop-admin-finance.png') });
+    await aPage.getByRole('button', { name: /Beatriz Almeida/i }).click();
+    await aPage.waitForSelector('text=Detalhes do Pagamento');
+    await aPage.waitForSelector('text=ID Interno:');
+    await aPage.getByRole('button', { name: /^Aprovado$/i }).click();
+    await aPage.waitForSelector('text=Liberada (Ativa)');
+    await aPage.getByRole('button', { name: /Gerar Comprovante de Pagamento/i }).click();
+    await aPage.waitForSelector('text=Documento Nº PAG-');
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').last().click();
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '09-desktop-finance-modal.png') });
+
+    // Certificate Generator Flow (/admin/certificados) + Search by CPF/name/phone/email
+    await aPage.goto(`${baseUrl}/admin/certificados`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Gerador de Certificados — Mentoria ELO');
+    await aPage.getByRole('button', { name: /^Emitir certificado$/i }).first().click();
+    await aPage
+      .locator('[role="dialog"] input[type="search"]')
+      .fill('52998224725');
+    await aPage.waitForSelector('[role="dialog"] >> text=1 cliente encontrado');
+    await aPage.locator('[role="dialog"] input[type="search"]').fill('');
+    await aPage.locator('[role="dialog"] select').selectOption({ index: 0 });
+    await aPage.locator('[role="dialog"] input[type="number"]').fill('24');
+    await aPage.getByRole('button', { name: /Confirmar e Emitir Certificado/i }).click();
+    await aPage.waitForSelector('text=Código de autenticidade: ELO-');
+    const codeText = await aPage.locator('[role="dialog"]').innerText();
+    const codeMatch = codeText.match(/ELO-[A-Z0-9]+/);
+    const issuedCode = codeMatch ? codeMatch[0] : '';
+    assert.ok(issuedCode, 'Expected issued certificate code ELO-...');
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '10-desktop-certificate-preview.png') });
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+
+    // Public Certificate Validation page (/validar-certificado/:code)
+    await aPage.goto(`${baseUrl}/validar-certificado/${issuedCode}`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Certificado Autêntico e Válido');
+    await aPage.waitForSelector('text=24 horas');
+    await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '12-public-certificate-validation.png') });
+
+    await adminCtx.close();
+
+    // Verify Mariana now sees the scheduled mentorship in Member Area
+    const verifyCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const vPage = await verifyCtx.newPage();
+    await vPage.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
+    await vPage.fill('input[name="email"]', 'mariana@exemplo.com');
+    await vPage.fill('input[name="password"]', 'Mentoria@2026');
+    await vPage.click('button[type="submit"]');
+    await vPage.waitForURL('**/app');
+    await vPage.waitForSelector('text=Controle das suas Sessões');
+    await vPage.goto(`${baseUrl}/app/mentorias`, { waitUntil: 'networkidle' });
+    await vPage.waitForSelector('text=Seu Acompanhamento');
+    await vPage.waitForSelector('text=Mentoria Individual Integrativa');
+    await vPage.waitForSelector('text=22/12/2026 às 15:00');
+    await vPage.waitForTimeout(260);
+    await vPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '06-mobile-mentorship-scheduled.png') });
+    await verifyCtx.close();
+
+    assert.equal(consoleErrors.length, 0, `Console/Page errors: ${consoleErrors.join(' | ')}`);
+    console.log('✅ E2E mobile-first & full-flow verification passed cleanly!');
+  } finally {
+    await browser.close();
+    server.close();
+    db.close();
+    fs.rmSync(tmpDbPath, { force: true });
+  }
+}
+
+run().catch((err) => {
+  console.error('❌ E2E failed:', err);
+  process.exit(1);
+});

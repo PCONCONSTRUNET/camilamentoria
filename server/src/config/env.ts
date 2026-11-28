@@ -1,0 +1,69 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const ROOT_DIR = path.resolve(__dirname, '../../..');
+
+dotenv.config({ path: path.join(ROOT_DIR, '.env') });
+
+function resolveFromRoot(p: string | undefined, fallback: string): string {
+  const target = p && p.trim().length > 0 ? p.trim() : fallback;
+  return path.isAbsolute(target) ? target : path.resolve(ROOT_DIR, target);
+}
+
+export const env = {
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  isProd: process.env.NODE_ENV === 'production',
+  port: Number(process.env.PORT ?? 3001),
+  appUrl: (process.env.APP_URL ?? 'http://localhost:5173').replace(/\/+$/, ''),
+  apiUrl: (process.env.API_URL ?? 'http://localhost:3001').replace(/\/+$/, ''),
+  timezone: process.env.TIMEZONE ?? 'America/Sao_Paulo',
+
+  databasePath: resolveFromRoot(process.env.DATABASE_PATH, './data/camila-mentoria.db'),
+  uploadsDir: resolveFromRoot(process.env.UPLOADS_DIR, './uploads'),
+  backupsDir: resolveFromRoot(process.env.BACKUPS_DIR, './backups'),
+  clientDistDir: resolveFromRoot(process.env.CLIENT_DIST_DIR, './client/dist'),
+
+  sessionSecret: process.env.SESSION_SECRET ?? 'dev-session-secret-change-in-production-32bytes',
+  encryptionSecret: process.env.ENCRYPTION_SECRET ?? 'dev-encryption-secret-32-chars-min!!',
+  cookieSecure: process.env.COOKIE_SECURE === 'true',
+
+  adminName: process.env.ADMIN_NAME ?? 'Camila',
+  adminEmail: (process.env.ADMIN_EMAIL ?? 'camila@camilaintegrativa.com.br').toLowerCase(),
+  adminInitialPassword: process.env.ADMIN_INITIAL_PASSWORD ?? 'TrocarSenhaForte!2026',
+
+  googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
+  googleRedirectUri:
+    process.env.GOOGLE_REDIRECT_URI ?? 'http://localhost:3001/api/integrations/google/callback',
+
+  activePaymentGateway: process.env.ACTIVE_PAYMENT_GATEWAY ?? 'none',
+  efiClientId: process.env.EFI_CLIENT_ID ?? '',
+  efiClientSecret: process.env.EFI_CLIENT_SECRET ?? '',
+  efiPixKey: process.env.EFI_PIX_KEY ?? '',
+  efiSandbox: process.env.EFI_SANDBOX !== 'false',
+  efiCertPath: process.env.EFI_CERT_PATH ?? '',
+  efiWebhookHmacSecret: process.env.EFI_WEBHOOK_HMAC_SECRET ?? '',
+
+  mercadoPagoAccessToken: process.env.MERCADOPAGO_ACCESS_TOKEN ?? '',
+  mercadoPagoWebhookSecret: process.env.MERCADOPAGO_WEBHOOK_SECRET ?? '',
+
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
+
+  vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? '',
+  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? '',
+  vapidSubject: process.env.VAPID_SUBJECT ?? 'mailto:contato@camilaintegrativa.com.br',
+
+  smtpHost: process.env.SMTP_HOST ?? '',
+  smtpPort: Number(process.env.SMTP_PORT ?? 587),
+  smtpUser: process.env.SMTP_USER ?? '',
+  smtpPass: process.env.SMTP_PASS ?? '',
+  smtpFrom: process.env.SMTP_FROM ?? 'Camila Integrativa Mentoria <no-reply@camilaintegrativa.com.br>',
+
+  livekitUrl: process.env.LIVEKIT_URL ?? '',
+  livekitApiKey: process.env.LIVEKIT_API_KEY ?? '',
+  livekitApiSecret: process.env.LIVEKIT_API_SECRET ?? '',
+};

@@ -1,0 +1,999 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ExternalLink,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import { BrandLogo } from '../../components/brand/BrandLogo';
+import { Button } from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
+import { Input } from '../../components/ui/Input';
+import { Badge } from '../../components/ui/Badge';
+import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
+import {
+  apiFetch,
+  ApiError,
+  BILLING_CYCLE_LABELS,
+  formatCpfMask,
+  formatCurrencyBrl,
+  formatPhoneBrMask,
+  formatPriceWithCycle,
+  isValidCpf,
+  MENTORSHIP_FORMAT_LABELS,
+  type BillingCycle,
+  type MentorshipFormat,
+} from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { useConfig } from '../../context/ConfigContext';
+import { useToast } from '../../context/ToastContext';
+import seloGarantia from '../../assets/selo-garantia.png';
+
+interface PublicProduct {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  cover_image_url: string | null;
+  price_cents: number;
+  billing_cycle?: BillingCycle;
+  mentorship_format?: MentorshipFormat;
+  individual_mentorships_count: number;
+  group_mentorships_access: boolean;
+  access_duration_days: number | null;
+  featured: boolean;
+  modules?: Array<{ id: string; title: string; description: string }>;
+}
+
+export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
+  const { slug } = useParams();
+  const activeSlug = directSlug || slug;
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { user, refreshUser } = useAuth();
+  const { config } = useConfig();
+  const { showToast } = useToast();
+
+  const [products, setProducts] = useState<PublicProduct[]>([]);
+  const [directProduct, setDirectProduct] = useState<PublicProduct | null>(null);
+  const [selectedId, setSelectedId] = useState('');
+  const [step, setStep] = useState<1 | 2 | 3>(activeSlug ? 2 : 1);
+  const [loadingProducts, setLoadingProducts] = useState(true);
+
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [cpf, setCpf] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [lgpdConsent, setLgpdConsent] = useState(false);
+  const [useCustomCustomerForm, setUseCustomCustomerForm] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'pix' | 'credit_card'>('pix');
+  const [selectedGateway, setSelectedGateway] = useState<string>('');
+
+  const isMemberSession = Boolean(user && user.role === 'member');
+  const shouldCollectCustomerData = !isMemberSession || useCustomCustomerForm;
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const [paymentOrder, setPaymentOrder] = useState<{
+    id: string;
+    status: string;
+    gateway: string;
+    paymentMethod: string;
+    amountCents: number;
+    checkoutUrl: string | null;
+    pixCopyPaste: string | null;
+    mode?: string;
+    message?: string;
+    accessUnlocked?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setLoadingProducts(true);
+    const listPromise = apiFetch<{ products: PublicProduct[] }>('/api/public/products');
+    const directPromise = activeSlug
+      ? apiFetch<{ product: PublicProduct }>(`/api/public/products/${encodeURIComponent(activeSlug)}`).catch(
+          () => null,
+        )
+      : Promise.resolve(null);
+
+    Promise.all([listPromise, directPromise])
+      .then(([listRes, directRes]) => {
+        setProducts(listRes.products);
+        if (directRes?.product) {
+          setDirectProduct(directRes.product);
+          setSelectedId(directRes.product.id);
+          setStep(2);
+        } else if (activeSlug) {
+          const match = listRes.products.find(
+            (p) => p.slug.toLowerCase() === activeSlug.toLowerCase() || p.id === activeSlug,
+          );
+          if (match) {
+            setDirectProduct(match);
+            setSelectedId(match.id);
+            setStep(2);
+          } else if (listRes.products[0]) {
+            setSelectedId(listRes.products[0].id);
+            setStep(1);
+          }
+        } else if (listRes.products[0]) {
+          setSelectedId(listRes.products[0].id);
+        }
+      })
+      .finally(() => setLoadingProducts(false));
+  }, [activeSlug]);
+
+  useEffect(() => {
+    const configured = (config?.availableGateways ?? []).filter((g) => g.configured);
+    if (configured.length > 0 && !selectedGateway) {
+      const preferred =
+        configured.find((g) => g.name === config?.activePaymentGateway) ?? configured[0];
+      if (preferred) setSelectedGateway(preferred.name);
+    }
+  }, [config, selectedGateway]);
+
+  useEffect(() => {
+    const retPaymentId = searchParams.get('paymentId');
+    if (!retPaymentId || !user) return;
+    apiFetch<{
+      payment: {
+        id: string;
+        status: string;
+        gateway: string;
+        payment_method: string;
+        amount_cents: number;
+      };
+      accessUnlocked: boolean;
+    }>(`/api/checkout/status/${retPaymentId}`)
+      .then((res) => {
+        setPaymentOrder({
+          id: res.payment.id,
+          status: res.payment.status,
+          gateway: res.payment.gateway,
+          paymentMethod: res.payment.payment_method,
+          amountCents: res.payment.amount_cents,
+          checkoutUrl: null,
+          pixCopyPaste: null,
+          accessUnlocked: res.accessUnlocked,
+        });
+      })
+      .catch(() => {});
+  }, [searchParams, user]);
+
+  const selectedProduct =
+    (directProduct && directProduct.id === selectedId ? directProduct : null) ??
+    products.find((p) => p.id === selectedId) ??
+    directProduct ??
+    null;
+  const isDirectLinkMode = Boolean(activeSlug && directProduct && selectedProduct?.id === directProduct.id);
+  const configuredGateways = (config?.availableGateways ?? []).filter((g) => g.configured);
+
+  function handleAdvanceToPayment(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (shouldCollectCustomerData) {
+      if (fullName.trim().length < 2) {
+        setError('Informe seu nome completo.');
+        return;
+      }
+      if (!email.includes('@')) {
+        setError('Informe um e-mail válido.');
+        return;
+      }
+      if (!isValidCpf(cpf)) {
+        setError('Informe um CPF válido.');
+        return;
+      }
+      if (phone.replace(/\D/g, '').length < 8) {
+        setError('Informe um WhatsApp válido.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('Crie uma senha com pelo menos 8 caracteres.');
+        return;
+      }
+      if (!lgpdConsent) {
+        setError('Aceite os Termos de Uso e a Política de Privacidade (LGPD).');
+        return;
+      }
+    }
+    setStep(3);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function handleCheckout(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedProduct) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const payload: Record<string, unknown> = {
+        productId: selectedProduct.id,
+        paymentMethod,
+      };
+      if (selectedGateway) {
+        payload.gateway = selectedGateway;
+      }
+      if (shouldCollectCustomerData) {
+        payload.customer = {
+          fullName,
+          email,
+          cpf,
+          phone,
+          password,
+          lgpdConsent,
+        };
+      }
+      const res = await apiFetch<{
+        payment: {
+          id: string;
+          status: string;
+          gateway: string;
+          paymentMethod: string;
+          amountCents: number;
+          checkoutUrl: string | null;
+          pixCopyPaste: string | null;
+        };
+        mode: string;
+        message?: string;
+      }>('/api/checkout/initiate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+
+      await refreshUser();
+      setPaymentOrder({
+        ...res.payment,
+        mode: res.mode,
+        message: res.message,
+        accessUnlocked: res.payment.status === 'approved',
+      });
+      showToast('Pedido registrado com sucesso.', 'success');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Erro ao iniciar pagamento.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function refreshStatus() {
+    if (!paymentOrder) return;
+    try {
+      const res = await apiFetch<{
+        payment: { status: string };
+        accessUnlocked: boolean;
+      }>(`/api/checkout/status/${paymentOrder.id}`);
+      setPaymentOrder((prev) =>
+        prev ? { ...prev, status: res.payment.status, accessUnlocked: res.accessUnlocked } : prev,
+      );
+      if (res.accessUnlocked) {
+        await refreshUser();
+        showToast('Acesso liberado na área de membros!', 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Não foi possível verificar.', 'error');
+    }
+  }
+
+  async function confirmDevSandboxWebhook() {
+    if (!paymentOrder) return;
+    try {
+      await apiFetch('/api/webhooks/dev-confirm', {
+        method: 'POST',
+        body: JSON.stringify({ paymentId: paymentOrder.id, status: 'approved' }),
+      });
+      await refreshStatus();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Falha na confirmação de dev.', 'error');
+    }
+  }
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-[#FAF8F5]">
+      <header className="sticky top-0 z-30 border-b border-[#E8E1D9] bg-white/95 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex h-16 max-w-2xl items-center justify-between px-4">
+          <Link
+            to="/"
+            className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#3E0049]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Voltar
+          </Link>
+          <Link to="/">
+            <BrandLogo variant="transparent" size="sm" />
+          </Link>
+          <div className="w-14" />
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-2xl flex-1 space-y-5 px-4 py-6 pb-12">
+        {paymentOrder ? (
+          <Card padding="lg" className="animate-fade-slide space-y-5">
+            {paymentOrder.accessUnlocked || paymentOrder.status === 'approved' ? (
+              <div className="space-y-4 text-center">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#ECF7F1] text-[#1C6445]">
+                  <CheckCircle2 className="h-7 w-7" />
+                </div>
+                <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
+                  Pagamento Confirmado!
+                </h1>
+                <p className="text-sm leading-relaxed text-[#665B69]">
+                  Seu acesso foi liberado automaticamente. Você já pode explorar os conteúdos e
+                  acompanhar o agendamento das suas mentorias com Camila.
+                </p>
+                <div className="rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4 text-left text-xs text-[#564D58]">
+                  <p>
+                    <strong>Instruções de acesso:</strong> Entre na sua área de membros pelo botão
+                    abaixo. Caso tenha adquirido sessões individuais, Camila fará o agendamento e
+                    você receberá uma notificação.
+                  </p>
+                </div>
+                <Button
+                  fullWidth
+                  size="lg"
+                  onClick={async () => {
+                    await refreshUser();
+                    navigate('/app');
+                  }}
+                >
+                  Acessar minha área de membros
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <Badge tone="warning">Aguardando confirmação</Badge>
+                  <span className="text-sm font-semibold text-[#3E0049]">
+                    {formatCurrencyBrl(paymentOrder.amountCents)}
+                  </span>
+                </div>
+                <h1 className="font-display text-2xl font-semibold text-[#3E0049]">
+                  Finalize seu pagamento
+                </h1>
+
+                {paymentOrder.pixCopyPaste && (
+                  <div className="space-y-2 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[#3E0049]">
+                      Pix Copia e Cola
+                    </p>
+                    <p className="break-all rounded-xl border border-[#E8E1D9] bg-white p-3 font-mono text-xs text-[#1F1722]">
+                      {paymentOrder.pixCopyPaste}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(paymentOrder.pixCopyPaste ?? '');
+                        showToast('Código Pix copiado.', 'success');
+                      }}
+                    >
+                      Copiar código Pix
+                    </Button>
+                  </div>
+                )}
+
+                {paymentOrder.checkoutUrl && (
+                  <a
+                    href={paymentOrder.checkoutUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block"
+                  >
+                    <Button fullWidth size="lg">
+                      Abrir página segura de pagamento
+                      <ExternalLink className="h-4 w-4" />
+                    </Button>
+                  </a>
+                )}
+
+                {paymentOrder.message && (
+                  <div className="rounded-xl border border-[#F0DCAD] bg-[#FBF4E3] p-3.5 text-xs leading-relaxed text-[#7A5106]">
+                    {paymentOrder.message}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <Button variant="outline" fullWidth onClick={refreshStatus}>
+                    Verificar confirmação
+                  </Button>
+                  {config?.isDevelopment && paymentOrder.mode === 'dev_sandbox' && (
+                    <Button variant="gold" fullWidth onClick={confirmDevSandboxWebhook}>
+                      Simular Webhook Aprovado (Dev)
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </Card>
+        ) : (
+          <div className="space-y-5">
+            {/* Guided Stepper */}
+            <nav
+              aria-label="Etapas da inscrição"
+              className={`grid gap-2 ${isDirectLinkMode ? 'grid-cols-2' : 'grid-cols-3'}`}
+            >
+              {(isDirectLinkMode
+                ? [
+                    { num: 2 as const, label: '1. Seus Dados' },
+                    { num: 3 as const, label: '2. Pagamento' },
+                  ]
+                : [
+                    { num: 1 as const, label: '1. Mentoria' },
+                    { num: 2 as const, label: '2. Seus Dados' },
+                    { num: 3 as const, label: '3. Pagamento' },
+                  ]
+              ).map((s) => {
+                const isDone = step > s.num;
+                const isCurrent = step === s.num;
+                const canJump =
+                  (isDirectLinkMode ? s.num >= 2 : s.num === 1 || (s.num === 2 && Boolean(selectedProduct)));
+                return (
+                  <button
+                    key={s.num}
+                    type="button"
+                    disabled={!canJump || s.num > step}
+                    onClick={() => {
+                      if (s.num < step) {
+                        setError('');
+                        setStep(s.num);
+                      }
+                    }}
+                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition ${
+                      isCurrent
+                        ? 'border-[#3E0049] bg-[#3E0049] text-white'
+                        : isDone
+                          ? 'border-[#C6E6D4] bg-[#ECF7F1] text-[#1C6445]'
+                          : 'border-[#E8E1D9] bg-white text-[#746978]'
+                    }`}
+                  >
+                    {isDone && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    <span className="truncate">{s.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {isDirectLinkMode && selectedProduct && (
+              <Card className="border-[#E2C275] bg-white space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge tone="gold">Oferta Direta</Badge>
+                      <Badge tone="plum">
+                        {BILLING_CYCLE_LABELS[selectedProduct.billing_cycle ?? 'avulsa']}
+                      </Badge>
+                    </div>
+                    <h2 className="mt-2 font-display text-2xl font-semibold text-[#3E0049]">
+                      {selectedProduct.name}
+                    </h2>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#594E5C]">
+                      Investimento
+                    </p>
+                    <p className="text-xl font-bold text-[#3E0049]">
+                      {formatPriceWithCycle(selectedProduct.price_cents, selectedProduct.billing_cycle)}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-xs leading-relaxed text-[#433946]">{selectedProduct.description}</p>
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                  {selectedProduct.individual_mentorships_count > 0 &&
+                  selectedProduct.mentorship_format !== 'conteudo' ? (
+                    <span className="rounded-lg bg-[#F4ECF6] px-2.5 py-1 text-[#3E0049]">
+                      {selectedProduct.individual_mentorships_count} sessão(ões) 1:1
+                    </span>
+                  ) : (
+                    <span className="rounded-lg bg-[#FAF6EC] px-2.5 py-1 text-[#945D06]">
+                      Acesso completo aos cursos • Sem sessões 1:1
+                    </span>
+                  )}
+                  <span className="rounded-lg bg-[#F3EFEA] px-2.5 py-1 text-[#564D58]">
+                    {selectedProduct.access_duration_days
+                      ? `${selectedProduct.access_duration_days} dias de acesso`
+                      : 'Acesso contínuo'}
+                  </span>
+                </div>
+                {selectedProduct.modules && selectedProduct.modules.length > 0 && (
+                  <p className="text-[11px] text-[#594E5C]">
+                    Módulos incluídos:{' '}
+                    <strong className="text-[#3E0049]">
+                      {selectedProduct.modules.map((m) => m.title).join(' • ')}
+                    </strong>
+                  </p>
+                )}
+              </Card>
+            )}
+
+            {/* STEP 1: SELECT MENTORSHIP / PROGRAM */}
+            {step === 1 && (
+              <div className="animate-fade-slide space-y-5">
+                <div>
+                  <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
+                    Escolha sua Mentoria
+                  </h1>
+                  <p className="mt-1 text-sm text-[#665B69]">
+                    Selecione o programa ideal para avançar ao preenchimento dos seus dados.
+                  </p>
+                </div>
+
+                {loadingProducts ? (
+                  <Card>Carregando programas...</Card>
+                ) : products.length === 0 ? (
+                  <Card>Nenhum programa disponível no momento.</Card>
+                ) : (
+                  <div className="-mx-4 flex snap-x snap-mandatory gap-3.5 overflow-x-auto px-4 pb-3 md:mx-0 md:grid md:grid-cols-2 md:gap-4 md:overflow-visible md:px-0 md:pb-0">
+                    {products.map((prod) => {
+                      const isSelected = prod.id === selectedId;
+                      return (
+                        <button
+                          key={prod.id}
+                          type="button"
+                          onClick={() => setSelectedId(prod.id)}
+                          className={`flex w-[84vw] max-w-[340px] shrink-0 snap-center flex-col justify-between overflow-hidden rounded-2xl border text-left transition-all md:w-auto md:max-w-none ${
+                            isSelected
+                              ? 'border-[#3E0049] bg-white shadow-[0_8px_24px_rgba(62,0,73,0.12)] ring-2 ring-[#3E0049]/20'
+                              : 'border-[#DFD4CA] bg-white/90 hover:border-[#C7B7CA]'
+                          }`}
+                        >
+                          <div className="w-full">
+                            <div
+                              className={`h-1.5 w-full ${
+                                isSelected ? 'bg-[#3E0049]' : prod.featured ? 'bg-[#C98C0E]' : 'bg-[#E8E1D9]'
+                              }`}
+                            />
+                            <div className="p-4">
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {prod.featured && <Badge tone="gold">Destaque</Badge>}
+                                  <Badge tone="plum">
+                                    {BILLING_CYCLE_LABELS[prod.billing_cycle ?? 'avulsa']}
+                                  </Badge>
+                                </div>
+                                {isSelected && <Badge tone="success">Selecionada</Badge>}
+                              </div>
+
+                              <h2 className="mt-2.5 font-display text-2xl font-semibold leading-snug text-[#3E0049]">
+                                {prod.name}
+                              </h2>
+                              <p className="mt-0.5 text-[11px] font-semibold text-[#A86F05]">
+                                {MENTORSHIP_FORMAT_LABELS[prod.mentorship_format ?? 'hibrida']}
+                              </p>
+                              <p className="mt-2 text-xs leading-relaxed text-[#665B69]">
+                                {prod.description}
+                              </p>
+
+                              <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-medium text-[#564D58]">
+                                {prod.individual_mentorships_count > 0 &&
+                                prod.mentorship_format !== 'conteudo' ? (
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-[#F4ECF6] px-2 py-1 text-[#3E0049]">
+                                    <Sparkles className="h-3 w-3" />
+                                    {prod.individual_mentorships_count} 1:1
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-[#FAF6EC] px-2 py-1 text-[#945D06]">
+                                    Somente cursos (sem sessões)
+                                  </span>
+                                )}
+                                <span className="rounded-lg bg-[#F3EFEA] px-2 py-1">
+                                  {prod.access_duration_days
+                                    ? `${prod.access_duration_days} dias`
+                                    : 'Contínuo'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex w-full items-center justify-between border-t border-[#EFEAE4] bg-[#FAF8F5] px-4 py-3">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#665B69]">
+                              Investimento
+                            </span>
+                            <span className="whitespace-nowrap text-base font-bold text-[#3E0049]">
+                              {formatPriceWithCycle(prod.price_cents, prod.billing_cycle)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <Button
+                  type="button"
+                  fullWidth
+                  size="lg"
+                  disabled={!selectedProduct}
+                  onClick={() => {
+                    setError('');
+                    setStep(2);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                >
+                  Continuar com esta mentoria
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+
+            {/* STEP 2: CUSTOMER DATA */}
+            {step === 2 && selectedProduct && (
+              <form onSubmit={handleAdvanceToPayment} className="animate-fade-slide space-y-4">
+                {!isDirectLinkMode && (
+                  <Card
+                    padding="sm"
+                    className="flex flex-wrap items-center justify-between gap-3 border-[#E3D0E8] bg-[#FAF6FB]"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#A86F05]">
+                        Mentoria selecionada
+                      </p>
+                      <p className="truncate text-sm font-semibold text-[#3E0049]">
+                        {selectedProduct.name} •{' '}
+                        {formatPriceWithCycle(
+                          selectedProduct.price_cents,
+                          selectedProduct.billing_cycle,
+                        )}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setError('');
+                        setStep(1);
+                      }}
+                    >
+                      Alterar
+                    </Button>
+                  </Card>
+                )}
+
+                {shouldCollectCustomerData ? (
+                  <Card className="space-y-4">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
+                          Seus Dados de Acesso
+                        </h1>
+                        {isMemberSession && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUseCustomCustomerForm(false);
+                              setError('');
+                            }}
+                            className="text-xs font-semibold text-[#3E0049] underline"
+                          >
+                            Usar minha conta atual
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-[#665B69]">
+                        {user?.role === 'admin'
+                          ? 'Modo visualização/teste: preencha os dados do cliente para iniciar o pedido.'
+                          : (
+                              <>
+                                Já tem conta?{' '}
+                                <Link to="/login" className="font-semibold text-[#3E0049] underline">
+                                  Faça login primeiro
+                                </Link>
+                                .
+                              </>
+                            )}
+                      </p>
+                    </div>
+                    <Input
+                      label="Nome completo"
+                      name="customer_full_name"
+                      autoComplete="off"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      required
+                    />
+                    <Input
+                      label="E-mail"
+                      name="customer_email"
+                      type="email"
+                      autoComplete="off"
+                      placeholder="cliente@exemplo.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      required
+                    />
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Input
+                        label="CPF"
+                        name="customer_cpf"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="000.000.000-00"
+                        maxLength={14}
+                        value={cpf}
+                        onChange={(e) => setCpf(formatCpfMask(e.target.value))}
+                        required
+                      />
+                      <Input
+                        label="WhatsApp"
+                        name="customer_phone"
+                        type="tel"
+                        autoComplete="off"
+                        placeholder="(11) 99999-9999"
+                        maxLength={19}
+                        value={phone}
+                        onChange={(e) => setPhone(formatPhoneBrMask(e.target.value))}
+                        required
+                      />
+                    </div>
+                    <Input
+                      label="Crie sua senha de acesso (mínimo 8 caracteres)"
+                      name="customer_new_password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                    />
+                    <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-[#564D58]">
+                      <input
+                        type="checkbox"
+                        checked={lgpdConsent}
+                        onChange={(e) => setLgpdConsent(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#3E0049]"
+                        required
+                      />
+                      <span>
+                        Concordo com os{' '}
+                        <Link
+                          to="/termos"
+                          target="_blank"
+                          className="font-semibold text-[#3E0049] underline"
+                        >
+                          Termos de Uso
+                        </Link>{' '}
+                        e com a{' '}
+                        <Link
+                          to="/privacidade"
+                          target="_blank"
+                          className="font-semibold text-[#3E0049] underline"
+                        >
+                          Política de Privacidade (LGPD)
+                        </Link>
+                        .
+                      </span>
+                    </label>
+                  </Card>
+                ) : (
+                  <Card className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h1 className="font-display text-2xl font-semibold text-[#3E0049]">
+                        Confirmar Conta
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUseCustomCustomerForm(true);
+                          setError('');
+                        }}
+                        className="text-xs font-semibold text-[#3E0049] underline"
+                      >
+                        Preencher outros dados
+                      </button>
+                    </div>
+                    <p className="text-sm text-[#564D58]">
+                      Comprando como <strong className="text-[#1F1722]">{user?.fullName}</strong> (
+                      {user?.email}).
+                    </p>
+                  </Card>
+                )}
+
+                {error && (
+                  <div className="rounded-xl border border-[#F2CAD0] bg-[#FDF0F2] px-4 py-3 text-sm text-[#942435]">
+                    {error}
+                  </div>
+                )}
+
+                  <div className="flex flex-col-reverse gap-2.5 sm:flex-row">
+                    {!isDirectLinkMode && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        fullWidth
+                        onClick={() => {
+                          setError('');
+                          setStep(1);
+                        }}
+                      >
+                        Voltar
+                      </Button>
+                    )}
+                    <Button type="submit" fullWidth size="lg">
+                      Ir para pagamento
+                      <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+              </form>
+            )}
+
+            {/* STEP 3: PAYMENT METHOD */}
+            {step === 3 && selectedProduct && (
+              <form onSubmit={handleCheckout} className="animate-fade-slide space-y-4">
+                <Card
+                  padding="sm"
+                  className="space-y-2 border-[#E3D0E8] bg-[#FAF6FB]"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#A86F05]">
+                        Resumo do pedido
+                      </p>
+                      <p className="text-sm font-semibold text-[#3E0049]">{selectedProduct.name}</p>
+                      <p className="text-xs text-[#665B69]">
+                        {user ? user.email : `${fullName} • ${email}`}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-sm font-bold text-[#3E0049]">
+                      {formatPriceWithCycle(
+                        selectedProduct.price_cents,
+                        selectedProduct.billing_cycle,
+                      )}
+                    </span>
+                  </div>
+                </Card>
+
+                <Card className="space-y-3">
+                  <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
+                    Forma de Pagamento
+                  </h1>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('pix')}
+                      className={`flex min-h-[58px] items-center justify-center gap-2.5 rounded-xl border px-3 text-sm font-semibold transition ${
+                        paymentMethod === 'pix'
+                          ? 'border-[#3E0049] bg-[#F4ECF6] text-[#3E0049] ring-2 ring-[#3E0049]/15'
+                          : 'border-[#E8E1D9] bg-white text-[#564D58] hover:border-[#C7B7CA]'
+                      }`}
+                    >
+                      <PaymentMethodIcon method="pix" size={26} />
+                      <span>Pix</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('credit_card')}
+                      className={`flex min-h-[58px] items-center justify-center gap-2.5 rounded-xl border px-3 text-sm font-semibold transition ${
+                        paymentMethod === 'credit_card'
+                          ? 'border-[#3E0049] bg-[#F4ECF6] text-[#3E0049] ring-2 ring-[#3E0049]/15'
+                          : 'border-[#E8E1D9] bg-white text-[#564D58] hover:border-[#C7B7CA]'
+                      }`}
+                    >
+                      <PaymentMethodIcon method="credit_card" size={26} />
+                      <span>Cartão de Crédito</span>
+                    </button>
+                  </div>
+                  {configuredGateways.length > 1 && (
+                    <div className="space-y-1.5 pt-1">
+                      <p className="text-xs font-semibold text-[#594E5C]">
+                        Processador / Gateway de Pagamento
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {configuredGateways.map((gw) => (
+                          <button
+                            key={gw.name}
+                            type="button"
+                            onClick={() => setSelectedGateway(gw.name)}
+                            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                              selectedGateway === gw.name
+                                ? 'border-[#3E0049] bg-[#3E0049] text-white'
+                                : 'border-[#DDD3C8] bg-white text-[#433946]'
+                            }`}
+                          >
+                            {gw.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="flex items-center gap-1.5 text-xs text-[#665B69]">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-[#1C6445]" />
+                    Ambiente seguro. Nenhum dado completo de cartão é armazenado na plataforma.
+                  </p>
+                </Card>
+
+                <Card padding="sm" className="flex items-center gap-3 border-[#F0DCAD] bg-[#FFFDF8]">
+                  <img
+                    src={seloGarantia}
+                    alt="Selo Garantia 7 Dias"
+                    className="h-14 w-14 shrink-0 object-contain"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#3E0049]">
+                      Garantia incondicional de 7 dias
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-[#564D58]">
+                      Reembolso integral dentro de 7 dias corridos após a compra.{' '}
+                      <Link to="/reembolso" target="_blank" className="font-semibold text-[#3E0049] underline">
+                        Ler política
+                      </Link>
+                      .
+                    </p>
+                  </div>
+                </Card>
+
+                {error && (
+                  <div className="rounded-xl border border-[#F2CAD0] bg-[#FDF0F2] px-4 py-3 text-sm text-[#942435]">
+                    {error}
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse gap-2.5 pt-1 sm:flex-row">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    fullWidth
+                    onClick={() => {
+                      setError('');
+                      setStep(2);
+                    }}
+                  >
+                    Voltar
+                  </Button>
+                  <Button type="submit" fullWidth size="lg" loading={submitting}>
+                    Continuar para pagamento (
+                    {formatPriceWithCycle(
+                      selectedProduct.price_cents,
+                      selectedProduct.billing_cycle,
+                    )}
+                    )
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Checkout Footer */}
+      <footer className="mt-auto border-t border-[#E8E1D9] bg-white px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex max-w-2xl flex-col items-center gap-4 text-center">
+          <BrandLogo variant="transparent" size="sm" />
+          <p className="inline-flex items-center gap-1.5 text-xs text-[#665B69]">
+            <Lock className="h-3.5 w-3.5 text-[#1C6445]" />
+            Pagamento processado em ambiente protegido • Liberação automática na área de membros
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-[#746978]">
+            <Link to="/" className="hover:text-[#3E0049]">
+              Página inicial
+            </Link>
+            <span>•</span>
+            <Link to="/login" className="hover:text-[#3E0049]">
+              Já sou membro
+            </Link>
+            <span>•</span>
+            <Link to="/termos" className="hover:text-[#3E0049]">
+              Termos de Uso
+            </Link>
+            <span>•</span>
+            <Link to="/privacidade" className="hover:text-[#3E0049]">
+              Privacidade (LGPD)
+            </Link>
+            <span>•</span>
+            <Link to="/reembolso" className="hover:text-[#3E0049]">
+              Reembolso (7 dias)
+            </Link>
+          </div>
+          <p className="text-[11px] text-[#9A909D]">
+            © {new Date().getFullYear()} Camila Machado Mentoria
+          </p>
+        </div>
+      </footer>
+    </div>
+  );
+}

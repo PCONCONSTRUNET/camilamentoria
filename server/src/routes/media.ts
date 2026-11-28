@@ -1,0 +1,77 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Router } from 'express';
+import type { DatabaseSync } from 'node:sqlite';
+import { env } from '../config/env.js';
+import { requireAuth } from '../middleware/auth.js';
+import { canMemberAccessLesson } from '../services/access/AccessService.js';
+
+export function createMediaRouter(getDb: () => DatabaseSync): Router {
+  const router = Router();
+
+  // Protected lesson media stream (audio, video, pdf, complementary material) with Range support
+  router.get('/lessons/:lessonId', requireAuth, (req, res) => {
+    const db = getDb();
+    const lessonId = String(req.params.lessonId);
+    const lesson = db
+      .prepare(
+        `SELECT id, title, storage_filename, mime_type
+         FROM lessons WHERE id = ? LIMIT 1`,
+      )
+      .get(lessonId) as
+      | { id: string; title: string; storage_filename: string | null; mime_type: string | null }
+      | undefined;
+
+    if (!lesson || !lesson.storage_filename) {
+      res.status(404).json({ error: 'Arquivo não encontrado.' });
+      return;
+    }
+
+    if (req.user!.role === 'member') {
+      const allowed = canMemberAccessLesson(db, req.user!.id, lesson.id);
+      if (!allowed) {
+        res.status(403).json({ error: 'Você não possui permissão para acessar este conteúdo.' });
+        return;
+      }
+    }
+
+    const safeFile = path.basename(lesson.storage_filename);
+    const fullPath = path.join(env.uploadsDir, 'protected', safeFile);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Arquivo não encontrado no armazenamento.' });
+      return;
+    }
+
+    const stat = fs.statSync(fullPath);
+    const fileSize = stat.size;
+    const mimeType = lesson.mime_type || 'application/octet-stream';
+    const range = req.headers.range;
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0] || '0', 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      if (isNaN(start) || isNaN(end) || start >= fileSize || end >= fileSize || start > end) {
+        res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+        return;
+      }
+
+      const chunkSize = end - start + 1;
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+      res.setHeader('Content-Length', String(chunkSize));
+      res.setHeader('Content-Type', mimeType);
+      fs.createReadStream(fullPath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.setHeader('Content-Length', String(fileSize));
+    res.setHeader('Content-Type', mimeType);
+    fs.createReadStream(fullPath).pipe(res);
+  });
+
+  return router;
+}

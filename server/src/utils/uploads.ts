@@ -1,0 +1,66 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import multer from 'multer';
+import { env } from '../config/env.js';
+
+const PUBLIC_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']);
+const PUBLIC_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const LESSON_MEDIA_MIMES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/wav',
+  'audio/ogg',
+  'audio/webm',
+  'application/pdf',
+  'application/zip',
+  'text/plain',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+function createDiskStorage(subFolder: 'public' | 'protected') {
+  return multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      const dir = path.join(env.uploadsDir, subFolder);
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase().replace(/[^a-z0-9.]/g, '');
+      cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`);
+    },
+  });
+}
+
+export const uploadPublicImage = multer({
+  storage: createDiskStorage('public'),
+  limits: { fileSize: 8 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (PUBLIC_IMAGE_MIMES.has(file.mimetype)) cb(null, true);
+    else cb(new Error('Formato de imagem não suportado. Use PNG, JPG, WEBP ou SVG.'));
+  },
+});
+
+export const uploadPublicVideo = multer({
+  storage: createDiskStorage('public'),
+  limits: { fileSize: 250 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (PUBLIC_VIDEO_MIMES.has(file.mimetype)) cb(null, true);
+    else cb(new Error('Formato de vídeo não suportado. Envie MP4, WebM ou MOV (ou cole um link do YouTube/Vimeo).'));
+  },
+});
+
+export const uploadLessonMedia = multer({
+  storage: createDiskStorage('protected'),
+  limits: { fileSize: 250 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (LESSON_MEDIA_MIMES.has(file.mimetype)) cb(null, true);
+    else cb(new Error(`Tipo de arquivo não suportado: ${file.mimetype}`));
+  },
+});

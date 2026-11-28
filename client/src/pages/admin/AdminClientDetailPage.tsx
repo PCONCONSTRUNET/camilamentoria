@@ -1,0 +1,912 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Award,
+  Calendar,
+  CheckCircle2,
+  CreditCard,
+  FileEdit,
+  Layers,
+  Megaphone,
+  MessageCircle,
+  PackageCheck,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  Video,
+} from 'lucide-react';
+import { Card } from '../../components/ui/Card';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Input, Select, Textarea } from '../../components/ui/Input';
+import { BottomSheet } from '../../components/ui/BottomSheet';
+import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
+import { useToast } from '../../context/ToastContext';
+
+interface ClientDetailData {
+  client: {
+    id: string;
+    full_name: string;
+    email: string;
+    phone: string;
+    status: 'active' | 'pending' | 'suspended' | 'canceled';
+    admin_notes: string;
+  };
+  enrollments: Array<{
+    id: string;
+    product_id: string;
+    product_name: string;
+    status: string;
+    expires_at: string | null;
+    individual_mentorships_granted?: number;
+  }>;
+  payments: Array<{
+    id: string;
+    product_name: string;
+    amount_cents: number;
+    gateway: string;
+    status: string;
+    created_at: string;
+  }>;
+  mentorships: Array<{
+    id: string;
+    title: string;
+    starts_at: string;
+    duration_minutes: number;
+    status: string;
+    conference_status: string;
+    meet_url: string | null;
+    manual_meet_url: string | null;
+    meeting_channel?: 'meet' | 'whatsapp';
+  }>;
+  overrides: Array<{
+    id: string;
+    access_mode: 'grant' | 'restrict';
+    module_title: string | null;
+    lesson_title: string | null;
+    reason: string;
+  }>;
+}
+
+type DetailTab = 'overview' | 'access' | 'payments' | 'profile';
+
+const CLIENT_STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' }> = {
+  active: { label: 'Ativo', tone: 'success' },
+  pending: { label: 'Pendente', tone: 'warning' },
+  suspended: { label: 'Suspenso', tone: 'danger' },
+  canceled: { label: 'Cancelado', tone: 'danger' },
+};
+
+const ENROLLMENT_STATUS_LABELS: Record<string, string> = {
+  active: 'Ativo',
+  pending: 'Pendente',
+  expired: 'Expirado',
+  canceled: 'Cancelado',
+  revoked: 'Revogado',
+};
+
+const PAYMENT_STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' }> = {
+  approved: { label: 'Aprovado', tone: 'success' },
+  pending: { label: 'Pendente', tone: 'warning' },
+  rejected: { label: 'Recusado', tone: 'danger' },
+  refunded: { label: 'Reembolsado', tone: 'warning' },
+  canceled: { label: 'Cancelado', tone: 'danger' },
+};
+
+const GATEWAY_LABELS: Record<string, string> = {
+  mercadopago: 'Mercado Pago',
+  efi: 'Efí Bank',
+  stripe: 'Stripe',
+  manual: 'Registro Manual',
+};
+
+export function AdminClientDetailPage() {
+  const { id } = useParams();
+  const { showToast } = useToast();
+
+  const [data, setData] = useState<ClientDetailData | null>(null);
+  const [products, setProducts] = useState<Array<{ id: string; name: string }>>([]);
+  const [modules, setModules] = useState<Array<{ id: string; title: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [status, setStatus] = useState<'active' | 'pending' | 'suspended' | 'canceled'>('active');
+  const [adminNotes, setAdminNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Modals
+  const [enrollOpen, setEnrollOpen] = useState(false);
+  const [selectedProductId, setSelectedProductId] = useState('');
+
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [overrideModuleId, setOverrideModuleId] = useState('');
+  const [overrideMode, setOverrideMode] = useState<'grant' | 'restrict'>('grant');
+  const [overrideReason, setOverrideReason] = useState('');
+
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [mTitle, setMTitle] = useState('Mentoria Individual Integrativa');
+  const [mDate, setMDate] = useState('');
+  const [mTime, setMTime] = useState('14:00');
+  const [mDuration, setMDuration] = useState(60);
+  const [mNotes, setMNotes] = useState('');
+  const [mChannel, setMChannel] = useState<'meet' | 'whatsapp'>('meet');
+  const [mManualLink, setMManualLink] = useState('');
+  const [scheduling, setScheduling] = useState(false);
+
+  async function loadAll() {
+    if (!id) return;
+    setLoading(true);
+    try {
+      const [detail, prods, cont] = await Promise.all([
+        apiFetch<ClientDetailData>(`/api/admin/clients/${id}`),
+        apiFetch<{ products: Array<{ id: string; name: string }> }>('/api/admin/products'),
+        apiFetch<{ modules: Array<{ id: string; title: string }> }>('/api/admin/contents'),
+      ]);
+      setData(detail);
+      setFullName(detail.client.full_name);
+      setPhone(detail.client.phone ?? '');
+      setStatus(detail.client.status);
+      setAdminNotes(detail.client.admin_notes ?? '');
+      setProducts(prods.products);
+      setModules(cont.modules);
+      if (prods.products[0]) setSelectedProductId(prods.products[0].id);
+      if (cont.modules[0]) setOverrideModuleId(cont.modules[0].id);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadAll();
+  }, [id]);
+
+  async function handleSaveClient(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id) return;
+    setSaving(true);
+    try {
+      await apiFetch(`/api/admin/clients/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ fullName, phone, status, adminNotes }),
+      });
+      showToast('Dados da cliente atualizados.', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao atualizar.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleGrantProduct(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id || !selectedProductId) return;
+    try {
+      await apiFetch(`/api/admin/clients/${id}/enrollments`, {
+        method: 'POST',
+        body: JSON.stringify({ productId: selectedProductId }),
+      });
+      setEnrollOpen(false);
+      showToast('Acesso ao produto liberado.', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao liberar.', 'error');
+    }
+  }
+
+  async function handleRevokeEnrollment(enrollmentId: string) {
+    if (!id) return;
+    await apiFetch(`/api/admin/clients/${id}/enrollments/${enrollmentId}`, { method: 'DELETE' });
+    showToast('Matrícula revogada.', 'info');
+    await loadAll();
+  }
+
+  async function handleAddOverride(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id || !overrideModuleId) return;
+    await apiFetch(`/api/admin/clients/${id}/overrides`, {
+      method: 'POST',
+      body: JSON.stringify({
+        moduleId: overrideModuleId,
+        accessMode: overrideMode,
+        reason: overrideReason,
+      }),
+    });
+    setOverrideOpen(false);
+    setOverrideReason('');
+    showToast('Regra de conteúdo aplicada.', 'success');
+    await loadAll();
+  }
+
+  async function handleScheduleMentorship(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id) return;
+    setScheduling(true);
+    try {
+      await apiFetch('/api/admin/mentorships', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: id,
+          title: mTitle,
+          date: mDate,
+          time: mTime,
+          durationMinutes: Number(mDuration),
+          notes: mNotes,
+          meetingChannel: mChannel,
+          manualMeetUrl: mManualLink || null,
+          useGoogleMeet: mChannel === 'meet',
+        }),
+      });
+      setScheduleOpen(false);
+      setMNotes('');
+      setMManualLink('');
+      setMChannel('meet');
+      showToast('Mentoria individual agendada!', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao agendar.', 'error');
+    } finally {
+      setScheduling(false);
+    }
+  }
+
+  async function handleCompleteMentorship(mentorshipId: string) {
+    try {
+      await apiFetch(`/api/admin/mentorships/${mentorshipId}/complete`, { method: 'POST' });
+      showToast('Sessão contabilizada como realizada!', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao concluir sessão.', 'error');
+    }
+  }
+
+  async function handleAnnounceMentorship(mentorshipId: string) {
+    try {
+      await apiFetch(`/api/admin/mentorships/${mentorshipId}/announce`, { method: 'POST' });
+      showToast('Anúncio da sessão enviado no aplicativo da cliente.', 'success');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao anunciar sessão.', 'error');
+    }
+  }
+
+  async function handleQuickRecordSession() {
+    if (!id) return;
+    try {
+      const res = await apiFetch<{ completedSessions: number }>(
+        '/api/admin/mentorships/record-completed',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: id,
+            title: 'Sessão Mentoria ELO realizada',
+            durationMinutes: 60,
+          }),
+        }
+      );
+      showToast(
+        `+1 sessão contabilizada! Total: ${res.completedSessions}/6 para certificado.`,
+        'success'
+      );
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao contabilizar sessão.', 'error');
+    }
+  }
+
+  if (loading || !data) {
+    return <div className="h-52 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />;
+  }
+
+  const completedSessions = data.mentorships.filter((m) => m.status === 'completed').length;
+  const scheduledSessions = data.mentorships.filter((m) => m.status === 'scheduled').length;
+  const grantedSessions = data.enrollments
+    .filter((e) => e.status === 'active')
+    .reduce((acc, e) => acc + (e.individual_mentorships_granted ?? 0), 0);
+  const remainingSessions = Math.max(0, grantedSessions - completedSessions - scheduledSessions);
+  const certProgress = Math.min(6, completedSessions);
+  const certPercent = Math.round((certProgress / 6) * 100);
+
+  const digits = (data.client.phone || '').replace(/\D/g, '');
+  const waPhone = digits ? (digits.startsWith('55') ? digits : `55${digits}`) : '';
+  const statusInfo = CLIENT_STATUS_LABELS[data.client.status] ?? {
+    label: data.client.status,
+    tone: 'warning' as const,
+  };
+  const initials = data.client.full_name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+
+  return (
+    <div className="space-y-4 animate-fade-slide">
+      {/* Compact Breadcrumb & Primary Action Row */}
+      <div className="flex items-center justify-between gap-2">
+        <Link
+          to="/admin/clientes"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3E0049] hover:underline sm:text-sm"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Voltar para clientes
+        </Link>
+        <Button size="sm" onClick={() => setScheduleOpen(true)} className="whitespace-nowrap">
+          <Calendar className="h-3.5 w-3.5" />
+          Agendar 1:1
+        </Button>
+      </div>
+
+      {/* Executive Client Header + Compact 4-Col KPI Bar */}
+      <Card padding="sm" className="space-y-3.5 border-[#DFD2E3] bg-white sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#DFD2E3] bg-[#F4ECF6] font-display text-lg font-bold text-[#3E0049] sm:h-12 sm:w-12">
+              {initials}
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate font-display text-xl font-semibold leading-tight text-[#3E0049] sm:text-2xl">
+                  {data.client.full_name}
+                </h1>
+                <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
+              </div>
+              <p className="truncate text-xs text-[#665B69]">
+                {data.client.email}
+                {data.client.phone ? ` • ${data.client.phone}` : ''}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Compact Quick Actions Row */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => void handleQuickRecordSession()}
+            className="whitespace-nowrap text-xs"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            +1 Sessão realizada
+          </Button>
+          {waPhone && (
+            <a
+              href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
+                `Olá ${data.client.full_name.split(' ')[0]}! Passando para alinhar a sua próxima sessão da Mentoria ELO.`
+              )}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Button size="sm" variant="outline" className="whitespace-nowrap text-xs">
+                <MessageCircle className="h-3.5 w-3.5 text-[#1C6445]" />
+                WhatsApp
+              </Button>
+            </a>
+          )}
+          <Link to="/admin/certificados">
+            <Button size="sm" variant="secondary" className="whitespace-nowrap text-xs">
+              <Award className="h-3.5 w-3.5" />
+              Certificados
+            </Button>
+          </Link>
+        </div>
+
+        {/* Tight 4-column Ledger Strip (saves vertical space on mobile) */}
+        <div className="overflow-hidden rounded-xl border border-[#EAE2EC] bg-[#FAF8FC]">
+          <div className="grid grid-cols-4 divide-x divide-[#EAE2EC] text-center">
+            <div className="px-2 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#665B69]">
+                Contrat.
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-[#3E0049] sm:text-base">{grantedSessions}</p>
+            </div>
+            <div className="px-2 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#665B69]">
+                Realiz.
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-[#1C6445] sm:text-base">
+                {completedSessions}
+              </p>
+            </div>
+            <div className="px-2 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#665B69]">
+                Agend.
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-[#945D06] sm:text-base">
+                {scheduledSessions}
+              </p>
+            </div>
+            <div className="px-2 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#665B69]">
+                Rest.
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-[#1F1722] sm:text-base">
+                {remainingSessions}
+              </p>
+            </div>
+          </div>
+          <div className="border-t border-[#EAE2EC] bg-white px-3 py-2 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span className="text-[#564D58]">Progresso para Certificado</span>
+              <span className={certProgress >= 6 ? 'text-[#1C6445]' : 'text-[#3E0049]'}>
+                {certProgress}/6 ({certPercent}%)
+              </span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-[#EFEAE4]">
+              <div
+                className="h-full rounded-full bg-[#3E0049] transition-all"
+                style={{ width: `${certPercent}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Segmented Navigation Tabs */}
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        {[
+          { key: 'overview' as const, label: 'Resumo & Agenda', icon: Calendar, count: data.mentorships.length },
+          {
+            key: 'access' as const,
+            label: 'Produtos & Regras',
+            icon: Layers,
+            count: data.enrollments.length + data.overrides.length,
+          },
+          { key: 'payments' as const, label: 'Pagamentos', icon: CreditCard, count: data.payments.length },
+          { key: 'profile' as const, label: 'Cadastro & Notas', icon: FileEdit },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveTab(tab.key)}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                active
+                  ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
+                  : 'border-[#DFD2E3] bg-white text-[#433946] hover:border-[#3E0049]/40'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{tab.label}</span>
+              {typeof tab.count === 'number' && (
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                    active ? 'bg-white/20 text-white' : 'bg-[#F4ECF6] text-[#3E0049]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: Overview & Agenda */}
+      {activeTab === 'overview' && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card padding="sm" className="space-y-2.5 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#3E0049] sm:text-lg">Mentorias 1:1</h2>
+              <Button size="sm" variant="outline" onClick={() => setScheduleOpen(true)} className="whitespace-nowrap text-xs">
+                <Plus className="h-3.5 w-3.5" />
+                Agendar
+              </Button>
+            </div>
+            {data.mentorships.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-[#E4DBE7] py-5 text-center text-xs text-[#665B69]">
+                Nenhuma sessão agendada ou registrada.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {data.mentorships.map((m) => {
+                  const fmt = formatDateTimeSp(m.starts_at);
+                  const link = m.manual_meet_url || m.meet_url;
+                  const channel = m.meeting_channel === 'whatsapp' ? 'WhatsApp' : 'Google Meet';
+                  return (
+                    <div key={m.id} className="space-y-2 rounded-xl border border-[#EFEAE4] bg-[#FCFBFD] p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[#1F1722]">{m.title}</p>
+                          <p className="text-xs text-[#665B69]">
+                            {fmt.full} • {m.duration_minutes} min • {channel}
+                          </p>
+                        </div>
+                        <Badge
+                          tone={
+                            m.status === 'completed'
+                              ? 'success'
+                              : m.status === 'canceled'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                        >
+                          {m.status === 'completed'
+                            ? 'Realizada'
+                            : m.status === 'canceled'
+                              ? 'Cancelada'
+                              : 'Agendada'}
+                        </Badge>
+                      </div>
+                      {m.status === 'scheduled' && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => void handleCompleteMentorship(m.id)}
+                            className="text-xs"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Concluir
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleAnnounceMentorship(m.id)}
+                            className="text-xs"
+                          >
+                            <Megaphone className="h-3.5 w-3.5" />
+                            Anunciar
+                          </Button>
+                          {waPhone && (
+                            <a
+                              href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
+                                `Olá ${data.client.full_name.split(' ')[0]}! Sua sessão da Mentoria ELO (${m.title}) está marcada para ${fmt.full}.${link ? ` Link: ${link}` : ''}`
+                              )}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <Button size="sm" variant="outline" className="text-xs">
+                                <MessageCircle className="h-3.5 w-3.5 text-[#1C6445]" />
+                                WhatsApp
+                              </Button>
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+
+          <div className="space-y-4">
+            <Card padding="sm" className="space-y-2.5 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-[#3E0049] sm:text-lg">Produtos Ativos</h2>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setEnrollOpen(true)}
+                  className="whitespace-nowrap text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Liberar
+                </Button>
+              </div>
+              {data.enrollments.length === 0 ? (
+                <p className="text-xs text-[#665B69]">Nenhum produto liberado.</p>
+              ) : (
+                <div className="space-y-2">
+                  {data.enrollments.map((e) => (
+                    <div
+                      key={e.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-[#1F1722] sm:text-sm">
+                          {e.product_name}
+                        </p>
+                        <p className="text-[11px] text-[#665B69]">
+                          {e.expires_at ? `Expira em ${formatDateTimeSp(e.expires_at).date}` : 'Sem expiração'} •{' '}
+                          {ENROLLMENT_STATUS_LABELS[e.status] ?? e.status}
+                        </p>
+                      </div>
+                      {e.status === 'active' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeEnrollment(e.id)}
+                          aria-label="Revogar produto"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#9E2A3B] hover:bg-[#FDF0F2]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            {data.client.admin_notes && (
+              <Card padding="sm" className="border-[#E5D3A7] bg-[#FFFDF8] space-y-1 sm:p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A6306]">
+                  Observações da Camila
+                </p>
+                <p className="text-xs leading-relaxed text-[#433946]">{data.client.admin_notes}</p>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Products & Individual Content Rules */}
+      {activeTab === 'access' && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card padding="sm" className="space-y-2.5 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <PackageCheck className="h-4 w-4 text-[#3E0049]" />
+                <h2 className="text-base font-bold text-[#3E0049]">Produtos e Acessos</h2>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => setEnrollOpen(true)} className="whitespace-nowrap text-xs">
+                <Plus className="h-3.5 w-3.5" />
+                Liberar
+              </Button>
+            </div>
+            {data.enrollments.length === 0 ? (
+              <p className="text-xs text-[#665B69]">Nenhum produto liberado.</p>
+            ) : (
+              <div className="space-y-2">
+                {data.enrollments.map((e) => (
+                  <div key={e.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] px-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{e.product_name}</p>
+                      <p className="text-xs text-[#665B69]">
+                        {e.expires_at ? `Expira em ${formatDateTimeSp(e.expires_at).date}` : 'Sem expiração'} •{' '}
+                        {ENROLLMENT_STATUS_LABELS[e.status] ?? e.status}
+                      </p>
+                    </div>
+                    {e.status === 'active' && (
+                      <Button size="sm" variant="ghost" onClick={() => void handleRevokeEnrollment(e.id)}>
+                        <Trash2 className="h-4 w-4 text-[#9E2A3B]" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card padding="sm" className="space-y-2.5 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 text-[#3E0049]" />
+                <h2 className="text-base font-bold text-[#3E0049]">Regras de Conteúdo</h2>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setOverrideOpen(true)} className="whitespace-nowrap text-xs">
+                <Plus className="h-3.5 w-3.5" />
+                Nova regra
+              </Button>
+            </div>
+            {data.overrides.length === 0 ? (
+              <p className="text-xs text-[#665B69]">Segue exatamente as regras dos produtos adquiridos.</p>
+            ) : (
+              <div className="space-y-2">
+                {data.overrides.map((ov) => (
+                  <div key={ov.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] px-3 py-2.5">
+                    <div className="min-w-0">
+                      <Badge tone={ov.access_mode === 'grant' ? 'success' : 'danger'}>
+                        {ov.access_mode === 'grant' ? 'Liberado manualmente' : 'Restringido'}
+                      </Badge>
+                      <p className="mt-1 truncate text-xs font-medium sm:text-sm">
+                        {ov.module_title || ov.lesson_title}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={async () => {
+                        await apiFetch(`/api/admin/clients/${id}/overrides/${ov.id}`, { method: 'DELETE' });
+                        await loadAll();
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 3: Payments */}
+      {activeTab === 'payments' && (
+        <Card padding="sm" className="space-y-2.5 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#3E0049] sm:text-lg">Histórico de Pagamentos</h2>
+            <Link to="/admin/financeiro" className="text-xs font-semibold text-[#3E0049] hover:underline">
+              Abrir financeiro completo
+            </Link>
+          </div>
+          {data.payments.length === 0 ? (
+            <p className="py-4 text-center text-xs text-[#665B69]">Nenhum pagamento registrado.</p>
+          ) : (
+            <div className="space-y-2">
+              {data.payments.map((p) => {
+                const payStatus = PAYMENT_STATUS_LABELS[p.status] ?? {
+                  label: p.status,
+                  tone: 'warning' as const,
+                };
+                return (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[#EFEAE4] px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-[#1F1722] sm:text-sm">
+                        {p.product_name}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#665B69]">
+                        <span>{GATEWAY_LABELS[p.gateway] ?? p.gateway}</span>
+                        <span>•</span>
+                        <span>{formatDateTimeSp(p.created_at).date}</span>
+                        <Badge tone={payStatus.tone}>{payStatus.label}</Badge>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-sm font-bold text-[#3E0049]">
+                      {formatCurrencyBrl(p.amount_cents)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* TAB 4: Editable Profile & Notes */}
+      {activeTab === 'profile' && (
+        <Card padding="sm" className="sm:p-5">
+          <h2 className="mb-3 text-base font-bold text-[#3E0049] sm:text-lg">
+            Dados Cadastrais & Anotações
+          </h2>
+          <form onSubmit={handleSaveClient} className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Input
+                label="Nome completo"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+              />
+              <Input
+                label="WhatsApp"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+            </div>
+            <Select
+              label="Situação do acesso"
+              value={status}
+              onChange={(e) => setStatus(e.target.value as typeof status)}
+            >
+              <option value="active">Ativo</option>
+              <option value="pending">Pendente</option>
+              <option value="suspended">Suspenso (bloqueia imediatamente)</option>
+              <option value="canceled">Cancelado</option>
+            </Select>
+            <Textarea
+              label="Observações internas da Camila"
+              rows={3}
+              value={adminNotes}
+              onChange={(e) => setAdminNotes(e.target.value)}
+            />
+            <div className="flex justify-end">
+              <Button type="submit" size="md" loading={saving}>
+                Salvar informações
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Grant Product Sheet */}
+      <BottomSheet open={enrollOpen} onClose={() => setEnrollOpen(false)} title="Liberar Produto">
+        <form onSubmit={handleGrantProduct} className="space-y-4">
+          <Select label="Produto ou Programa" value={selectedProductId} onChange={(e) => setSelectedProductId(e.target.value)}>
+            {products.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </Select>
+          <Button type="submit" fullWidth>Confirmar liberação</Button>
+        </form>
+      </BottomSheet>
+
+      {/* Override Sheet */}
+      <BottomSheet open={overrideOpen} onClose={() => setOverrideOpen(false)} title="Regra Individual de Conteúdo">
+        <form onSubmit={handleAddOverride} className="space-y-4">
+          <Select label="Módulo" value={overrideModuleId} onChange={(e) => setOverrideModuleId(e.target.value)}>
+            {modules.map((m) => (
+              <option key={m.id} value={m.id}>{m.title}</option>
+            ))}
+          </Select>
+          <Select label="Ação" value={overrideMode} onChange={(e) => setOverrideMode(e.target.value as 'grant' | 'restrict')}>
+            <option value="grant">Liberar módulo para esta cliente</option>
+            <option value="restrict">Restringir módulo para esta cliente</option>
+          </Select>
+          <Input label="Motivo (opcional)" value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} />
+          <Button type="submit" fullWidth>Aplicar regra</Button>
+        </form>
+      </BottomSheet>
+
+      {/* Schedule Individual Mentorship directly from Client Profile */}
+      <BottomSheet
+        open={scheduleOpen}
+        onClose={() => setScheduleOpen(false)}
+        title="Agendar Mentoria Individual"
+        subtitle={`Cliente: ${data.client.full_name} (Fuso America/Sao_Paulo)`}
+      >
+        <form onSubmit={handleScheduleMentorship} className="space-y-4">
+          <Input label="Título da mentoria" value={mTitle} onChange={(e) => setMTitle(e.target.value)} required />
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Data" type="date" value={mDate} onChange={(e) => setMDate(e.target.value)} required />
+            <Input label="Horário" type="time" value={mTime} onChange={(e) => setMTime(e.target.value)} required />
+          </div>
+          <Input label="Duração (minutos)" type="number" min={15} max={360} value={mDuration} onChange={(e) => setMDuration(Number(e.target.value))} required />
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-[#1F1722]">Onde será realizada a sessão?</label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMChannel('meet')}
+                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold transition ${
+                  mChannel === 'meet'
+                    ? 'border-[#3E0049] bg-[#3E0049] text-white'
+                    : 'border-[#DDD3C8] bg-white text-[#433946]'
+                }`}
+              >
+                <Video className="h-4 w-4" />
+                Google Meet
+              </button>
+              <button
+                type="button"
+                onClick={() => setMChannel('whatsapp')}
+                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold transition ${
+                  mChannel === 'whatsapp'
+                    ? 'border-[#1C6445] bg-[#1C6445] text-white'
+                    : 'border-[#DDD3C8] bg-white text-[#433946]'
+                }`}
+              >
+                <MessageCircle className="h-4 w-4" />
+                WhatsApp
+              </button>
+            </div>
+            <p
+              className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                mChannel === 'whatsapp'
+                  ? 'border-[#CFEAD9] bg-[#F4FBF7] text-[#17553B]'
+                  : 'border-[#DFD2E3] bg-[#FAF6FB] text-[#3E0049]'
+              }`}
+            >
+              {mChannel === 'whatsapp'
+                ? 'Esta sessão será realizada pelo WhatsApp com a cliente.'
+                : 'Esta sessão será realizada pelo Google Meet.'}
+            </p>
+          </div>
+          <Input
+            label={
+              mChannel === 'whatsapp'
+                ? 'Link direto do WhatsApp (opcional — vazio usa o oficial)'
+                : 'Link manual do Google Meet (opcional)'
+            }
+            type="url"
+            placeholder={mChannel === 'whatsapp' ? 'https://wa.me/55...' : 'https://meet.google.com/...'}
+            value={mManualLink}
+            onChange={(e) => setMManualLink(e.target.value)}
+          />
+          <Textarea label="Observações" rows={2} value={mNotes} onChange={(e) => setMNotes(e.target.value)} />
+          <Button type="submit" fullWidth size="md" loading={scheduling}>
+            Confirmar agendamento
+          </Button>
+        </form>
+      </BottomSheet>
+    </div>
+  );
+}

@@ -1,0 +1,750 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import type { DatabaseSync } from 'node:sqlite';
+import { requireMember } from '../middleware/auth.js';
+import {
+  canMemberAccessLesson,
+  getAccessibleLessonIds,
+  getMemberActiveEnrollments,
+} from '../services/access/AccessService.js';
+import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
+import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
+import { uploadPublicImage } from '../utils/uploads.js';
+
+const progressSchema = z.object({
+  completed: z.boolean().optional(),
+  lastPositionSeconds: z.number().int().min(0).optional(),
+  exerciseNotes: z.string().max(10000).optional(),
+});
+
+const profileUpdateSchema = z.object({
+  fullName: z.string().min(2, 'Informe seu nome completo.').max(120),
+  phone: z.string().max(30).optional().default(''),
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Informe a senha atual.'),
+  newPassword: z.string().min(8, 'A nova senha deve ter pelo menos 8 caracteres.'),
+});
+
+const pushSubscribeSchema = z.object({
+  endpoint: z.string().url(),
+  keys: z.object({
+    p256dh: z.string().min(1),
+    auth: z.string().min(1),
+  }),
+});
+
+export function createMemberRouter(getDb: () => DatabaseSync): Router {
+  const router = Router();
+  router.use(requireMember);
+
+  function computeJoinWindow(startsAtIso: string, endsAtIso: string, leadMinutes: number) {
+    const nowMs = Date.now();
+    const startMs = new Date(startsAtIso).getTime();
+    const endMs = new Date(endsAtIso).getTime();
+    const openMs = startMs - leadMinutes * 60_000;
+    const closeMs = endMs + 30 * 60_000;
+    return {
+      canJoinNow: nowMs >= openMs && nowMs <= closeMs,
+      opensAtIso: new Date(openMs).toISOString(),
+    };
+  }
+
+  function getMemberSessionsSummary(db: DatabaseSync, userId: string) {
+    const activeEnrollments = db
+      .prepare(
+        `SELECT e.individual_mentorships_granted, p.name AS product_name, p.billing_cycle, e.expires_at
+         FROM enrollments e
+         JOIN products p ON p.id = e.product_id
+         WHERE e.user_id = ? AND e.status = 'active'
+           AND (e.expires_at IS NULL OR e.expires_at >= ?)
+         ORDER BY e.created_at DESC`,
+      )
+      .all(userId, nowIso()) as Array<{
+      individual_mentorships_granted: number;
+      product_name: string;
+      billing_cycle: string;
+      expires_at: string | null;
+    }>;
+
+    const granted = activeEnrollments.reduce(
+      (sum, e) => sum + Number(e.individual_mentorships_granted ?? 0),
+      0,
+    );
+    const completed = (
+      db
+        .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'")
+        .get(userId) as { cnt: number }
+    ).cnt;
+    const scheduled = (
+      db
+        .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'scheduled'")
+        .get(userId) as { cnt: number }
+    ).cnt;
+
+    const primaryPlan = activeEnrollments[0] ?? null;
+    return {
+      planName: primaryPlan?.product_name ?? null,
+      billingCycle: primaryPlan?.billing_cycle ?? null,
+      expiresAt: primaryPlan?.expires_at ?? null,
+      granted,
+      completed,
+      scheduled,
+      remaining: Math.max(0, granted - completed),
+      certificateRequired: 6,
+      certificateEligible: completed >= 6,
+    };
+  }
+
+  function getAccessibleModulesData(db: DatabaseSync, userId: string) {
+    const accessibleLessonIds = getAccessibleLessonIds(db, userId);
+    if (accessibleLessonIds.size === 0) {
+      return [];
+    }
+
+    const modules = db
+      .prepare(
+        `SELECT m.id, m.title, m.description, m.cover_image_url, m.sort_order,
+                c.name AS category_name
+         FROM modules m
+         LEFT JOIN categories c ON c.id = m.category_id
+         WHERE m.status = 'published'
+         ORDER BY m.sort_order ASC, m.created_at ASC`,
+      )
+      .all() as Array<{
+      id: string;
+      title: string;
+      description: string;
+      cover_image_url: string | null;
+      sort_order: number;
+      category_name: string | null;
+    }>;
+
+    const progressRows = db
+      .prepare('SELECT lesson_id, completed, last_position_seconds, last_accessed_at FROM lesson_progress WHERE user_id = ?')
+      .all(userId) as Array<{
+      lesson_id: string;
+      completed: number;
+      last_position_seconds: number;
+      last_accessed_at: string;
+    }>;
+    const progressMap = new Map(progressRows.map((p) => [p.lesson_id, p]));
+
+    const allLessons = db
+      .prepare(
+        `SELECT id, module_id, title, summary, content_type, duration_seconds, cover_image_url, sort_order
+         FROM lessons
+         WHERE status = 'published'
+         ORDER BY sort_order ASC, created_at ASC`,
+      )
+      .all() as Array<{
+      id: string;
+      module_id: string;
+      title: string;
+      summary: string;
+      content_type: string;
+      duration_seconds: number;
+      cover_image_url: string | null;
+      sort_order: number;
+    }>;
+
+    const result = [];
+    for (const mod of modules) {
+      const modLessons = allLessons
+        .filter((l) => l.module_id === mod.id && accessibleLessonIds.has(l.id))
+        .map((l) => {
+          const prog = progressMap.get(l.id);
+          return {
+            id: l.id,
+            title: l.title,
+            summary: l.summary,
+            contentType: l.content_type,
+            durationSeconds: l.duration_seconds,
+            coverImageUrl: l.cover_image_url,
+            completed: prog?.completed === 1,
+            lastPositionSeconds: prog?.last_position_seconds ?? 0,
+            lastAccessedAt: prog?.last_accessed_at ?? null,
+          };
+        });
+
+      if (modLessons.length === 0) continue;
+      const completedCount = modLessons.filter((l) => l.completed).length;
+
+      result.push({
+        id: mod.id,
+        title: mod.title,
+        description: mod.description,
+        coverImageUrl: mod.cover_image_url,
+        categoryName: mod.category_name,
+        totalLessons: modLessons.length,
+        completedLessons: completedCount,
+        progressPercent: Math.round((completedCount / modLessons.length) * 100),
+        lessons: modLessons,
+      });
+    }
+
+    return result;
+  }
+
+  // Member Home screen data
+  router.get('/home', (req, res) => {
+    const db = getDb();
+    const userId = req.user!.id;
+    const firstName = req.user!.fullName.trim().split(/\s+/)[0] ?? req.user!.fullName;
+
+    const modules = getAccessibleModulesData(db, userId);
+
+    // Determine "continue studying" lesson (most recently accessed uncompleted, or first uncompleted)
+    let continueLesson: {
+      lessonId: string;
+      lessonTitle: string;
+      moduleId: string;
+      moduleTitle: string;
+      contentType: string;
+      lastPositionSeconds: number;
+    } | null = null;
+
+    const allModLessons = modules.flatMap((m) =>
+      m.lessons.map((l) => ({ ...l, moduleId: m.id, moduleTitle: m.title })),
+    );
+    const inProgress = allModLessons
+      .filter((l) => !l.completed && l.lastAccessedAt)
+      .sort((a, b) => (b.lastAccessedAt ?? '').localeCompare(a.lastAccessedAt ?? ''));
+    const nextUncompleted = inProgress[0] ?? allModLessons.find((l) => !l.completed) ?? allModLessons[0];
+
+    if (nextUncompleted) {
+      continueLesson = {
+        lessonId: nextUncompleted.id,
+        lessonTitle: nextUncompleted.title,
+        moduleId: nextUncompleted.moduleId,
+        moduleTitle: nextUncompleted.moduleTitle,
+        contentType: nextUncompleted.contentType,
+        lastPositionSeconds: nextUncompleted.lastPositionSeconds,
+      };
+    }
+
+    const settings = db
+      .prepare('SELECT mentorship_join_lead_minutes, whatsapp_number FROM platform_settings WHERE id = 1')
+      .get() as { mentorship_join_lead_minutes: number; whatsapp_number: string } | undefined;
+    const leadMin = settings?.mentorship_join_lead_minutes ?? 15;
+    const mentorWaDigits = String(settings?.whatsapp_number ?? '').replace(/\D/g, '');
+    const defaultWaUrl = mentorWaDigits
+      ? `https://wa.me/${mentorWaDigits.startsWith('55') ? mentorWaDigits : `55${mentorWaDigits}`}`
+      : null;
+    const now = nowIso();
+
+    const nextIndividual = db
+      .prepare(
+        `SELECT id, title, starts_at, ends_at, duration_minutes, status,
+                meeting_channel, conference_status, meet_url, manual_meet_url
+         FROM mentorships
+         WHERE user_id = ? AND status = 'scheduled' AND ends_at >= ?
+         ORDER BY starts_at ASC
+         LIMIT 1`,
+      )
+      .get(userId, now) as Record<string, unknown> | undefined;
+
+    let nextMentorship: Record<string, unknown> | null = null;
+    if (nextIndividual) {
+      const channel = (nextIndividual.meeting_channel as string | undefined) === 'whatsapp' ? 'whatsapp' : 'meet';
+      const effectiveLink =
+        (nextIndividual.manual_meet_url as string | null) ??
+        (channel === 'whatsapp' ? defaultWaUrl : (nextIndividual.meet_url as string | null));
+      const formatted = formatDateTimeBr(String(nextIndividual.starts_at));
+      const win = computeJoinWindow(
+        String(nextIndividual.starts_at),
+        String(nextIndividual.ends_at),
+        leadMin,
+      );
+      nextMentorship = {
+        kind: 'individual',
+        id: nextIndividual.id,
+        title: nextIndividual.title,
+        startsAt: nextIndividual.starts_at,
+        endsAt: nextIndividual.ends_at,
+        durationMinutes: nextIndividual.duration_minutes,
+        dateBr: formatted.date,
+        timeBr: formatted.time,
+        status: nextIndividual.status,
+        meetingChannel: channel,
+        conferenceStatus: nextIndividual.conference_status,
+        hasLink: Boolean(effectiveLink),
+        meetUrl: win.canJoinNow || channel === 'whatsapp' ? effectiveLink : null,
+        canJoinNow: (win.canJoinNow || channel === 'whatsapp') && Boolean(effectiveLink),
+        opensAtIso: win.opensAtIso,
+      };
+    }
+
+    const announcements = db
+      .prepare(
+        `SELECT id, title, body, published_at
+         FROM announcements
+         WHERE status = 'published'
+         ORDER BY published_at DESC
+         LIMIT 5`,
+      )
+      .all();
+
+    const unreadNotifications = db
+      .prepare('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND read_at IS NULL')
+      .get(userId) as { count: number };
+
+    res.json({
+      firstName,
+      continueLesson,
+      nextMentorship,
+      modules: modules.map(({ lessons: _lessons, ...m }) => m),
+      announcements,
+      unreadNotificationsCount: unreadNotifications.count,
+      joinLeadMinutes: leadMin,
+      sessionsSummary: getMemberSessionsSummary(db, userId),
+    });
+  });
+
+  // Contents list (modules + lessons + progress)
+  router.get('/contents', (req, res) => {
+    const db = getDb();
+    const modules = getAccessibleModulesData(db, req.user!.id);
+    const totalLessons = modules.reduce((acc, m) => acc + m.totalLessons, 0);
+    const completedLessons = modules.reduce((acc, m) => acc + m.completedLessons, 0);
+
+    res.json({
+      modules,
+      summary: {
+        totalLessons,
+        completedLessons,
+        overallProgressPercent:
+          totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0,
+      },
+    });
+  });
+
+  // Single lesson detail (strict anti-IDOR check)
+  router.get('/lessons/:lessonId', (req, res) => {
+    const db = getDb();
+    const userId = req.user!.id;
+    const lessonId = req.params.lessonId;
+
+    if (!canMemberAccessLesson(db, userId, lessonId)) {
+      res.status(403).json({ error: 'Você não tem acesso a esta aula ou conteúdo.' });
+      return;
+    }
+
+    const lesson = db
+      .prepare(
+        `SELECT l.*, m.title AS module_title
+         FROM lessons l
+         JOIN modules m ON m.id = l.module_id
+         WHERE l.id = ? LIMIT 1`,
+      )
+      .get(lessonId) as Record<string, unknown> | undefined;
+
+    if (!lesson) {
+      res.status(404).json({ error: 'Aula não encontrada.' });
+      return;
+    }
+
+    const progress = db
+      .prepare(
+        `SELECT completed, completed_at, last_position_seconds, exercise_notes
+         FROM lesson_progress WHERE user_id = ? AND lesson_id = ?`,
+      )
+      .get(userId, lessonId) as
+      | {
+          completed: number;
+          completed_at: string | null;
+          last_position_seconds: number;
+          exercise_notes: string;
+        }
+      | undefined;
+
+    // Touch last_accessed_at so "continue studying" points here
+    db.prepare(
+      `INSERT INTO lesson_progress (user_id, lesson_id, completed, last_position_seconds, last_accessed_at)
+       VALUES (?, ?, 0, 0, ?)
+       ON CONFLICT(user_id, lesson_id) DO UPDATE SET last_accessed_at = excluded.last_accessed_at`,
+    ).run(userId, lessonId, nowIso());
+
+    const secureMediaUrl = lesson.storage_filename
+      ? `/api/media/lessons/${lesson.id}`
+      : (lesson.media_url as string) || null;
+
+    res.json({
+      lesson: {
+        id: lesson.id,
+        moduleId: lesson.module_id,
+        moduleTitle: lesson.module_title,
+        title: lesson.title,
+        summary: lesson.summary,
+        contentType: lesson.content_type,
+        bodyText: lesson.body_text,
+        mediaUrl: secureMediaUrl,
+        externalUrl: lesson.external_url || null,
+        mimeType: lesson.mime_type || null,
+        coverImageUrl: lesson.cover_image_url || null,
+        durationSeconds: lesson.duration_seconds ?? 0,
+      },
+      progress: {
+        completed: progress?.completed === 1,
+        completedAt: progress?.completed_at ?? null,
+        lastPositionSeconds: progress?.last_position_seconds ?? 0,
+        exerciseNotes: progress?.exercise_notes ?? '',
+      },
+    });
+  });
+
+  // Update lesson progress / completion / playback position / exercise notes
+  router.put('/lessons/:lessonId/progress', (req, res) => {
+    const parsed = progressSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dados de progresso inválidos.' });
+      return;
+    }
+
+    const db = getDb();
+    const userId = req.user!.id;
+    const lessonId = req.params.lessonId;
+
+    if (!canMemberAccessLesson(db, userId, lessonId)) {
+      res.status(403).json({ error: 'Acesso não autorizado a esta aula.' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT * FROM lesson_progress WHERE user_id = ? AND lesson_id = ?')
+      .get(userId, lessonId) as
+      | {
+          completed: number;
+          completed_at: string | null;
+          last_position_seconds: number;
+          exercise_notes: string;
+        }
+      | undefined;
+
+    const now = nowIso();
+    const completed =
+      parsed.data.completed !== undefined
+        ? parsed.data.completed
+          ? 1
+          : 0
+        : (existing?.completed ?? 0);
+    const completedAt =
+      parsed.data.completed === true
+        ? existing?.completed_at ?? now
+        : parsed.data.completed === false
+          ? null
+          : existing?.completed_at ?? null;
+    const lastPos =
+      parsed.data.lastPositionSeconds ?? existing?.last_position_seconds ?? 0;
+    const notes = parsed.data.exerciseNotes ?? existing?.exercise_notes ?? '';
+
+    db.prepare(
+      `INSERT INTO lesson_progress (user_id, lesson_id, completed, completed_at, last_position_seconds, exercise_notes, last_accessed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, lesson_id) DO UPDATE SET
+         completed = excluded.completed,
+         completed_at = excluded.completed_at,
+         last_position_seconds = excluded.last_position_seconds,
+         exercise_notes = excluded.exercise_notes,
+         last_accessed_at = excluded.last_accessed_at`,
+    ).run(userId, lessonId, completed, completedAt, lastPos, notes, now);
+
+    res.json({
+      progress: {
+        completed: completed === 1,
+        completedAt,
+        lastPositionSeconds: lastPos,
+        exerciseNotes: notes,
+      },
+    });
+  });
+
+  // Member mentorships (Individual + Authorized Group)
+  router.get('/mentorships', (req, res) => {
+    const db = getDb();
+    const userId = req.user!.id;
+    const settings = db
+      .prepare('SELECT mentorship_join_lead_minutes, whatsapp_number FROM platform_settings WHERE id = 1')
+      .get() as { mentorship_join_lead_minutes: number; whatsapp_number: string } | undefined;
+    const leadMin = settings?.mentorship_join_lead_minutes ?? 15;
+    const mentorWaDigits = String(settings?.whatsapp_number ?? '').replace(/\D/g, '');
+    const defaultWaUrl = mentorWaDigits
+      ? `https://wa.me/${mentorWaDigits.startsWith('55') ? mentorWaDigits : `55${mentorWaDigits}`}`
+      : null;
+
+    const indRows = db
+      .prepare(
+        `SELECT id, title, notes, starts_at, ends_at, duration_minutes, timezone,
+                status, meeting_channel, conference_status, meet_url, manual_meet_url
+         FROM mentorships
+         WHERE user_id = ?
+         ORDER BY starts_at ASC`,
+      )
+      .all(userId) as Array<Record<string, unknown>>;
+
+    const individual = indRows.map((m) => {
+      const channel = (m.meeting_channel as string | undefined) === 'whatsapp' ? 'whatsapp' : 'meet';
+      const effectiveLink =
+        (m.manual_meet_url as string | null) ??
+        (channel === 'whatsapp' ? defaultWaUrl : (m.meet_url as string | null));
+      const win = computeJoinWindow(String(m.starts_at), String(m.ends_at), leadMin);
+      const formatted = formatDateTimeBr(String(m.starts_at));
+      const canShowUrl =
+        m.status === 'scheduled' &&
+        (win.canJoinNow || channel === 'whatsapp') &&
+        Boolean(effectiveLink);
+      return {
+        id: m.id,
+        title: m.title,
+        notes: m.notes,
+        startsAt: m.starts_at,
+        endsAt: m.ends_at,
+        durationMinutes: m.duration_minutes,
+        timezone: m.timezone,
+        dateBr: formatted.date,
+        timeBr: formatted.time,
+        status: m.status,
+        meetingChannel: channel,
+        conferenceStatus: m.conference_status,
+        hasLink: Boolean(effectiveLink),
+        canJoinNow: canShowUrl,
+        meetUrl: canShowUrl ? effectiveLink : null,
+        opensAtIso: win.opensAtIso,
+      };
+    });
+
+    res.json({
+      individual,
+      group: [],
+      joinLeadMinutes: leadMin,
+      sessionsSummary: getMemberSessionsSummary(db, userId),
+    });
+  });
+
+  // Member Profile, Enrollments & Payment History (strictly scoped to req.user.id)
+  router.get('/profile', (req, res) => {
+    const db = getDb();
+    const userId = req.user!.id;
+
+    const user = db
+      .prepare(
+        `SELECT id, full_name, email, phone, avatar_url, status, lgpd_consent_at, created_at
+         FROM users WHERE id = ?`,
+      )
+      .get(userId) as Record<string, unknown>;
+
+    const enrollments = getMemberActiveEnrollments(db, userId);
+
+    const allEnrollments = db
+      .prepare(
+        `SELECT e.id, e.product_id, p.name AS product_name, e.status,
+                e.individual_mentorships_granted, e.group_mentorships_access,
+                e.granted_at, e.expires_at
+         FROM enrollments e
+         JOIN products p ON p.id = e.product_id
+         WHERE e.user_id = ?
+         ORDER BY e.granted_at DESC`,
+      )
+      .all(userId);
+
+    const payments = db
+      .prepare(
+        `SELECT pay.id, pay.amount_cents, pay.currency, pay.gateway, pay.payment_method,
+                pay.status, pay.paid_at, pay.created_at, pr.name AS product_name
+         FROM payments pay
+         JOIN products pr ON pr.id = pay.product_id
+         WHERE pay.user_id = ?
+         ORDER BY pay.created_at DESC`,
+      )
+      .all(userId);
+
+    const completedSessionsRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'")
+      .get(userId) as { cnt: number };
+
+    const scheduledSessionsRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'scheduled'")
+      .get(userId) as { cnt: number };
+
+    const certificates = db
+      .prepare(
+        `SELECT id, certificate_code, participant_name, program_name,
+                workload_hours, completion_date, sessions_completed, issued_at
+         FROM certificates
+         WHERE user_id = ?
+         ORDER BY issued_at DESC`,
+      )
+      .all(userId);
+
+    res.json({
+      user: {
+        id: user.id,
+        fullName: user.full_name,
+        email: user.email,
+        phone: user.phone ?? '',
+        avatarUrl: user.avatar_url,
+        status: user.status,
+        lgpdConsentAt: user.lgpd_consent_at,
+        createdAt: user.created_at,
+      },
+      activeEnrollmentsCount: enrollments.length,
+      enrollments: allEnrollments,
+      payments,
+      sessionsProgress: {
+        completed: completedSessionsRow.cnt,
+        scheduled: scheduledSessionsRow.cnt,
+        requiredForCertificate: 6,
+        eligible: completedSessionsRow.cnt >= 6,
+      },
+      certificates,
+    });
+  });
+
+  router.put('/profile', (req, res) => {
+    const parsed = profileUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+      return;
+    }
+
+    const db = getDb();
+    db.prepare('UPDATE users SET full_name = ?, phone = ?, updated_at = ? WHERE id = ?').run(
+      parsed.data.fullName.trim(),
+      parsed.data.phone.trim(),
+      nowIso(),
+      req.user!.id,
+    );
+
+    res.json({
+      ok: true,
+      fullName: parsed.data.fullName.trim(),
+      phone: parsed.data.phone.trim(),
+    });
+  });
+
+  router.post('/profile/avatar', uploadPublicImage.single('avatar'), (req, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Envie uma imagem válida.' });
+      return;
+    }
+
+    const avatarUrl = `/uploads/public/${req.file.filename}`;
+    const db = getDb();
+    db.prepare('UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ?').run(
+      avatarUrl,
+      nowIso(),
+      req.user!.id,
+    );
+
+    res.json({ ok: true, avatarUrl });
+  });
+
+  router.post('/profile/change-password', async (req, res, next) => {
+    try {
+      const parsed = changePasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const row = db
+        .prepare('SELECT password_hash FROM users WHERE id = ?')
+        .get(req.user!.id) as { password_hash: string };
+
+      const valid = await verifyPassword(parsed.data.currentPassword, row.password_hash);
+      if (!valid) {
+        res.status(400).json({ error: 'Senha atual incorreta.' });
+        return;
+      }
+
+      const nextHash = await hashPassword(parsed.data.newPassword);
+      db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+        nextHash,
+        nowIso(),
+        req.user!.id,
+      );
+
+      res.json({ ok: true, message: 'Senha alterada com sucesso.' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Notifications
+  router.get('/notifications', (req, res) => {
+    const db = getDb();
+    const notifications = db
+      .prepare(
+        `SELECT id, type, title, body, link_url, read_at, created_at
+         FROM notifications
+         WHERE user_id = ?
+         ORDER BY created_at DESC
+         LIMIT 50`,
+      )
+      .all(req.user!.id);
+
+    res.json({ notifications });
+  });
+
+  router.post('/notifications/:id/read', (req, res) => {
+    const db = getDb();
+    db.prepare(
+      'UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL',
+    ).run(nowIso(), req.params.id, req.user!.id);
+    res.json({ ok: true });
+  });
+
+  router.post('/notifications/read-all', (req, res) => {
+    const db = getDb();
+    db.prepare(
+      'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL',
+    ).run(nowIso(), req.user!.id);
+    res.json({ ok: true });
+  });
+
+  // PWA Web Push Subscription
+  router.post('/push/subscribe', (req, res) => {
+    const parsed = pushSubscribeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Inscrição push inválida.' });
+      return;
+    }
+
+    const db = getDb();
+    const now = nowIso();
+    db.prepare(
+      `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET
+         user_id = excluded.user_id,
+         p256dh = excluded.p256dh,
+         auth = excluded.auth`,
+    ).run(
+      newId(),
+      req.user!.id,
+      parsed.data.endpoint,
+      parsed.data.keys.p256dh,
+      parsed.data.keys.auth,
+      (req.headers['user-agent'] ?? '').slice(0, 200),
+      now,
+    );
+
+    res.json({ ok: true });
+  });
+
+  router.post('/push/unsubscribe', (req, res) => {
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : '';
+    if (endpoint) {
+      const db = getDb();
+      db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(
+        endpoint,
+        req.user!.id,
+      );
+    }
+    res.json({ ok: true });
+  });
+
+  return router;
+}

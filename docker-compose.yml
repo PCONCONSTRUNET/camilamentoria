@@ -1,0 +1,24 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - DATABASE_PATH=/app/data/camila-mentoria.db
+      - UPLOADS_DIR=/app/uploads
+      - BACKUPS_DIR=/app/backups
+      - CLIENT_DIST_DIR=/app/client/dist
+    volumes:
+      - camila_data:/app/data
+      - camila_uploads:/app/uploads
+      - camila_backups:/app/backups
+
+volumes:
+  camila_data:
+  camila_uploads:
+  camila_backups:

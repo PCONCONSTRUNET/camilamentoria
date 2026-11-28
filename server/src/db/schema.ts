@@ -1,0 +1,507 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+const DEFAULT_TERMS = `TERMOS DE USO — CAMILA INTEGRATIVA MENTORIA
+
+1. Objeto e Aceite
+A plataforma Camila Integrativa Mentoria oferece programas de desenvolvimento pessoal e profissional com hipnose integrativa, conteúdos gravados, materiais complementares e mentorias ao vivo. Ao acessar a área de membros ou contratar qualquer programa, o usuário concorda integralmente com estes termos.
+
+2. Acesso Individual e Intransferível
+O acesso à área de membros, aulas e links de mentoria é estritamente pessoal e intransferível, sendo vedado o compartilhamento de credenciais, reprodução, distribuição ou comercialização dos materiais protegidos.
+
+3. Mentorias Individuais e Coletivas
+As sessões ao vivo acontecem na data e horário agendados (fuso America/Sao_Paulo) via link de videoconferência oficial disponibilizado na plataforma.
+
+4. Propriedade Intelectual
+Todo o conteúdo da plataforma pertence à Camila Integrativa Mentoria, protegido pela legislação aplicável.`;
+
+const DEFAULT_PRIVACY = `POLÍTICA DE PRIVACIDADE (LGPD) — CAMILA INTEGRATIVA MENTORIA
+
+1. Tratamento de Dados Pessoais
+Em conformidade com a Lei Geral de Proteção de Dados (Lei nº 13.709/2018), coletamos apenas os dados necessários para autenticação, gestão de mentorias, histórico financeiro e entrega dos conteúdos contratados (nome completo, e-mail, telefone e registros de progresso).
+
+2. Segurança e Armazenamento
+Senhas são protegidas por algoritmo criptográfico forte (scrypt) e credenciais de integração são criptografadas em repouso. Dados completos de cartão de crédito nunca são armazenados por esta plataforma.
+
+3. Direitos do Titular
+Você pode solicitar atualização de dados cadastrais diretamente no seu perfil ou requerer esclarecimentos e exclusão pelos canais oficiais de atendimento cadastrados na plataforma.
+
+4. Uso de Cookies e Armazenamento Local
+Utilizamos o cookie estritamente necessário "cim_session" (HttpOnly, SameSite=Lax) exclusivamente para manter a autenticação segura da área de membros e do painel administrativo, bem como armazenamento local para lembrar suas preferências de cookies e avisos da interface. Cookies opcionais de métricas ficam desativados por padrão e só são habilitados mediante consentimento expresso, podendo ser alterados ou revogados a qualquer momento pelo botão "Cookies" ou em "Preferências de cookies".`;
+
+const DEFAULT_REFUND_POLICY = `POLÍTICA DE REEMBOLSO — GARANTIA DE 7 DIAS
+
+1. Prazo Exclusivo de Garantia (7 Dias Corridos)
+Conforme o Art. 49 do Código de Defesa do Consumidor, você conta com garantia incondicional de 7 (sete) dias corridos, contados a partir da data de confirmação do pagamento e liberação do acesso à plataforma Camila Integrativa Mentoria.
+
+2. Como Solicitar o Reembolso
+Dentro do prazo de 7 dias corridos, basta entrar em contato pelos canais oficiais de atendimento (WhatsApp ou e-mail cadastrados na área de contato) informando seu nome completo e o e-mail utilizado na inscrição.
+
+3. Processamento e Estorno
+Após o recebimento da solicitação dentro do período de 7 dias:
+• O acesso aos conteúdos e mentorias vinculados ao pedido é encerrado;
+• O reembolso integral (100% do valor pago) é processado pelo mesmo meio de pagamento utilizado na compra (Pix ou estorno no cartão de crédito, conforme prazos da operadora).
+
+4. Após o Prazo de 7 Dias
+Transcorridos os 7 dias corridos após a contratação, não há elegibilidade para reembolso de valores já faturados, permanecendo válido o acesso pelo período contratado.`;
+
+export const SCHEMA_SQL = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL CHECK(role IN ('admin', 'member')),
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  cpf TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  avatar_url TEXT,
+  password_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'pending', 'suspended', 'canceled')),
+  admin_notes TEXT DEFAULT '',
+  lgpd_consent_at TEXT,
+  last_login_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_role_status ON users(role, status);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_agent TEXT,
+  ip_address TEXT,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS platform_settings (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  platform_name TEXT NOT NULL DEFAULT 'Camila Integrativa Mentoria',
+  platform_tagline TEXT NOT NULL DEFAULT 'Desenvolvimento pessoal e profissional com hipnose integrativa',
+  logo_variant TEXT NOT NULL DEFAULT 'transparent',
+  primary_color TEXT NOT NULL DEFAULT '#3E0049',
+  accent_color TEXT NOT NULL DEFAULT '#C98C0E',
+  whatsapp_number TEXT NOT NULL DEFAULT '',
+  contact_email TEXT NOT NULL DEFAULT '',
+  instagram_url TEXT NOT NULL DEFAULT '',
+  youtube_url TEXT NOT NULL DEFAULT '',
+  other_social_url TEXT NOT NULL DEFAULT '',
+  attendance_hours TEXT NOT NULL DEFAULT 'Segunda a Sexta, das 09h às 18h (Horário de Brasília)',
+  support_message TEXT NOT NULL DEFAULT 'Estamos aqui para acompanhar sua evolução. Fale conosco pelo canal de sua preferência.',
+  mentorship_join_lead_minutes INTEGER NOT NULL DEFAULT 15,
+  reminder_offsets_json TEXT NOT NULL DEFAULT '[1440,60,15]',
+  active_payment_gateway TEXT NOT NULL DEFAULT 'none',
+  terms_of_use TEXT NOT NULL,
+  privacy_policy TEXT NOT NULL,
+  refund_policy TEXT NOT NULL DEFAULT '',
+  intro_video_title TEXT NOT NULL DEFAULT '',
+  intro_video_description TEXT NOT NULL DEFAULT '',
+  intro_video_url TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_gateway_configs (
+  provider TEXT PRIMARY KEY CHECK(provider IN ('mercadopago', 'efi', 'stripe')),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  sandbox INTEGER NOT NULL DEFAULT 1,
+  credentials_enc TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_notification_reads (
+  log_id TEXT PRIMARY KEY,
+  read_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS google_oauth_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  google_email TEXT,
+  access_token_enc TEXT NOT NULL,
+  refresh_token_enc TEXT,
+  scope TEXT,
+  expires_at TEXT,
+  last_error TEXT,
+  connected_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS products (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  cover_image_url TEXT,
+  price_cents INTEGER NOT NULL CHECK(price_cents >= 0),
+  currency TEXT NOT NULL DEFAULT 'BRL',
+  billing_cycle TEXT NOT NULL DEFAULT 'avulsa' CHECK(billing_cycle IN ('avulsa', 'mensal', 'trimestral', 'semestral', 'anual', 'personalizado')),
+  mentorship_format TEXT NOT NULL DEFAULT 'hibrida' CHECK(mentorship_format IN ('individual', 'grupo', 'hibrida', 'conteudo')),
+  individual_mentorships_count INTEGER NOT NULL DEFAULT 0,
+  group_mentorships_access INTEGER NOT NULL DEFAULT 0,
+  access_duration_days INTEGER,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'inactive', 'archived')),
+  featured INTEGER NOT NULL DEFAULT 0,
+  show_on_landing INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS modules (
+  id TEXT PRIMARY KEY,
+  category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  cover_image_url TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'published')),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS product_modules (
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  module_id TEXT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+  PRIMARY KEY (product_id, module_id)
+);
+
+CREATE TABLE IF NOT EXISTS lessons (
+  id TEXT PRIMARY KEY,
+  module_id TEXT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  summary TEXT DEFAULT '',
+  content_type TEXT NOT NULL CHECK(content_type IN ('video', 'text', 'pdf', 'audio', 'material', 'link', 'exercise')),
+  body_text TEXT DEFAULT '',
+  media_url TEXT DEFAULT '',
+  storage_filename TEXT,
+  mime_type TEXT,
+  file_size_bytes INTEGER,
+  external_url TEXT DEFAULT '',
+  cover_image_url TEXT,
+  duration_seconds INTEGER DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'published')),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lessons_module ON lessons(module_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  amount_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'BRL',
+  gateway TEXT NOT NULL CHECK(gateway IN ('efi', 'mercadopago', 'stripe', 'manual')),
+  payment_method TEXT NOT NULL CHECK(payment_method IN ('pix', 'credit_card', 'manual')),
+  provider_payment_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'refused', 'refunded', 'canceled')),
+  checkout_url TEXT,
+  pix_copy_paste TEXT,
+  pix_qr_code TEXT,
+  card_brand TEXT,
+  card_last4 TEXT,
+  paid_at TEXT,
+  refunded_at TEXT,
+  notes TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payments_provider ON payments(gateway, provider_payment_id);
+
+CREATE TABLE IF NOT EXISTS enrollments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  payment_id TEXT REFERENCES payments(id) ON DELETE SET NULL,
+  source TEXT NOT NULL CHECK(source IN ('checkout', 'manual')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'expired', 'revoked')),
+  individual_mentorships_granted INTEGER NOT NULL DEFAULT 0,
+  group_mentorships_access INTEGER NOT NULL DEFAULT 0,
+  granted_at TEXT NOT NULL,
+  expires_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_enrollments_user ON enrollments(user_id, status);
+
+CREATE TABLE IF NOT EXISTS user_content_overrides (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  module_id TEXT REFERENCES modules(id) ON DELETE CASCADE,
+  lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE,
+  access_mode TEXT NOT NULL CHECK(access_mode IN ('grant', 'restrict')),
+  reason TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_overrides_user ON user_content_overrides(user_id);
+
+CREATE TABLE IF NOT EXISTS lesson_progress (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  lesson_id TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+  completed INTEGER NOT NULL DEFAULT 0,
+  completed_at TEXT,
+  last_position_seconds INTEGER NOT NULL DEFAULT 0,
+  exercise_notes TEXT DEFAULT '',
+  last_accessed_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, lesson_id)
+);
+
+CREATE TABLE IF NOT EXISTS mentorships (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  enrollment_id TEXT REFERENCES enrollments(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  notes TEXT DEFAULT '',
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  duration_minutes INTEGER NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK(status IN ('scheduled', 'completed', 'canceled')),
+  meeting_channel TEXT NOT NULL DEFAULT 'meet' CHECK(meeting_channel IN ('meet', 'whatsapp')),
+  conference_provider TEXT NOT NULL DEFAULT 'google_meet' CHECK(conference_provider IN ('google_meet', 'manual', 'livekit')),
+  google_event_id TEXT,
+  google_request_id TEXT,
+  conference_status TEXT NOT NULL DEFAULT 'not_configured' CHECK(conference_status IN ('not_configured', 'pending', 'success', 'failure', 'manual')),
+  meet_url TEXT,
+  manual_meet_url TEXT,
+  integration_error TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mentorships_user ON mentorships(user_id, starts_at);
+CREATE INDEX IF NOT EXISTS idx_mentorships_time ON mentorships(starts_at, ends_at, status);
+
+CREATE TABLE IF NOT EXISTS group_mentorships (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  cover_image_url TEXT,
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  duration_minutes INTEGER NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'published', 'completed', 'canceled')),
+  conference_provider TEXT NOT NULL DEFAULT 'google_meet' CHECK(conference_provider IN ('google_meet', 'manual', 'livekit')),
+  google_event_id TEXT,
+  google_request_id TEXT,
+  conference_status TEXT NOT NULL DEFAULT 'not_configured' CHECK(conference_status IN ('not_configured', 'pending', 'success', 'failure', 'manual')),
+  meet_url TEXT,
+  manual_meet_url TEXT,
+  integration_error TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS group_mentorship_products (
+  group_mentorship_id TEXT NOT NULL REFERENCES group_mentorships(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  PRIMARY KEY (group_mentorship_id, product_id)
+);
+
+CREATE TABLE IF NOT EXISTS group_mentorship_members (
+  group_mentorship_id TEXT NOT NULL REFERENCES group_mentorships(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (group_mentorship_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  provider_payment_id TEXT,
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  processed_at TEXT NOT NULL,
+  UNIQUE(provider, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS announcements (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('draft', 'published')),
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  published_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  link_url TEXT,
+  metadata_json TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mentorship_reminders_sent (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('individual', 'group')),
+  mentorship_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  offset_minutes INTEGER NOT NULL,
+  sent_at TEXT NOT NULL,
+  UNIQUE(kind, mentorship_id, user_id, offset_minutes)
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_role TEXT,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT,
+  summary TEXT NOT NULL,
+  metadata_json TEXT,
+  ip_address TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS certificates (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  certificate_code TEXT NOT NULL UNIQUE,
+  participant_name TEXT NOT NULL,
+  program_name TEXT NOT NULL DEFAULT 'Mentoria ELO',
+  workload_hours INTEGER NOT NULL DEFAULT 12,
+  completion_date TEXT NOT NULL,
+  sessions_completed INTEGER NOT NULL DEFAULT 6,
+  notes TEXT DEFAULT '',
+  issued_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  issued_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(user_id, issued_at DESC);
+`;
+
+export function initializeSchema(db: DatabaseSync): void {
+  db.exec(SCHEMA_SQL);
+
+  // Safe additive migrations for existing local SQLite databases
+  const userCols = (
+    db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!userCols.includes('cpf')) {
+    db.exec("ALTER TABLE users ADD COLUMN cpf TEXT DEFAULT ''");
+  }
+
+  const productCols = (
+    db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!productCols.includes('billing_cycle')) {
+    db.exec(
+      "ALTER TABLE products ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'avulsa'",
+    );
+  }
+  if (!productCols.includes('mentorship_format')) {
+    db.exec(
+      "ALTER TABLE products ADD COLUMN mentorship_format TEXT NOT NULL DEFAULT 'hibrida'",
+    );
+  }
+  if (!productCols.includes('show_on_landing')) {
+    db.exec(
+      'ALTER TABLE products ADD COLUMN show_on_landing INTEGER NOT NULL DEFAULT 1',
+    );
+  }
+
+  const mentorshipCols = (
+    db.prepare('PRAGMA table_info(mentorships)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!mentorshipCols.includes('meeting_channel')) {
+    db.exec("ALTER TABLE mentorships ADD COLUMN meeting_channel TEXT NOT NULL DEFAULT 'meet'");
+  }
+
+  const settingsCols = (
+    db.prepare('PRAGMA table_info(platform_settings)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!settingsCols.includes('refund_policy')) {
+    db.exec("ALTER TABLE platform_settings ADD COLUMN refund_policy TEXT NOT NULL DEFAULT ''");
+  }
+  if (!settingsCols.includes('intro_video_title')) {
+    db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_title TEXT NOT NULL DEFAULT ''");
+  }
+  if (!settingsCols.includes('intro_video_description')) {
+    db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_description TEXT NOT NULL DEFAULT ''");
+  }
+  if (!settingsCols.includes('intro_video_url')) {
+    db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_url TEXT NOT NULL DEFAULT ''");
+  }
+
+  const existingSettings = db
+    .prepare('SELECT id, privacy_policy, refund_policy FROM platform_settings WHERE id = 1')
+    .get() as { id: number; privacy_policy?: string; refund_policy?: string } | undefined;
+
+  if (!existingSettings) {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO platform_settings (
+        id, terms_of_use, privacy_policy, refund_policy, updated_at
+      ) VALUES (1, ?, ?, ?, ?)`,
+    ).run(DEFAULT_TERMS, DEFAULT_PRIVACY, DEFAULT_REFUND_POLICY, now);
+  } else {
+    if (!existingSettings.refund_policy) {
+      db.prepare('UPDATE platform_settings SET refund_policy = ? WHERE id = 1').run(
+        DEFAULT_REFUND_POLICY,
+      );
+    }
+    if (
+      existingSettings.privacy_policy &&
+      existingSettings.privacy_policy.startsWith('POLÍTICA DE PRIVACIDADE (LGPD) — CAMILA INTEGRATIVA MENTORIA') &&
+      !existingSettings.privacy_policy.includes('4. Uso de Cookies')
+    ) {
+      db.prepare('UPDATE platform_settings SET privacy_policy = ? WHERE id = 1').run(
+        DEFAULT_PRIVACY,
+      );
+    }
+  }
+}

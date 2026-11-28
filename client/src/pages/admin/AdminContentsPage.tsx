@@ -1,0 +1,454 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Edit2, Plus, Trash2 } from 'lucide-react';
+import { Card } from '../../components/ui/Card';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Input, Select, Textarea } from '../../components/ui/Input';
+import { BottomSheet } from '../../components/ui/BottomSheet';
+import { apiFetch, ApiError } from '../../lib/api';
+import { useToast } from '../../context/ToastContext';
+
+interface LessonRow {
+  id: string;
+  module_id: string;
+  title: string;
+  summary: string;
+  content_type: 'video' | 'text' | 'pdf' | 'audio' | 'material' | 'link' | 'exercise';
+  body_text: string;
+  media_url: string;
+  storage_filename: string | null;
+  external_url: string;
+  duration_seconds: number;
+  status: 'draft' | 'published';
+}
+
+interface ModuleRow {
+  id: string;
+  category_id: string | null;
+  category_name: string | null;
+  title: string;
+  description: string;
+  cover_image_url: string | null;
+  status: 'draft' | 'published';
+  productIds: string[];
+  lessons: LessonRow[];
+}
+
+export function AdminContentsPage() {
+  const { showToast } = useToast();
+  const [modules, setModules] = useState<ModuleRow[]>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [products, setProducts] = useState<Array<{ id: string; name: string }>>([]);
+  const [newCatName, setNewCatName] = useState('');
+
+  // Module modal
+  const [modOpen, setModOpen] = useState(false);
+  const [editModId, setEditModId] = useState<string | null>(null);
+  const [modTitle, setModTitle] = useState('');
+  const [modDesc, setModDesc] = useState('');
+  const [modCatId, setModCatId] = useState('');
+  const [modCover, setModCover] = useState('');
+  const [modStatus, setModStatus] = useState<'draft' | 'published'>('published');
+  const [modProducts, setModProducts] = useState<string[]>([]);
+
+  // Lesson modal
+  const [lessonOpen, setLessonOpen] = useState(false);
+  const [editLessonId, setEditLessonId] = useState<string | null>(null);
+  const [lModuleId, setLModuleId] = useState('');
+  const [lTitle, setLTitle] = useState('');
+  const [lSummary, setLSummary] = useState('');
+  const [lType, setLType] = useState<LessonRow['content_type']>('video');
+  const [lBody, setLBody] = useState('');
+  const [lMediaUrl, setLMediaUrl] = useState('');
+  const [lStorageFile, setLStorageFile] = useState<string | null>(null);
+  const [lMime, setLMime] = useState<string | null>(null);
+  const [lExternalUrl, setLExternalUrl] = useState('');
+  const [lStatus, setLStatus] = useState<'draft' | 'published'>('published');
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+
+  async function loadAll() {
+    const [cRes, catRes, pRes] = await Promise.all([
+      apiFetch<{ modules: ModuleRow[] }>('/api/admin/contents'),
+      apiFetch<{ categories: Array<{ id: string; name: string }> }>('/api/admin/categories'),
+      apiFetch<{ products: Array<{ id: string; name: string }> }>('/api/admin/products'),
+    ]);
+    setModules(cRes.modules);
+    setCategories(catRes.categories);
+    setProducts(pRes.products);
+  }
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  async function handleAddCategory(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    await apiFetch('/api/admin/categories', {
+      method: 'POST',
+      body: JSON.stringify({ name: newCatName }),
+    });
+    setNewCatName('');
+    showToast('Categoria adicionada.', 'success');
+    await loadAll();
+  }
+
+  function openNewModule() {
+    setEditModId(null);
+    setModTitle('');
+    setModDesc('');
+    setModCatId('');
+    setModCover('');
+    setModStatus('draft');
+    setModProducts([]);
+    setModOpen(true);
+  }
+
+  function openEditModule(m: ModuleRow) {
+    setEditModId(m.id);
+    setModTitle(m.title);
+    setModDesc(m.description);
+    setModCatId(m.category_id ?? '');
+    setModCover(m.cover_image_url ?? '');
+    setModStatus(m.status);
+    setModProducts(m.productIds ?? []);
+    setModOpen(true);
+  }
+
+  async function handleSaveModule(e: React.FormEvent) {
+    e.preventDefault();
+    const body = {
+      title: modTitle,
+      description: modDesc,
+      categoryId: modCatId || null,
+      coverImageUrl: modCover || null,
+      status: modStatus,
+      productIds: modProducts,
+    };
+    if (editModId) {
+      await apiFetch(`/api/admin/modules/${editModId}`, { method: 'PUT', body: JSON.stringify(body) });
+    } else {
+      await apiFetch('/api/admin/modules', { method: 'POST', body: JSON.stringify(body) });
+    }
+    setModOpen(false);
+    showToast('Módulo salvo.', 'success');
+    await loadAll();
+  }
+
+  async function moveModule(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= modules.length) return;
+    const copy = [...modules];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(target, 0, moved);
+    setModules(copy);
+    await apiFetch('/api/admin/modules/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds: copy.map((m) => m.id) }),
+    });
+  }
+
+  function openNewLesson(moduleId: string) {
+    setEditLessonId(null);
+    setLModuleId(moduleId);
+    setLTitle('');
+    setLSummary('');
+    setLType('video');
+    setLBody('');
+    setLMediaUrl('');
+    setLStorageFile(null);
+    setLMime(null);
+    setLExternalUrl('');
+    setLStatus('draft');
+    setLessonOpen(true);
+  }
+
+  function openEditLesson(l: LessonRow) {
+    setEditLessonId(l.id);
+    setLModuleId(l.module_id);
+    setLTitle(l.title);
+    setLSummary(l.summary ?? '');
+    setLType(l.content_type);
+    setLBody(l.body_text ?? '');
+    setLMediaUrl(l.media_url ?? '');
+    setLStorageFile(l.storage_filename ?? null);
+    setLMime(null);
+    setLExternalUrl(l.external_url ?? '');
+    setLStatus(l.status);
+    setLessonOpen(true);
+  }
+
+  async function handleUploadLessonFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingMedia(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await apiFetch<{ storageFilename: string; mimeType: string }>(
+        '/api/admin/upload-lesson-media',
+        { method: 'POST', body: fd },
+      );
+      setLStorageFile(res.storageFilename);
+      setLMime(res.mimeType);
+      showToast('Arquivo protegido enviado.', 'success');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro no upload.', 'error');
+    } finally {
+      setUploadingMedia(false);
+    }
+  }
+
+  async function handleSaveLesson(e: React.FormEvent) {
+    e.preventDefault();
+    const body = {
+      moduleId: lModuleId,
+      title: lTitle,
+      summary: lSummary,
+      contentType: lType,
+      bodyText: lBody,
+      mediaUrl: lMediaUrl,
+      storageFilename: lStorageFile,
+      mimeType: lMime,
+      externalUrl: lExternalUrl,
+      status: lStatus,
+    };
+    if (editLessonId) {
+      await apiFetch(`/api/admin/lessons/${editLessonId}`, { method: 'PUT', body: JSON.stringify(body) });
+    } else {
+      await apiFetch('/api/admin/lessons', { method: 'POST', body: JSON.stringify(body) });
+    }
+    setLessonOpen(false);
+    showToast('Conteúdo salvo.', 'success');
+    await loadAll();
+  }
+
+  return (
+    <div className="space-y-5 animate-fade-slide">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-3xl font-semibold text-[#3E0049]">Conteúdos</h1>
+          <p className="text-sm text-[#665B69]">
+            Módulos, categorias, videoaulas, áudios terapêuticos, PDFs, links e exercícios.
+          </p>
+        </div>
+        <Button onClick={openNewModule}>
+          <Plus className="h-4 w-4" />
+          Novo módulo
+        </Button>
+      </div>
+
+      {/* Categories strip */}
+      <Card padding="sm" className="space-y-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-[#665B69]">Categorias</p>
+        <div className="flex flex-wrap gap-2">
+          {categories.map((c) => (
+            <Badge key={c.id} tone="plum">
+              {c.name}
+            </Badge>
+          ))}
+        </div>
+        <form onSubmit={handleAddCategory} className="flex gap-2">
+          <input
+            type="text"
+            placeholder="Nova categoria..."
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+            className="min-h-[44px] flex-1 rounded-xl border border-[#DDD3C8] px-3 text-sm"
+          />
+          <Button type="submit" size="sm" variant="secondary">
+            Adicionar
+          </Button>
+        </form>
+      </Card>
+
+      {/* Modules & Lessons */}
+      <div className="space-y-4">
+        {modules.map((mod, idx) => (
+          <Card key={mod.id} className="space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={mod.status === 'published' ? 'success' : 'warning'}>
+                    {mod.status === 'published' ? 'Publicado' : 'Rascunho'}
+                  </Badge>
+                  {mod.category_name && <Badge tone="gold">{mod.category_name}</Badge>}
+                </div>
+                <h2 className="mt-2 font-display text-2xl font-semibold text-[#3E0049]">
+                  {mod.title}
+                </h2>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="ghost" onClick={() => void moveModule(idx, -1)} aria-label="Mover acima">
+                  <ArrowUp className="h-4 w-4" />
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void moveModule(idx, 1)} aria-label="Mover abaixo">
+                  <ArrowDown className="h-4 w-4" />
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => openEditModule(mod)}>
+                  <Edit2 className="h-3.5 w-3.5" />
+                  Editar
+                </Button>
+                <Button size="sm" variant="primary" onClick={() => openNewLesson(mod.id)}>
+                  <Plus className="h-4 w-4" />
+                  Aula
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-[#EFEAE4] pt-3">
+              {mod.lessons.length === 0 ? (
+                <p className="text-xs text-[#665B69]">Nenhuma aula neste módulo.</p>
+              ) : (
+                mod.lessons.map((l) => (
+                  <div
+                    key={l.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#1F1722]">{l.title}</p>
+                      <p className="text-xs text-[#665B69]">
+                        Tipo: {l.content_type} •{' '}
+                        {l.status === 'published' ? 'Publicado' : 'Rascunho'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button size="sm" variant="ghost" onClick={() => openEditLesson(l)}>
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          await apiFetch(`/api/admin/lessons/${l.id}`, { method: 'DELETE' });
+                          await loadAll();
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-[#9E2A3B]" />
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+        ))}
+      </div>
+
+      {/* Module Modal */}
+      <BottomSheet open={modOpen} onClose={() => setModOpen(false)} title={editModId ? 'Editar Módulo' : 'Novo Módulo'}>
+        <form onSubmit={handleSaveModule} className="space-y-4">
+          <Input label="Título do módulo" value={modTitle} onChange={(e) => setModTitle(e.target.value)} required />
+          <Textarea label="Descrição" rows={2} value={modDesc} onChange={(e) => setModDesc(e.target.value)} />
+          <div className="grid grid-cols-2 gap-3">
+            <Select label="Categoria" value={modCatId} onChange={(e) => setModCatId(e.target.value)}>
+              <option value="">Sem categoria</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </Select>
+            <Select label="Status" value={modStatus} onChange={(e) => setModStatus(e.target.value as 'draft' | 'published')}>
+              <option value="draft">Rascunho</option>
+              <option value="published">Publicado</option>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <label className="block text-sm font-medium">Imagem de capa</label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const fd = new FormData();
+                fd.append('file', file);
+                const res = await apiFetch<{ url: string }>('/api/admin/upload-cover', { method: 'POST', body: fd });
+                setModCover(res.url);
+              }}
+              className="text-xs"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium">Produtos com acesso</p>
+            <div className="space-y-1.5 rounded-xl border border-[#E8E1D9] p-3">
+              {products.map((p) => (
+                <label key={p.id} className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={modProducts.includes(p.id)}
+                    onChange={(e) =>
+                      setModProducts((prev) =>
+                        e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id),
+                      )
+                    }
+                    className="h-4 w-4 accent-[#3E0049]"
+                  />
+                  <span>{p.name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <Button type="submit" fullWidth size="lg">Salvar módulo</Button>
+        </form>
+      </BottomSheet>
+
+      {/* Lesson Modal */}
+      <BottomSheet open={lessonOpen} onClose={() => setLessonOpen(false)} title={editLessonId ? 'Editar Conteúdo' : 'Novo Conteúdo'}>
+        <form onSubmit={handleSaveLesson} className="space-y-4">
+          <Input label="Título" value={lTitle} onChange={(e) => setLTitle(e.target.value)} required />
+          <div className="grid grid-cols-2 gap-3">
+            <Select label="Tipo" value={lType} onChange={(e) => setLType(e.target.value as LessonRow['content_type'])}>
+              <option value="video">Videoaula</option>
+              <option value="audio">Áudio</option>
+              <option value="text">Texto / Leitura</option>
+              <option value="pdf">PDF</option>
+              <option value="material">Material complementar</option>
+              <option value="link">Link externo</option>
+              <option value="exercise">Exercício / Atividade</option>
+            </Select>
+            <Select label="Status" value={lStatus} onChange={(e) => setLStatus(e.target.value as 'draft' | 'published')}>
+              <option value="draft">Rascunho</option>
+              <option value="published">Publicado</option>
+            </Select>
+          </div>
+          <Input label="Resumo curto" value={lSummary} onChange={(e) => setLSummary(e.target.value)} />
+
+          {(lType === 'video' || lType === 'audio' || lType === 'pdf' || lType === 'material') && (
+            <div className="space-y-2 rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] p-3">
+              <label className="block text-xs font-semibold text-[#3E0049]">
+                Enviar arquivo protegido (vídeo, áudio, PDF ou material)
+              </label>
+              <input type="file" onChange={handleUploadLessonFile} className="text-xs" />
+              {uploadingMedia && <p className="text-xs text-[#665B69]">Enviando arquivo...</p>}
+              {lStorageFile && <p className="text-xs text-[#1C6445]">Arquivo vinculado: {lStorageFile}</p>}
+              <Input
+                label="Ou informe URL de vídeo/mídia externa (YouTube, Vimeo, MP4)"
+                value={lMediaUrl}
+                onChange={(e) => setLMediaUrl(e.target.value)}
+              />
+            </div>
+          )}
+
+          {lType === 'link' && (
+            <Input
+              label="URL externa"
+              type="url"
+              value={lExternalUrl}
+              onChange={(e) => setLExternalUrl(e.target.value)}
+            />
+          )}
+
+          <Textarea
+            label="Texto / Roteiro / Instruções"
+            rows={4}
+            value={lBody}
+            onChange={(e) => setLBody(e.target.value)}
+          />
+          <Button type="submit" fullWidth size="lg" loading={uploadingMedia}>
+            Salvar conteúdo
+          </Button>
+        </form>
+      </BottomSheet>
+    </div>
+  );
+}

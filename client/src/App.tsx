@@ -1,0 +1,154 @@
+import React from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ConfigProvider } from './context/ConfigContext';
+import { ToastProvider } from './context/ToastContext';
+
+import { MemberLoginPage } from './pages/auth/MemberLoginPage';
+import { AdminLoginPage } from './pages/auth/AdminLoginPage';
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
+import { CheckoutPage } from './pages/public/CheckoutPage';
+import { LandingPage } from './pages/public/LandingPage';
+import { LegalPage } from './pages/public/LegalPage';
+import { ValidateCertificatePage } from './pages/public/ValidateCertificatePage';
+import { CookieConsentBanner } from './components/brand/CookieConsentBanner';
+
+import { MemberLayout } from './layouts/MemberLayout';
+import { MemberHomePage } from './pages/member/MemberHomePage';
+import { MemberContentsPage } from './pages/member/MemberContentsPage';
+import { MemberLessonPage } from './pages/member/MemberLessonPage';
+import { MemberMentorshipsPage } from './pages/member/MemberMentorshipsPage';
+import { MemberContactPage } from './pages/member/MemberContactPage';
+import { MemberProfilePage } from './pages/member/MemberProfilePage';
+import { MemberNotificationsPage } from './pages/member/MemberNotificationsPage';
+
+import { AdminLayout } from './layouts/AdminLayout';
+import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminClientsPage } from './pages/admin/AdminClientsPage';
+import { AdminClientDetailPage } from './pages/admin/AdminClientDetailPage';
+import { AdminSubscriptionsPage } from './pages/admin/AdminSubscriptionsPage';
+import { AdminProductsPage } from './pages/admin/AdminProductsPage';
+import { AdminContentsPage } from './pages/admin/AdminContentsPage';
+import { AdminMentorshipsPage } from './pages/admin/AdminMentorshipsPage';
+import { AdminCertificatesPage } from './pages/admin/AdminCertificatesPage';
+import { AdminFinancePage } from './pages/admin/AdminFinancePage';
+import { AdminAnnouncementsPage } from './pages/admin/AdminAnnouncementsPage';
+import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
+import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+import { AdminGatewaysPage } from './pages/admin/AdminGatewaysPage';
+import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
+
+function CheckoutOrFallback() {
+  const location = useLocation();
+  const lower = location.pathname.toLowerCase();
+  if (lower.startsWith('/checkout-')) {
+    const slug = location.pathname.slice('/checkout-'.length).replace(/\/+$/, '');
+    if (slug) {
+      return <CheckoutPage directSlug={slug} />;
+    }
+  }
+  return <Navigate to="/" replace />;
+}
+
+function FullScreenLoader() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-[#FAF8F5]">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#3E0049] border-t-transparent" />
+    </div>
+  );
+}
+
+function RequireMemberRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <FullScreenLoader />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role === 'admin') return <Navigate to="/admin" replace />;
+  if (user.status !== 'active') return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function RequireAdminRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <FullScreenLoader />;
+  if (!user || user.role !== 'admin') return <Navigate to="/admin/login" replace />;
+  return <>{children}</>;
+}
+
+export function App() {
+  return (
+    <ConfigProvider>
+      <AuthProvider>
+        <ToastProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/" element={<LandingPage />} />
+
+              {/* Public & Auth */}
+              <Route path="/login" element={<MemberLoginPage />} />
+              <Route path="/admin/login" element={<AdminLoginPage />} />
+              <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
+              <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
+              <Route path="/checkout" element={<CheckoutPage />} />
+              <Route path="/checkout/:slug" element={<CheckoutPage />} />
+              <Route path="/termos" element={<LegalPage type="terms" />} />
+              <Route path="/privacidade" element={<LegalPage type="privacy" />} />
+              <Route path="/reembolso" element={<LegalPage type="refund" />} />
+              <Route path="/politicas" element={<LegalPage type="terms" />} />
+              <Route path="/validar-certificado" element={<ValidateCertificatePage />} />
+              <Route path="/validar-certificado/:code" element={<ValidateCertificatePage />} />
+
+              {/* Private Member Area */}
+              <Route
+                path="/app"
+                element={
+                  <RequireMemberRoute>
+                    <MemberLayout />
+                  </RequireMemberRoute>
+                }
+              >
+                <Route index element={<MemberHomePage />} />
+                <Route path="conteudos" element={<MemberContentsPage />} />
+                <Route path="conteudos/aula/:lessonId" element={<MemberLessonPage />} />
+                <Route path="mentorias" element={<MemberMentorshipsPage />} />
+                <Route path="contato" element={<MemberContactPage />} />
+                <Route path="perfil" element={<MemberProfilePage />} />
+                <Route path="notificacoes" element={<MemberNotificationsPage />} />
+              </Route>
+
+              {/* Private Admin Panel */}
+              <Route
+                path="/admin"
+                element={
+                  <RequireAdminRoute>
+                    <AdminLayout />
+                  </RequireAdminRoute>
+                }
+              >
+                <Route index element={<AdminDashboardPage />} />
+                <Route path="clientes" element={<AdminClientsPage />} />
+                <Route path="clientes/:id" element={<AdminClientDetailPage />} />
+                <Route path="assinaturas" element={<AdminSubscriptionsPage />} />
+                <Route path="produtos" element={<AdminProductsPage />} />
+                <Route path="conteudos" element={<AdminContentsPage />} />
+                <Route path="mentorias" element={<AdminMentorshipsPage />} />
+                <Route path="certificados" element={<AdminCertificatesPage />} />
+                <Route path="financeiro" element={<AdminFinancePage />} />
+                <Route path="avisos" element={<AdminAnnouncementsPage />} />
+                <Route path="auditoria" element={<AdminAuditLogsPage />} />
+                <Route path="configuracoes" element={<AdminSettingsPage />} />
+                <Route path="gateways" element={<AdminGatewaysPage />} />
+                <Route path="notificacoes" element={<AdminNotificationsPage />} />
+              </Route>
+
+              <Route path="*" element={<CheckoutOrFallback />} />
+            </Routes>
+            <CookieConsentBanner />
+          </BrowserRouter>
+        </ToastProvider>
+      </AuthProvider>
+    </ConfigProvider>
+  );
+}
+
+export default App;
