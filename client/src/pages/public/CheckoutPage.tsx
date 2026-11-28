@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  CreditCard,
   ExternalLink,
   Lock,
   ShieldCheck,
@@ -15,6 +16,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
+import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
 import {
   apiFetch,
@@ -80,6 +82,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [cardModalOpen, setCardModalOpen] = useState(false);
 
   const [paymentOrder, setPaymentOrder] = useState<{
     id: string;
@@ -192,6 +195,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
               prev ? { ...prev, status: res.payment.status, accessUnlocked: res.accessUnlocked } : prev,
             );
             if (res.accessUnlocked) {
+              setCardModalOpen(false);
               await refreshUser();
               showToast('Pagamento confirmado! Acesso liberado.', 'success');
             }
@@ -287,19 +291,41 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
         body: JSON.stringify(payload),
       });
 
-      await refreshUser();
       setPaymentOrder({
         ...res.payment,
         mode: res.mode,
         message: res.message,
         accessUnlocked: res.payment.status === 'approved',
       });
+      if (paymentMethod === 'credit_card' && res.payment.status !== 'approved') {
+        setCardModalOpen(true);
+      }
+      void refreshUser();
       showToast('Pedido registrado com sucesso.', 'success');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erro ao iniciar pagamento.');
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function handleBackStep() {
+    setError('');
+    if (paymentOrder && !(paymentOrder.accessUnlocked || paymentOrder.status === 'approved')) {
+      setCardModalOpen(false);
+      setPaymentOrder(null);
+      setStep(3);
+      return;
+    }
+    if (step === 3) {
+      setStep(2);
+      return;
+    }
+    if (step === 2 && !isDirectLinkMode) {
+      setStep(1);
+      return;
+    }
+    navigate('/');
   }
 
   async function refreshStatus() {
@@ -313,6 +339,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
         prev ? { ...prev, status: res.payment.status, accessUnlocked: res.accessUnlocked } : prev,
       );
       if (res.accessUnlocked) {
+        setCardModalOpen(false);
         await refreshUser();
         showToast('Acesso liberado na área de membros!', 'success');
       }
@@ -338,13 +365,14 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
     <div className="flex min-h-dvh flex-col bg-[#FAF8F5]">
       <header className="sticky top-0 z-30 border-b border-[#E8E1D9] bg-white/95 backdrop-blur-md pt-safe">
         <div className="mx-auto flex h-16 max-w-2xl items-center justify-between px-4">
-          <Link
-            to="/"
-            className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#3E0049]"
+          <button
+            type="button"
+            onClick={handleBackStep}
+            className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#3E0049] transition hover:text-[#6B21A8]"
           >
             <ArrowLeft className="h-4 w-4" />
             Voltar
-          </Link>
+          </button>
           <Link to="/">
             <BrandLogo variant="transparent" size="sm" />
           </Link>
@@ -438,6 +466,19 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </div>
                 )}
 
+                {paymentOrder.paymentMethod === 'credit_card' && !paymentOrder.checkoutUrl && (
+                  <Button
+                    type="button"
+                    fullWidth
+                    size="lg"
+                    variant="secondary"
+                    onClick={() => setCardModalOpen(true)}
+                  >
+                    <CreditCard className="h-4 w-4" />
+                    Abrir detalhes do pagamento com cartão
+                  </Button>
+                )}
+
                 {paymentOrder.checkoutUrl && (
                   <a
                     href={paymentOrder.checkoutUrl}
@@ -459,6 +500,15 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                 )}
 
                 <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    fullWidth
+                    onClick={handleBackStep}
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    Voltar para etapa anterior
+                  </Button>
                   <Button variant="outline" fullWidth onClick={refreshStatus}>
                     Verificar confirmação
                   </Button>
@@ -1054,6 +1104,78 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
           </p>
         </div>
       </footer>
+      {/* Credit Card Modal */}
+      <BottomSheet
+        open={
+          cardModalOpen &&
+          Boolean(paymentOrder) &&
+          !(paymentOrder?.accessUnlocked || paymentOrder?.status === 'approved')
+        }
+        onClose={() => setCardModalOpen(false)}
+        title="Pagamento com Cartão de Crédito"
+        subtitle={
+          paymentOrder
+            ? `Valor: ${formatCurrencyBrl(paymentOrder.amountCents)}`
+            : undefined
+        }
+        maxWidthClass="md:max-w-lg"
+      >
+        {paymentOrder && (
+          <div className="space-y-4">
+            {paymentOrder.checkoutUrl ? (
+              <>
+                <div className="rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] p-4 text-xs leading-relaxed text-[#433946]">
+                  Para sua segurança (PCI-DSS), os dados do cartão são preenchidos diretamente no
+                  ambiente criptografado do gateway ({paymentOrder.gateway.toUpperCase()}).
+                </div>
+                <a
+                  href={paymentOrder.checkoutUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block"
+                >
+                  <Button fullWidth size="lg">
+                    <CreditCard className="h-4 w-4" />
+                    Preencher dados do cartão
+                    <ExternalLink className="h-4 w-4" />
+                  </Button>
+                </a>
+                <Button type="button" variant="outline" fullWidth onClick={refreshStatus}>
+                  Já preenchi e paguei — Verificar
+                </Button>
+              </>
+            ) : (
+              <>
+                <div className="rounded-2xl border border-[#F0DCAD] bg-[#FFFDF6] p-4 text-xs leading-relaxed text-[#6B4B06]">
+                  <p className="font-semibold text-[#3E0049]">
+                    Gateway de cartão ainda não configurado neste ambiente
+                  </p>
+                  <p className="mt-1">
+                    {paymentOrder.message ||
+                      'Configure o Access Token do Mercado Pago (ou Stripe) no painel Admin → Gateways para abrir o formulário seguro de cartão.'}
+                  </p>
+                </div>
+                {config?.isDevelopment && paymentOrder.mode === 'dev_sandbox' && (
+                  <Button
+                    type="button"
+                    variant="gold"
+                    fullWidth
+                    size="lg"
+                    onClick={confirmDevSandboxWebhook}
+                  >
+                    Simular Pagamento Aprovado (Dev)
+                  </Button>
+                )}
+              </>
+            )}
+
+            <Button type="button" variant="ghost" fullWidth onClick={handleBackStep}>
+              <ArrowLeft className="h-4 w-4" />
+              Voltar para etapa anterior
+            </Button>
+          </div>
+        )}
+      </BottomSheet>
     </div>
   );
 }
