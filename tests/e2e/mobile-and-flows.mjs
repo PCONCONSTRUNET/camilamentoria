@@ -235,11 +235,15 @@ async function run() {
       isMobile: true,
     });
     const aPage = await adminCtx.newPage();
-    // Verify old /admin & /admin/login routes no longer exist (redirect cleanly to '/')
+    // Verify old /admin & /admin/login routes no longer exist (render 404 NotFoundPage cleanly)
     await aPage.goto(`${baseUrl}/admin`, { waitUntil: 'networkidle' });
-    assert.equal(new URL(aPage.url()).pathname, '/');
+    await aPage.waitForSelector('text=No Signal!');
+    await aPage.waitForSelector('text=Página não encontrada');
+    await assertNoHorizontalOverflow(aPage, '404 /admin 390px');
     await aPage.goto(`${baseUrl}/admin/login`, { waitUntil: 'networkidle' });
-    assert.equal(new URL(aPage.url()).pathname, '/');
+    await aPage.waitForSelector('text=No Signal!');
+    await aPage.waitForSelector('text=Página não encontrada');
+    await assertNoHorizontalOverflow(aPage, '404 /admin/login 390px');
 
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/entrar`, { waitUntil: 'networkidle' });
     await assertNoHorizontalOverflow(aPage, 'Admin Login 390px');

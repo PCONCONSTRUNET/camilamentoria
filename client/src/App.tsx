@@ -11,6 +11,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { CheckoutPage } from './pages/public/CheckoutPage';
 import { LandingPage } from './pages/public/LandingPage';
 import { LegalPage } from './pages/public/LegalPage';
+import { NotFoundPage } from './pages/public/NotFoundPage';
 import { PlansPage } from './pages/public/PlansPage';
 import { ValidateCertificatePage } from './pages/public/ValidateCertificatePage';
 import { CookieConsentBanner } from './components/brand/CookieConsentBanner';
@@ -50,7 +51,7 @@ function CheckoutOrFallback() {
       return <CheckoutPage directSlug={slug} />;
     }
   }
-  return <Navigate to="/" replace />;
+  return <NotFoundPage />;
 }
 
 function FullScreenLoader() {
