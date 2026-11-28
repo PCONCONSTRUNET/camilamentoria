@@ -98,13 +98,13 @@ const SCOPE_RULES: Record<UploadScope, ScopeRule> = {
   'intro-video': {
     visibility: 'public',
     prefix: 'intro-video',
-    maxBytes: 250 * 1024 * 1024,
+    maxBytes: 1024 * 1024 * 1024,
     allowedMimes: PUBLIC_VIDEO_MIMES,
   },
   'lesson-media': {
     visibility: 'private',
     prefix: 'lessons',
-    maxBytes: 250 * 1024 * 1024,
+    maxBytes: 1024 * 1024 * 1024,
     allowedMimes: LESSON_MEDIA_MIMES,
   },
   'exercise-attachment': {

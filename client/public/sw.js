@@ -1,6 +1,5 @@
-const CACHE_NAME = 'camila-mentoria-shell-v1';
+const CACHE_NAME = 'camila-mentoria-shell-v2';
 const SHELL_ASSETS = [
-  '/',
   '/manifest.webmanifest',
   '/brand/logo-sem-fundo.png',
   '/brand/logo-com-fundo.png',

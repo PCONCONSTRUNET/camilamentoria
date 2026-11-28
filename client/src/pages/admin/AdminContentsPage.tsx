@@ -66,6 +66,7 @@ export function AdminContentsPage() {
   const [lExternalUrl, setLExternalUrl] = useState('');
   const [lStatus, setLStatus] = useState<'draft' | 'published'>('published');
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState(0);
 
   async function loadAll() {
     const [cRes, catRes, pRes] = await Promise.all([
@@ -183,6 +184,7 @@ export function AdminContentsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingMedia(true);
+    setUploadPercent(0);
     try {
       const res = await uploadFileSmart({
         file,
@@ -190,10 +192,11 @@ export function AdminContentsPage() {
         presignEndpoint: '/api/admin/uploads/presign',
         fallbackEndpoint: '/api/admin/upload-lesson-media',
         fallbackFieldName: 'file',
+        onProgress: (pct) => setUploadPercent(pct),
       });
       setLStorageFile(res.storageFilename);
       setLMime(res.mimeType);
-      showToast('Arquivo protegido enviado.', 'success');
+      showToast('Arquivo enviado para o Cloudflare R2 com segurança!', 'success');
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro no upload.'), 'error');
     } finally {
@@ -312,6 +315,11 @@ export function AdminContentsPage() {
                       <p className="text-xs text-[#665B69]">
                         Tipo: {l.content_type} •{' '}
                         {l.status === 'published' ? 'Publicado' : 'Rascunho'}
+                        {l.storage_filename?.startsWith('r2:')
+                          ? ' • Cloudflare R2'
+                          : l.media_url
+                            ? ' • Mídia vinculada'
+                            : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
@@ -424,15 +432,67 @@ export function AdminContentsPage() {
           <Input label="Resumo curto" value={lSummary} onChange={(e) => setLSummary(e.target.value)} />
 
           {(lType === 'video' || lType === 'audio' || lType === 'pdf' || lType === 'material') && (
-            <div className="space-y-2 rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] p-3">
-              <label className="block text-xs font-semibold text-[#3E0049]">
-                Enviar arquivo protegido (vídeo, áudio, PDF ou material)
-              </label>
-              <input type="file" onChange={handleUploadLessonFile} className="text-xs" />
-              {uploadingMedia && <p className="text-xs text-[#665B69]">Enviando arquivo...</p>}
-              {lStorageFile && <p className="text-xs text-[#1C6445]">Arquivo vinculado: {lStorageFile}</p>}
+            <div className="space-y-2.5 rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] p-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-[#3E0049]">
+                  {lType === 'video'
+                    ? 'Enviar vídeo direto para o Cloudflare R2 (até 1 GB • zero peso no banco)'
+                    : 'Enviar arquivo protegido para o Cloudflare R2 (zero peso no banco)'}
+                </label>
+                <p className="mt-0.5 text-[11px] text-[#665B69]">
+                  {lType === 'video'
+                    ? 'Formatos MP4, WebM ou MOV. O vídeo vai direto para o bucket privado do Cloudflare R2 sem usar espaço do banco de dados.'
+                    : 'O arquivo fica salvo no armazenamento privado do Cloudflare R2, liberado apenas para alunas matriculadas.'}
+                </p>
+              </div>
+              <input
+                type="file"
+                accept={
+                  lType === 'video'
+                    ? 'video/mp4,video/webm,video/quicktime'
+                    : lType === 'audio'
+                      ? 'audio/*'
+                      : lType === 'pdf'
+                        ? 'application/pdf'
+                        : undefined
+                }
+                onChange={handleUploadLessonFile}
+                className="text-xs"
+              />
+              {uploadingMedia && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-[#3E0049]">
+                    <span>Enviando para o Cloudflare R2...</span>
+                    <span>{uploadPercent}%</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-[#E8E1D9]">
+                    <div
+                      className="h-full rounded-full bg-[#3E0049] transition-all"
+                      style={{ width: `${uploadPercent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {lStorageFile && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#BCE2CD] bg-[#EAF6EF] px-2.5 py-1.5 text-xs text-[#1C6445]">
+                  <span className="truncate">
+                    {lStorageFile.startsWith('r2:') ? 'Cloudflare R2: ' : 'Arquivo: '}
+                    {lStorageFile.replace(/^r2:/, '')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLStorageFile(null);
+                      setLMime(null);
+                    }}
+                    className="shrink-0 font-semibold text-[#942435] hover:underline"
+                  >
+                    Remover
+                  </button>
+                </div>
+              )}
               <Input
-                label="Ou informe URL de vídeo/mídia externa (YouTube, Vimeo, MP4)"
+                label="Ou cole URL de vídeo externo (YouTube, Vimeo ou MP4 direto — também não pesa no banco)"
                 value={lMediaUrl}
                 onChange={(e) => setLMediaUrl(e.target.value)}
               />

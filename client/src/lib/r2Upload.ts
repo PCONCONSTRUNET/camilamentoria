@@ -38,6 +38,7 @@ export async function uploadFileSmart(options: {
   fallbackFieldName?: string;
   confirmEndpoint?: string;
   confirmPayloadKey?: string;
+  onProgress?: (percent: number) => void;
 }): Promise<SmartUploadResult> {
   const contentType = options.file.type || 'application/octet-stream';
 
@@ -52,16 +53,41 @@ export async function uploadFileSmart(options: {
   });
 
   if (presign.mode === 'r2' && presign.uploadUrl) {
-    const putRes = await fetch(presign.uploadUrl, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': presign.mimeType || contentType,
-      },
-      body: options.file,
-    });
+    if (options.onProgress && typeof XMLHttpRequest !== 'undefined') {
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', presign.uploadUrl!);
+        xhr.setRequestHeader('Content-Type', presign.mimeType || contentType);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            options.onProgress?.(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            options.onProgress?.(100);
+            resolve();
+          } else {
+            reject(new Error(`Falha ao enviar arquivo para o Cloudflare R2 (${xhr.status}).`));
+          }
+        };
+        xhr.onerror = () => {
+          reject(new Error('Erro de rede ao enviar arquivo para o Cloudflare R2.'));
+        };
+        xhr.send(options.file);
+      });
+    } else {
+      const putRes = await fetch(presign.uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': presign.mimeType || contentType,
+        },
+        body: options.file,
+      });
 
-    if (!putRes.ok) {
-      throw new Error(`Falha ao enviar arquivo para o Cloudflare R2 (${putRes.status}).`);
+      if (!putRes.ok) {
+        throw new Error(`Falha ao enviar arquivo para o Cloudflare R2 (${putRes.status}).`);
+      }
     }
 
     if (options.confirmEndpoint && presign.publicUrl) {
