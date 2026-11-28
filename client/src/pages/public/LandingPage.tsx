@@ -16,9 +16,12 @@ import {
   Layers,
   Lock,
   Menu,
+  MessageSquareQuote,
   PlayCircle,
   ShieldCheck,
   Sparkles,
+  Star,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { BrandLogo } from '../../components/brand/BrandLogo';
@@ -36,6 +39,7 @@ import {
   apiFetch,
   type MentorCertificate,
   type PublicProduct,
+  type TestimonialItem,
 } from '../../lib/api';
 
 const FAQ_ITEMS = [
@@ -62,6 +66,7 @@ export function LandingPage() {
   const [products, setProducts] = useState<PublicProduct[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [mentorCertificates, setMentorCertificates] = useState<MentorCertificate[]>([]);
+  const [testimonials, setTestimonials] = useState<TestimonialItem[]>([]);
   const [selectedMentorCert, setSelectedMentorCert] = useState<MentorCertificate | null>(null);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeProgramIdx, setActiveProgramIdx] = useState(0);
@@ -92,6 +97,10 @@ export function LandingPage() {
     apiFetch<{ certificates: MentorCertificate[] }>('/api/public/mentor-certificates')
       .then((res) => setMentorCertificates(res.certificates))
       .catch(() => {});
+
+    apiFetch<{ testimonials: TestimonialItem[] }>('/api/public/testimonials')
+      .then((res) => setTestimonials(res.testimonials))
+      .catch(() => {});
   }, []);
 
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
@@ -102,6 +111,10 @@ export function LandingPage() {
     : '';
   const contactEmail = config?.contact.contactEmail?.trim() ?? '';
   const emailHref = contactEmail ? `mailto:${contactEmail}` : '';
+
+  const hasMentorBio = Boolean(
+    config?.mentorBio?.text?.trim() || config?.mentorBio?.photoUrl?.trim(),
+  );
 
   function scrollProgramsBy(direction: -1 | 1) {
     const rail = programsRailRef.current;
@@ -217,9 +230,15 @@ export function LandingPage() {
                   {[
                     { href: '#apresentacao', label: 'Apresentação em Vídeo', icon: PlayCircle },
                     { href: '#metodo', label: 'Método Integrativo', icon: Compass },
+                    ...(hasMentorBio
+                      ? [{ href: '#sobre', label: 'Sobre a Mentora', icon: UserCheck }]
+                      : []),
                     { href: '#programas', label: 'Programas & Mentorias', icon: Sparkles },
                     ...(mentorCertificates.length > 0
                       ? [{ href: '#certificacoes', label: 'Certificações da Mentora', icon: Award }]
+                      : []),
+                    ...(testimonials.length > 0
+                      ? [{ href: '#depoimentos', label: 'Depoimentos', icon: MessageSquareQuote }]
                       : []),
                     { href: '#faq', label: 'Dúvidas Frequentes', icon: FileText },
                   ].map((item) => {
@@ -471,6 +490,38 @@ export function LandingPage() {
         </div>
       </section>
 
+      {/* About the Mentor Section (Admin configurable) */}
+      {hasMentorBio && (
+        <section id="sobre" className="border-b border-[#E8E1D9] bg-[#FAF8F5] py-10 md:py-14">
+          <div className="mx-auto max-w-4xl px-4 md:px-6">
+            <Card className="overflow-hidden border-[#DFD2E3] bg-white p-5 sm:p-8">
+              <div className="flex flex-col items-center gap-6 md:flex-row md:items-start">
+                {config?.mentorBio?.photoUrl && (
+                  <img
+                    src={config.mentorBio.photoUrl}
+                    alt={config.mentorBio.title || 'Camila Machado'}
+                    className="h-44 w-44 shrink-0 rounded-2xl border-2 border-[#E3D4E7] object-cover shadow-sm sm:h-52 sm:w-52"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-2.5 text-center md:text-left">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
+                    Sobre a Mentora
+                  </p>
+                  <h2 className="font-display text-2xl font-semibold text-[#3E0049] sm:text-3xl">
+                    {config?.mentorBio?.title || 'Camila Machado'}
+                  </h2>
+                  {config?.mentorBio?.text && (
+                    <p className="whitespace-pre-line text-sm leading-relaxed text-[#433946]">
+                      {config.mentorBio.text}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </Card>
+          </div>
+        </section>
+      )}
+
       {/* Programs / Products Section (Live from Database — Swipeable Horizontal Cards on Mobile) */}
       <section id="programas" className="mx-auto max-w-5xl overflow-x-clip px-4 py-12 md:px-6 md:py-16">
         <div className="mb-6 text-center md:mb-8">
@@ -655,6 +706,45 @@ export function LandingPage() {
                   </Card>
                 );
               })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Testimonials Section (Admin managed) */}
+      {testimonials.length > 0 && (
+        <section id="depoimentos" className="border-t border-[#E8E1D9] bg-white py-10 md:py-14">
+          <div className="mx-auto max-w-5xl px-4 md:px-6">
+            <div className="mb-6 text-center md:mb-8">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
+                Transformações Reais
+              </p>
+              <h2 className="mt-1 font-display text-2xl font-semibold text-[#3E0049] sm:text-4xl">
+                O que dizem as alunas da mentoria
+              </h2>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {testimonials.map((t) => (
+                <Card key={t.id} className="flex flex-col justify-between gap-3 bg-[#FAF8F5]">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-0.5 text-[#C98C0E]" aria-label={`${t.rating} de 5 estrelas`}>
+                      {Array.from({ length: t.rating }).map((_, idx) => (
+                        <Star key={idx} className="h-3.5 w-3.5 fill-[#C98C0E]" />
+                      ))}
+                    </div>
+                    <p className="text-sm leading-relaxed text-[#332937]">
+                      “{t.quote}”
+                    </p>
+                  </div>
+                  <div className="border-t border-[#E8E1D9] pt-2.5">
+                    <p className="text-xs font-bold text-[#3E0049]">{t.author_name}</p>
+                    {t.author_role && (
+                      <p className="text-[11px] text-[#665B69]">{t.author_role}</p>
+                    )}
+                  </div>
+                </Card>
+              ))}
             </div>
           </div>
         </section>

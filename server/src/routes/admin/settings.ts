@@ -17,7 +17,7 @@ import type { GatewayName } from '../../services/payments/PaymentGateway.js';
 import { createDatabaseBackup, listDatabaseBackups } from '../../db/backup.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { uploadPublicImage, uploadPublicVideo } from '../../utils/uploads.js';
-import { hashPassword, verifyPassword } from '../../utils/crypto.js';
+import { hashPassword, newId, verifyPassword } from '../../utils/crypto.js';
 import { createSession, revokeUserSessions, setSessionCookie } from '../../middleware/auth.js';
 
 const settingsUpdateSchema = z.object({
@@ -42,6 +42,9 @@ const settingsUpdateSchema = z.object({
   introVideoTitle: z.string().max(160).optional().default(''),
   introVideoDescription: z.string().max(600).optional().default(''),
   introVideoUrl: z.string().max(500).optional().default(''),
+  mentorBioTitle: z.string().max(160).optional().default(''),
+  mentorBioText: z.string().max(3000).optional().default(''),
+  mentorPhotoUrl: z.string().max(500).optional().default(''),
 });
 
 export function createAdminSettingsRouter(getDb: () => DbClient): Router {
@@ -84,6 +87,9 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
           introVideoTitle: String(s.intro_video_title ?? ''),
           introVideoDescription: String(s.intro_video_description ?? ''),
           introVideoUrl: String(s.intro_video_url ?? ''),
+          mentorBioTitle: String(s.mentor_bio_title ?? ''),
+          mentorBioText: String(s.mentor_bio_text ?? ''),
+          mentorPhotoUrl: String(s.mentor_photo_url ?? ''),
           updatedAt: s.updated_at,
         },
         integrations: {
@@ -115,7 +121,8 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
              whatsapp_number = ?, contact_email = ?, instagram_url = ?, youtube_url = ?, other_social_url = ?,
              attendance_hours = ?, support_message = ?, mentorship_join_lead_minutes = ?,
              reminder_offsets_json = ?, active_payment_gateway = ?, terms_of_use = ?, privacy_policy = ?, refund_policy = ?,
-             intro_video_title = ?, intro_video_description = ?, intro_video_url = ?, updated_at = ?
+             intro_video_title = ?, intro_video_description = ?, intro_video_url = ?,
+             mentor_bio_title = ?, mentor_bio_text = ?, mentor_photo_url = ?, updated_at = ?
          WHERE id = 1`,
         d.platformName.trim(),
         d.platformTagline.trim(),
@@ -138,6 +145,9 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         d.introVideoTitle.trim(),
         d.introVideoDescription.trim(),
         d.introVideoUrl.trim(),
+        d.mentorBioTitle.trim(),
+        d.mentorBioText.trim(),
+        d.mentorPhotoUrl.trim(),
         nowIso(),
       );
 
@@ -220,6 +230,24 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
       return;
     }
     res.json({ ok: true, url: `/uploads/public/${req.file.filename}` });
+  });
+
+  router.post('/settings/mentor-photo', uploadPublicImage.single('photo'), async (req, res, next) => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'Selecione uma imagem PNG, JPG, WEBP ou SVG.' });
+        return;
+      }
+      const url = `/uploads/public/${req.file.filename}`;
+      await getDb().run(
+        'UPDATE platform_settings SET mentor_photo_url = ?, updated_at = ? WHERE id = 1',
+        url,
+        nowIso(),
+      );
+      res.json({ ok: true, url });
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.post('/settings/intro-video', uploadPublicVideo.single('video'), async (req, res, next) => {
@@ -322,6 +350,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
     if (provider === 'mercadopago') {
       return {
         accessToken: env.mercadoPagoAccessToken,
+        publicKey: env.mercadoPagoPublicKey,
         webhookSecret: env.mercadoPagoWebhookSecret,
       };
     }
@@ -519,6 +548,165 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         ok: false,
         error: err instanceof Error ? err.message : 'Falha ao consultar API do Mercado Pago.',
       });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Testimonials CRUD (Landing Page Social Proof)
+  // ---------------------------------------------------------------------------
+  const testimonialSchema = z.object({
+    authorName: z.string().min(2, 'Informe o nome da aluna.').max(120),
+    authorRole: z.string().max(120).optional().default(''),
+    quote: z.string().min(10, 'Escreva o depoimento (mínimo 10 caracteres).').max(800),
+    rating: z.number().int().min(1).max(5).optional().default(5),
+    featured: z.boolean().optional().default(true),
+    sortOrder: z.number().int().min(0).max(9999).optional().default(0),
+  });
+
+  router.get('/testimonials', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        'SELECT * FROM testimonials ORDER BY sort_order ASC, created_at DESC',
+      );
+      res.json({
+        testimonials: rows.map((r) => ({ ...r, featured: r.featured === 1 })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/testimonials', async (req, res, next) => {
+    try {
+      const parsed = testimonialSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const d = parsed.data;
+      const id = newId();
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO testimonials (
+          id, author_name, author_role, quote, rating, featured, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        d.authorName.trim(),
+        d.authorRole.trim(),
+        d.quote.trim(),
+        d.rating,
+        d.featured ? 1 : 0,
+        d.sortOrder,
+        now,
+        now,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'testimonial.created',
+        entityType: 'testimonial',
+        entityId: id,
+        summary: `Depoimento de "${d.authorName.trim()}" adicionado.`,
+        ipAddress: req.ip,
+      });
+
+      const created = await db.get<Record<string, unknown>>(
+        'SELECT * FROM testimonials WHERE id = ?',
+        id,
+      );
+      res.status(201).json({
+        testimonial: created ? { ...created, featured: created.featured === 1 } : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/testimonials/:id', async (req, res, next) => {
+    try {
+      const parsed = testimonialSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const existing = await db.get<{ id: string }>(
+        'SELECT id FROM testimonials WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Depoimento não encontrado.' });
+        return;
+      }
+
+      const d = parsed.data;
+      await db.run(
+        `UPDATE testimonials
+         SET author_name = ?, author_role = ?, quote = ?, rating = ?, featured = ?, sort_order = ?, updated_at = ?
+         WHERE id = ?`,
+        d.authorName.trim(),
+        d.authorRole.trim(),
+        d.quote.trim(),
+        d.rating,
+        d.featured ? 1 : 0,
+        d.sortOrder,
+        nowIso(),
+        existing.id,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'testimonial.updated',
+        entityType: 'testimonial',
+        entityId: existing.id,
+        summary: `Depoimento de "${d.authorName.trim()}" atualizado.`,
+        ipAddress: req.ip,
+      });
+
+      const updated = await db.get<Record<string, unknown>>(
+        'SELECT * FROM testimonials WHERE id = ?',
+        existing.id,
+      );
+      res.json({
+        testimonial: updated ? { ...updated, featured: updated.featured === 1 } : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/testimonials/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const existing = await db.get<{ id: string; author_name: string }>(
+        'SELECT id, author_name FROM testimonials WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Depoimento não encontrado.' });
+        return;
+      }
+
+      await db.run('DELETE FROM testimonials WHERE id = ?', existing.id);
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'testimonial.deleted',
+        entityType: 'testimonial',
+        entityId: existing.id,
+        summary: `Depoimento de "${existing.author_name}" removido.`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
   });
 

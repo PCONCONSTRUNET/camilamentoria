@@ -84,6 +84,16 @@ export interface MentorCertificate {
   sort_order: number;
 }
 
+export interface TestimonialItem {
+  id: string;
+  author_name: string;
+  author_role: string;
+  quote: string;
+  rating: number;
+  featured?: boolean;
+  sort_order: number;
+}
+
 export const BILLING_CYCLE_LABELS: Record<BillingCycle, string> = {
   avulsa: 'Avulsa / Única',
   mensal: 'Mensal',
@@ -302,6 +312,9 @@ const AUDIT_ACTION_LABELS_PT: Record<string, string> = {
   'mentor_certificate.created': 'Certificado da mentora adicionado',
   'mentor_certificate.updated': 'Certificado da mentora atualizado',
   'mentor_certificate.deleted': 'Certificado da mentora removido',
+  'testimonial.created': 'Depoimento adicionado',
+  'testimonial.updated': 'Depoimento atualizado',
+  'testimonial.deleted': 'Depoimento removido',
   'announcement.created': 'Aviso publicado',
   'gateway.updated': 'Chaves de gateway salvas',
   'gateway.active_changed': 'Gateway principal alterado',

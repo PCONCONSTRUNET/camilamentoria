@@ -32,6 +32,12 @@ export interface PublicConfig {
     description: string;
     url: string;
   };
+  mentorBio?: {
+    title: string;
+    text: string;
+    photoUrl: string;
+  };
+  mercadoPagoPublicKey?: string | null;
   vapidPublicKey: string | null;
   isDevelopment: boolean;
 }

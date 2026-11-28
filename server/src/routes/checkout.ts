@@ -62,13 +62,32 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       }
 
       const db = getDb();
-      const product = await db.get<{
-        id: string;
-        slug: string;
-        name: string;
-        price_cents: number;
-        currency: string;
-      }>("SELECT * FROM products WHERE id = ? AND status = 'active' LIMIT 1", parsed.data.productId);
+      const useExistingMember = Boolean(req.user && req.user.role === 'member' && !parsed.data.customer);
+      const emailLookup = parsed.data.customer?.email.trim().toLowerCase() ?? '';
+
+      const [product, settings, userLookup] = await Promise.all([
+        db.get<{
+          id: string;
+          slug: string;
+          name: string;
+          price_cents: number;
+          currency: string;
+        }>("SELECT * FROM products WHERE id = ? AND status = 'active' LIMIT 1", parsed.data.productId),
+        db.get<{ active_payment_gateway: string }>(
+          'SELECT active_payment_gateway FROM platform_settings WHERE id = 1',
+        ),
+        useExistingMember
+          ? db.get<{ cpf?: string | null }>('SELECT cpf FROM users WHERE id = ? LIMIT 1', req.user!.id)
+          : emailLookup
+            ? db.get<{
+                id: string;
+                role: 'admin' | 'member';
+                full_name: string;
+                password_hash: string;
+                status: string;
+              }>('SELECT id, role, full_name, password_hash, status FROM users WHERE email = ? LIMIT 1', emailLookup)
+            : Promise.resolve(undefined),
+      ]);
 
       if (!product) {
         res.status(404).json({ error: 'Produto selecionado não está disponível.' });
@@ -80,26 +99,27 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       let customerEmail: string;
       let customerCpf = '';
 
-      if (req.user && req.user.role === 'member' && !parsed.data.customer) {
-        userId = req.user.id;
-        customerName = req.user.fullName;
-        customerEmail = req.user.email;
-        const userRow = await db.get<{ cpf?: string | null }>('SELECT cpf FROM users WHERE id = ? LIMIT 1', userId);
-        customerCpf = normalizeCpf(userRow?.cpf ?? '');
+      if (useExistingMember) {
+        userId = req.user!.id;
+        customerName = req.user!.fullName;
+        customerEmail = req.user!.email;
+        customerCpf = normalizeCpf((userLookup as { cpf?: string | null } | undefined)?.cpf ?? '');
       } else {
         if (!parsed.data.customer) {
           res.status(400).json({ error: 'Preencha seu cadastro para continuar o pagamento.' });
           return;
         }
 
-        const email = parsed.data.customer.email.trim().toLowerCase();
-        const existingUser = await db.get<{
-          id: string;
-          role: 'admin' | 'member';
-          full_name: string;
-          password_hash: string;
-          status: string;
-        }>('SELECT id, role, full_name, password_hash, status FROM users WHERE email = ? LIMIT 1', email);
+        const email = emailLookup;
+        const existingUser = userLookup as
+          | {
+              id: string;
+              role: 'admin' | 'member';
+              full_name: string;
+              password_hash: string;
+              status: string;
+            }
+          | undefined;
 
         const now = nowIso();
         const cleanCpf = normalizeCpf(parsed.data.customer.cpf);
@@ -153,10 +173,6 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         const session = await createSession(db, userId, req);
         setSessionCookie(res, session.rawToken, session.expiresAt);
       }
-
-      const settings = await db.get<{ active_payment_gateway: string }>(
-        'SELECT active_payment_gateway FROM platform_settings WHERE id = 1',
-      );
 
       const selectedGateway = (parsed.data.gateway ??
         (settings && settings.active_payment_gateway !== 'none'
@@ -279,6 +295,112 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         message: env.isProd
           ? 'Gateway de pagamento automático ainda não configurado. Seu pedido foi registrado e será liberado após confirmação.'
           : 'Modo desenvolvimento: as credenciais reais do gateway ainda não foram configuradas no .env. Utilize o simulador seguro de webhook de desenvolvimento para validar a liberação automática.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const transparentCardSchema = z.object({
+    paymentId: z.string().min(1),
+    token: z.string().min(8, 'Token do cartão inválido.'),
+    paymentMethodId: z.string().min(1),
+    issuerId: z.string().optional(),
+    installments: z.number().int().min(1).max(24).default(1),
+    payerEmail: z.string().email().optional(),
+    payerCpf: z.string().optional(),
+  });
+
+  router.post('/mercadopago-card', async (req, res, next) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: 'Sessão de checkout expirada. Recarregue a página.' });
+        return;
+      }
+
+      const parsed = transparentCardSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados do cartão inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const payment = await db.get<{
+        id: string;
+        user_id: string;
+        product_id: string;
+        amount_cents: number;
+        status: string;
+        product_name: string;
+        full_name: string;
+        email: string;
+        cpf: string | null;
+      }>(
+        `SELECT p.id, p.user_id, p.product_id, p.amount_cents, p.status,
+                pr.name AS product_name, u.full_name, u.email, u.cpf
+         FROM payments p
+         JOIN products pr ON pr.id = p.product_id
+         JOIN users u ON u.id = p.user_id
+         WHERE p.id = ? AND p.user_id = ?
+         LIMIT 1`,
+        parsed.data.paymentId,
+        req.user.id,
+      );
+
+      if (!payment) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      if (payment.status === 'approved') {
+        res.json({ status: 'approved', accessUnlocked: true });
+        return;
+      }
+
+      const mpAdapter = getGatewayAdapter('mercadopago') as MercadoPagoAdapter;
+      const result = await mpAdapter.createTransparentCardPayment({
+        paymentId: payment.id,
+        amountCents: payment.amount_cents,
+        productName: payment.product_name,
+        token: parsed.data.token,
+        paymentMethodId: parsed.data.paymentMethodId,
+        issuerId: parsed.data.issuerId,
+        installments: parsed.data.installments,
+        customerName: payment.full_name,
+        customerEmail: parsed.data.payerEmail ?? payment.email,
+        customerCpf: parsed.data.payerCpf ?? payment.cpf ?? undefined,
+      });
+
+      await db.run(
+        `UPDATE payments
+         SET provider_payment_id = ?, card_brand = ?, card_last4 = ?, updated_at = ?
+         WHERE id = ?`,
+        result.providerPaymentId,
+        result.cardBrand ?? null,
+        result.cardLast4 ?? null,
+        nowIso(),
+        payment.id,
+      );
+
+      if (result.status !== 'pending') {
+        await applyPaymentStatusTransition({
+          db,
+          paymentId: payment.id,
+          provider: 'mercadopago',
+          providerPaymentId: result.providerPaymentId,
+          eventId: `card:${result.providerPaymentId}:${result.status}`,
+          eventType: 'mercadopago.transparent_card',
+          rawPayload: JSON.stringify(result),
+          targetStatus: result.status,
+          actorId: req.user.id,
+          actorRole: 'member',
+          ipAddress: req.ip,
+        });
+      }
+
+      res.json({
+        status: result.status,
+        statusDetail: result.statusDetail,
+        accessUnlocked: result.status === 'approved',
       });
     } catch (err) {
       next(err);

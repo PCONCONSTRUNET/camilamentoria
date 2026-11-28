@@ -15,6 +15,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ChannelBrandIcon } from '../../components/ui/BrandChannelIcon';
 import { PwaInstallBanner } from '../../components/brand/PwaInstallBanner';
+import { useConfig } from '../../context/ConfigContext';
 import { apiFetch, formatCountdown } from '../../lib/api';
 
 interface HomeData {
@@ -69,9 +70,17 @@ interface HomeData {
 }
 
 export function MemberHomePage() {
+  const { config } = useConfig();
   const [data, setData] = useState<HomeData | null>(null);
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(Date.now());
+
+  const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
+  const scheduleWaHref = cleanWhatsApp
+    ? `https://wa.me/${cleanWhatsApp}?text=${encodeURIComponent(
+        `Olá Camila! Acabei de acessar a área de membros (${data?.firstName ?? ''}) e gostaria de combinar o horário da minha primeira mentoria.`,
+      )}`
+    : '';
 
   useEffect(() => {
     apiFetch<HomeData>('/api/member/home')
@@ -107,6 +116,48 @@ export function MemberHomePage() {
       </section>
 
       <PwaInstallBanner />
+
+      {/* First-step Onboarding Card for newly enrolled members */}
+      {data?.sessionsSummary &&
+        data.sessionsSummary.granted > 0 &&
+        data.sessionsSummary.completed === 0 &&
+        data.sessionsSummary.scheduled === 0 &&
+        !data.nextMentorship && (
+          <Card className="border-[#C98C0E]/60 bg-gradient-to-br from-[#FFFDF7] to-[#FAF4E4] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Badge tone="gold">Primeiro Passo</Badge>
+              <span className="text-xs font-semibold text-[#9A6306]">
+                {data.sessionsSummary.granted} sessão(ões) disponível(is)
+              </span>
+            </div>
+            <div>
+              <h2 className="font-display text-xl font-semibold text-[#3E0049]">
+                Sua inscrição está ativa! Vamos combinar sua 1ª sessão?
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#433946] sm:text-sm">
+                Enquanto explora os áudios e aulas gravadas abaixo, você já pode falar direto com
+                a Camila no WhatsApp para definir o melhor dia e horário da sua primeira mentoria
+                1:1.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {scheduleWaHref && (
+                <a href={scheduleWaHref} target="_blank" rel="noreferrer">
+                  <Button size="sm" variant="primary">
+                    <ChannelBrandIcon channel="whatsapp" size={16} />
+                    Combinar horário no WhatsApp
+                  </Button>
+                </a>
+              )}
+              <Link to="/app/conteudos">
+                <Button size="sm" variant="outline">
+                  <BookOpen className="h-4 w-4" />
+                  Começar pelas aulas
+                </Button>
+              </Link>
+            </div>
+          </Card>
+        )}
 
       {/* Sessions Summary */}
       {data?.sessionsSummary && (data.sessionsSummary.granted > 0 || data.sessionsSummary.completed > 0 || data.sessionsSummary.scheduled > 0) && (

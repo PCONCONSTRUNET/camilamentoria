@@ -49,6 +49,7 @@ export const env = {
   efiWebhookHmacSecret: process.env.EFI_WEBHOOK_HMAC_SECRET ?? '',
 
   mercadoPagoAccessToken: process.env.MERCADOPAGO_ACCESS_TOKEN ?? '',
+  mercadoPagoPublicKey: process.env.MERCADOPAGO_PUBLIC_KEY ?? '',
   mercadoPagoWebhookSecret: process.env.MERCADOPAGO_WEBHOOK_SECRET ?? '',
 
   stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',

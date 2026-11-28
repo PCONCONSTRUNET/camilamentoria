@@ -229,6 +229,93 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     };
   }
 
+  /** Process transparent card payment using a client-generated Mercado Pago card token. */
+  async createTransparentCardPayment(input: {
+    paymentId: string;
+    amountCents: number;
+    productName: string;
+    token: string;
+    paymentMethodId: string;
+    issuerId?: string;
+    installments: number;
+    customerName: string;
+    customerEmail: string;
+    customerCpf?: string;
+  }): Promise<{
+    providerPaymentId: string;
+    status: NormalizedPaymentStatus;
+    statusDetail?: string;
+    cardLast4?: string;
+    cardBrand?: string;
+  }> {
+    if (!env.mercadoPagoAccessToken) {
+      throw new Error('Mercado Pago não configurado (MERCADOPAGO_ACCESS_TOKEN).');
+    }
+
+    const cleanCpf = (input.customerCpf ?? '').replace(/\D/g, '');
+    const nameParts = input.customerName.trim().split(/\s+/);
+    const firstName = nameParts[0] || input.customerName;
+    const lastName = nameParts.slice(1).join(' ') || undefined;
+    const notificationUrl = `${env.apiUrl}/api/webhooks/mercadopago`;
+
+    const res = await fetch('https://api.mercadopago.com/v1/payments', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.mercadoPagoAccessToken}`,
+        'Content-Type': 'application/json',
+        'X-Idempotency-Key': `card-${input.paymentId}-${input.token.slice(0, 8)}`,
+      },
+      body: JSON.stringify({
+        transaction_amount: Number((input.amountCents / 100).toFixed(2)),
+        token: input.token,
+        description: input.productName.slice(0, 200),
+        installments: input.installments,
+        payment_method_id: input.paymentMethodId,
+        ...(input.issuerId ? { issuer_id: Number(input.issuerId) || input.issuerId } : {}),
+        external_reference: input.paymentId,
+        notification_url: notificationUrl,
+        statement_descriptor: 'MENTORIA ELO',
+        payer: {
+          email: input.customerEmail,
+          first_name: firstName,
+          ...(lastName ? { last_name: lastName } : {}),
+          ...(cleanCpf.length === 11
+            ? { identification: { type: 'CPF', number: cleanCpf } }
+            : {}),
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        message?: string;
+        cause?: Array<{ description?: string }>;
+      };
+      const detail = errBody.cause?.[0]?.description || errBody.message;
+      throw new Error(
+        detail
+          ? `Pagamento recusado pelo Mercado Pago: ${detail}`
+          : `Erro ao processar cartão no Mercado Pago (${res.status}).`,
+      );
+    }
+
+    const data = (await res.json()) as {
+      id: number | string;
+      status?: string;
+      status_detail?: string;
+      payment_method_id?: string;
+      card?: { last_four_digits?: string };
+    };
+
+    return {
+      providerPaymentId: String(data.id),
+      status: normalizeMercadoPagoStatus(data.status),
+      statusDetail: data.status_detail,
+      cardLast4: data.card?.last_four_digits,
+      cardBrand: data.payment_method_id ?? input.paymentMethodId,
+    };
+  }
+
   async fetchPaymentDetails(mpPaymentId: string): Promise<{
     providerPaymentId: string;
     externalReference: string | null;

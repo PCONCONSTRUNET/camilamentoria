@@ -39,6 +39,7 @@ export function applyGatewayCredentialsToEnv(
 ): void {
   if (provider === 'mercadopago') {
     if (creds.accessToken !== undefined) env.mercadoPagoAccessToken = creds.accessToken;
+    if (creds.publicKey !== undefined) env.mercadoPagoPublicKey = creds.publicKey;
     if (creds.webhookSecret !== undefined) env.mercadoPagoWebhookSecret = creds.webhookSecret;
   } else if (provider === 'efi') {
     env.efiSandbox = sandbox;

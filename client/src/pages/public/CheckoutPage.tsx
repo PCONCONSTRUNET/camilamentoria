@@ -18,6 +18,7 @@ import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
+import { TransparentCardForm } from '../../components/checkout/TransparentCardForm';
 import {
   apiFetch,
   ApiError,
@@ -466,7 +467,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </div>
                 )}
 
-                {paymentOrder.paymentMethod === 'credit_card' && !paymentOrder.checkoutUrl && (
+                {paymentOrder.paymentMethod === 'credit_card' && (
                   <Button
                     type="button"
                     fullWidth
@@ -475,7 +476,9 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                     onClick={() => setCardModalOpen(true)}
                   >
                     <CreditCard className="h-4 w-4" />
-                    Abrir detalhes do pagamento com cartão
+                    {config?.mercadoPagoPublicKey
+                      ? 'Abrir formulário do cartão'
+                      : 'Abrir detalhes do pagamento com cartão'}
                   </Button>
                 )}
 
@@ -1122,7 +1125,39 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
       >
         {paymentOrder && (
           <div className="space-y-4">
-            {paymentOrder.checkoutUrl ? (
+            {paymentOrder.gateway === 'mercadopago' && config?.mercadoPagoPublicKey ? (
+              <TransparentCardForm
+                publicKey={config.mercadoPagoPublicKey}
+                paymentId={paymentOrder.id}
+                amountCents={paymentOrder.amountCents}
+                defaultHolderName={user?.fullName || fullName}
+                defaultEmail={user?.email || email}
+                defaultCpf={cpf}
+                onApproved={async () => {
+                  setCardModalOpen(false);
+                  await refreshStatus();
+                }}
+                onPendingOrRefused={(status, detail) => {
+                  setPaymentOrder((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          status,
+                          message:
+                            status === 'refused'
+                              ? `Pagamento não autorizado${detail ? ` (${detail})` : ''}. Verifique os dados do cartão ou tente outro.`
+                              : 'Pagamento em análise pelo emissor. Aguarde a confirmação automática.',
+                        }
+                      : prev,
+                  );
+                  if (status === 'refused') {
+                    showToast('Pagamento recusado. Confira os dados do cartão.', 'error');
+                  } else {
+                    setCardModalOpen(false);
+                  }
+                }}
+              />
+            ) : paymentOrder.checkoutUrl ? (
               <>
                 <div className="rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] p-4 text-xs leading-relaxed text-[#433946]">
                   Para sua segurança (PCI-DSS), os dados do cartão são preenchidos diretamente no

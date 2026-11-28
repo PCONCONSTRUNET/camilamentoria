@@ -55,6 +55,12 @@ export function createPublicRouter(getDb: () => DbClient): Router {
           description: String(settings.intro_video_description ?? ''),
           url: String(settings.intro_video_url ?? ''),
         },
+        mentorBio: {
+          title: String(settings.mentor_bio_title ?? ''),
+          text: String(settings.mentor_bio_text ?? ''),
+          photoUrl: String(settings.mentor_photo_url ?? ''),
+        },
+        mercadoPagoPublicKey: env.mercadoPagoPublicKey || null,
         vapidPublicKey: vapid.publicKey,
         isDevelopment: !env.isProd,
       });
@@ -103,6 +109,21 @@ export function createPublicRouter(getDb: () => DbClient): Router {
          ORDER BY sort_order ASC, created_at DESC`,
       );
       res.json({ certificates: rows });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/testimonials', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        `SELECT id, author_name, author_role, quote, rating, sort_order
+         FROM testimonials
+         WHERE featured = 1
+         ORDER BY sort_order ASC, created_at DESC`,
+      );
+      res.json({ testimonials: rows });
     } catch (err) {
       next(err);
     }

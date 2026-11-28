@@ -49,6 +49,7 @@ export function AdminGatewaysPage() {
   // Modal state for Mercado Pago config
   const [configOpen, setConfigOpen] = useState(false);
   const [mpToken, setMpToken] = useState('');
+  const [mpPublicKey, setMpPublicKey] = useState('');
   const [mpWebhookSecret, setMpWebhookSecret] = useState('');
   const [mpEnabled, setMpEnabled] = useState(true);
   const [mpSandbox, setMpSandbox] = useState(true);
@@ -118,11 +119,13 @@ export function AdminGatewaysPage() {
           makeActive,
           credentials: {
             accessToken: mpToken,
+            publicKey: mpPublicKey,
             webhookSecret: mpWebhookSecret,
           },
         }),
       });
       setMpToken('');
+      setMpPublicKey('');
       setMpWebhookSecret('');
       setConfigOpen(false);
       showToast('Credenciais do Mercado Pago salvas com segurança!', 'success');
@@ -388,6 +391,17 @@ export function AdminGatewaysPage() {
                 )}
               </button>
             </div>
+
+            <Input
+              label="Public Key (opcional — libera formulário de cartão no modal)"
+              placeholder={
+                mpGateway?.fields.publicKey?.configured
+                  ? `Configurada (${mpGateway.fields.publicKey.masked}) — digite para trocar`
+                  : 'APP_USR-... ou TEST-...'
+              }
+              value={mpPublicKey}
+              onChange={(e) => setMpPublicKey(e.target.value)}
+            />
           </div>
 
           {/* Step 2: Webhook URL & Secret */}

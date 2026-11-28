@@ -109,6 +109,9 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   intro_video_title TEXT NOT NULL DEFAULT '',
   intro_video_description TEXT NOT NULL DEFAULT '',
   intro_video_url TEXT NOT NULL DEFAULT '',
+  mentor_bio_title TEXT NOT NULL DEFAULT '',
+  mentor_bio_text TEXT NOT NULL DEFAULT '',
+  mentor_photo_url TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 
@@ -435,6 +438,20 @@ CREATE TABLE IF NOT EXISTS mentor_certificates (
 
 CREATE INDEX IF NOT EXISTS idx_mentor_certificates_order ON mentor_certificates(sort_order ASC, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS testimonials (
+  id TEXT PRIMARY KEY,
+  author_name TEXT NOT NULL,
+  author_role TEXT NOT NULL DEFAULT '',
+  quote TEXT NOT NULL,
+  rating INTEGER NOT NULL DEFAULT 5 CHECK(rating >= 1 AND rating <= 5),
+  featured INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_testimonials_order ON testimonials(sort_order ASC, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS refund_requests (
   id TEXT PRIMARY KEY,
   payment_id TEXT NOT NULL UNIQUE REFERENCES payments(id) ON DELETE CASCADE,
@@ -504,6 +521,15 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!settingsCols.includes('intro_video_url')) {
       await db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_url TEXT NOT NULL DEFAULT ''");
     }
+    if (!settingsCols.includes('mentor_bio_title')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN mentor_bio_title TEXT NOT NULL DEFAULT ''");
+    }
+    if (!settingsCols.includes('mentor_bio_text')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN mentor_bio_text TEXT NOT NULL DEFAULT ''");
+    }
+    if (!settingsCols.includes('mentor_photo_url')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN mentor_photo_url TEXT NOT NULL DEFAULT ''");
+    }
   } else {
     await db.exec(POSTGRES_SCHEMA_SQL);
     await db.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS cpf TEXT DEFAULT ''");
@@ -515,6 +541,9 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_title TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_description TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_url TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS mentor_bio_title TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS mentor_bio_text TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS mentor_photo_url TEXT NOT NULL DEFAULT ''");
   }
 
   const existingSettings = await db.get<{
