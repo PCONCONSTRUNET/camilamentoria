@@ -4,10 +4,13 @@ import {
   CheckCircle2,
   Download,
   Eye,
+  FileText,
+  Pencil,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -32,6 +35,7 @@ import {
   formatDateTimeSp,
   formatPhoneBrMask,
   type BillingCycle,
+  type MentorCertificate,
 } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -83,11 +87,27 @@ function getTodayYmd(): string {
 
 export function AdminCertificatesPage() {
   const { showToast } = useToast();
+  const [activeTab, setActiveTab] = useState<'students' | 'mentor'>('students');
   const [certificates, setCertificates] = useState<CertificateRow[]>([]);
   const [clients, setClients] = useState<ClientProgressRow[]>([]);
   const [requiredSessions, setRequiredSessions] = useState(6);
   const [loading, setLoading] = useState(true);
   const [pageSearch, setPageSearch] = useState('');
+
+  // Mentor Showcase Certificates state
+  const [mentorCerts, setMentorCerts] = useState<MentorCertificate[]>([]);
+  const [openMentorModal, setOpenMentorModal] = useState(false);
+  const [editingMentorCert, setEditingMentorCert] = useState<MentorCertificate | null>(null);
+  const [mcTitle, setMcTitle] = useState('');
+  const [mcInstitution, setMcInstitution] = useState('');
+  const [mcYear, setMcYear] = useState('');
+  const [mcDescription, setMcDescription] = useState('');
+  const [mcFileUrl, setMcFileUrl] = useState('');
+  const [mcMimeType, setMcMimeType] = useState('image/jpeg');
+  const [mcFeatured, setMcFeatured] = useState(true);
+  const [mcSortOrder, setMcSortOrder] = useState(0);
+  const [mcUploading, setMcUploading] = useState(false);
+  const [mcSaving, setMcSaving] = useState(false);
 
   // Modal Emitir Certificado
   const [openIssue, setOpenIssue] = useState(false);
@@ -105,20 +125,123 @@ export function AdminCertificatesPage() {
   async function loadAll() {
     setLoading(true);
     try {
-      const res = await apiFetch<{
-        requiredSessions: number;
-        certificates: CertificateRow[];
-        clients: ClientProgressRow[];
-      }>('/api/admin/certificates');
+      const [res, mentorRes] = await Promise.all([
+        apiFetch<{
+          requiredSessions: number;
+          certificates: CertificateRow[];
+          clients: ClientProgressRow[];
+        }>('/api/admin/certificates'),
+        apiFetch<{ certificates: MentorCertificate[] }>('/api/admin/mentor-certificates'),
+      ]);
       setRequiredSessions(res.requiredSessions);
       setCertificates(res.certificates);
       setClients(res.clients);
+      setMentorCerts(mentorRes.certificates);
       if (!userId && res.clients[0]) {
         setUserId(res.clients[0].id);
         setParticipantName(res.clients[0].full_name);
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  function openNewMentorCert() {
+    setEditingMentorCert(null);
+    setMcTitle('');
+    setMcInstitution('');
+    setMcYear('');
+    setMcDescription('');
+    setMcFileUrl('');
+    setMcMimeType('image/jpeg');
+    setMcFeatured(true);
+    setMcSortOrder(mentorCerts.length);
+    setOpenMentorModal(true);
+  }
+
+  function openEditMentorCert(cert: MentorCertificate) {
+    setEditingMentorCert(cert);
+    setMcTitle(cert.title);
+    setMcInstitution(cert.institution);
+    setMcYear(cert.issued_year);
+    setMcDescription(cert.description);
+    setMcFileUrl(cert.file_url);
+    setMcMimeType(cert.mime_type || 'image/jpeg');
+    setMcFeatured(cert.featured !== false);
+    setMcSortOrder(cert.sort_order ?? 0);
+    setOpenMentorModal(true);
+  }
+
+  async function handleUploadMentorFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setMcUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await apiFetch<{ url: string; mimeType: string }>(
+        '/api/admin/mentor-certificates/upload',
+        { method: 'POST', body: fd },
+      );
+      setMcFileUrl(res.url);
+      setMcMimeType(res.mimeType);
+      showToast('Arquivo enviado!', 'success');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao enviar arquivo.', 'error');
+    } finally {
+      setMcUploading(false);
+      e.target.value = '';
+    }
+  }
+
+  async function handleSaveMentorCert(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mcFileUrl) {
+      showToast('Envie a imagem ou PDF do certificado primeiro.', 'error');
+      return;
+    }
+    setMcSaving(true);
+    try {
+      const payload = {
+        title: mcTitle,
+        institution: mcInstitution,
+        issuedYear: mcYear,
+        description: mcDescription,
+        fileUrl: mcFileUrl,
+        mimeType: mcMimeType,
+        featured: mcFeatured,
+        sortOrder: Number(mcSortOrder) || 0,
+      };
+      if (editingMentorCert) {
+        await apiFetch(`/api/admin/mentor-certificates/${editingMentorCert.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        showToast('Certificado da mentora atualizado!', 'success');
+      } else {
+        await apiFetch('/api/admin/mentor-certificates', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showToast('Certificado da mentora publicado!', 'success');
+      }
+      setOpenMentorModal(false);
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao salvar certificado.', 'error');
+    } finally {
+      setMcSaving(false);
+    }
+  }
+
+  async function handleDeleteMentorCert(cert: MentorCertificate) {
+    if (!window.confirm(`Remover o certificado "${cert.title}"?`)) return;
+    try {
+      await apiFetch(`/api/admin/mentor-certificates/${cert.id}`, { method: 'DELETE' });
+      showToast('Certificado removido da vitrine.', 'info');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao remover certificado.', 'error');
     }
   }
 
@@ -237,17 +360,151 @@ export function AdminCertificatesPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
-            Gerador de Certificados — Mentoria ELO
+            Certificados
           </h1>
           <p className="text-sm text-[#433946]">
-            Emita certificados personalizados no modelo oficial ao concluir 6 sessões (ou sob demanda).
+            {activeTab === 'students'
+              ? 'Emita certificados personalizados no modelo oficial ao concluir 6 sessões (ou sob demanda).'
+              : 'Gerencie os certificados de formação da mentora exibidos na Landing Page.'}
           </p>
         </div>
-        <Button onClick={() => openForClient()} disabled={clients.length === 0}>
-          <Plus className="h-4 w-4" />
-          Emitir certificado
-        </Button>
+        {activeTab === 'students' ? (
+          <Button onClick={() => openForClient()} disabled={clients.length === 0}>
+            <Plus className="h-4 w-4" />
+            Emitir certificado
+          </Button>
+        ) : (
+          <Button onClick={openNewMentorCert}>
+            <Plus className="h-4 w-4" />
+            Novo certificado da mentora
+          </Button>
+        )}
       </div>
+
+      {/* Mode Switcher Tabs */}
+      <div className="grid grid-cols-2 gap-2 sm:max-w-lg">
+        <button
+          type="button"
+          onClick={() => setActiveTab('students')}
+          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-[1.5px] px-3 text-xs font-semibold transition sm:text-sm ${
+            activeTab === 'students'
+              ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-sm'
+              : 'border-[#D4C4D8] bg-white text-[#564D58] hover:border-[#3E0049] hover:text-[#3E0049]'
+          }`}
+        >
+          <Award className="h-4 w-4 shrink-0" />
+          <span>Certificados das Alunas</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('mentor')}
+          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-[1.5px] px-3 text-xs font-semibold transition sm:text-sm ${
+            activeTab === 'mentor'
+              ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-sm'
+              : 'border-[#D4C4D8] bg-white text-[#564D58] hover:border-[#3E0049] hover:text-[#3E0049]'
+          }`}
+        >
+          <Sparkles className="h-4 w-4 shrink-0" />
+          <span>Certificados da Mentora ({mentorCerts.length})</span>
+        </button>
+      </div>
+
+      {activeTab === 'mentor' ? (
+        <div className="space-y-4">
+          {loading ? (
+            <div className="h-32 animate-pulse rounded-2xl bg-white" />
+          ) : mentorCerts.length === 0 ? (
+            <Card className="py-10 text-center">
+              <Award className="mx-auto h-8 w-8 text-[#C98C0E]" />
+              <p className="mt-2 text-sm text-[#433946]">
+                Nenhum certificado da mentora cadastrado ainda. Clique em{' '}
+                <strong>Novo certificado da mentora</strong> para publicar na Landing Page.
+              </p>
+            </Card>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {mentorCerts.map((cert) => {
+                const isPdf =
+                  cert.mime_type === 'application/pdf' ||
+                  cert.file_url.toLowerCase().endsWith('.pdf');
+                return (
+                  <Card key={cert.id} padding="none" className="flex flex-col justify-between overflow-hidden">
+                    <div>
+                      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden border-b border-[#EFEAE4] bg-[#FAF6FB]">
+                        {isPdf ? (
+                          <div className="flex flex-col items-center gap-1.5 text-[#3E0049]">
+                            <FileText className="h-9 w-9 text-[#C98C0E]" />
+                            <span className="text-xs font-semibold">Certificado em PDF</span>
+                          </div>
+                        ) : (
+                          <img
+                            src={cert.file_url}
+                            alt={cert.title}
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                        <span className="absolute right-2 top-2">
+                          {cert.featured !== false ? (
+                            <Badge tone="success">Visível na Home</Badge>
+                          ) : (
+                            <Badge tone="neutral">Oculto</Badge>
+                          )}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 p-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {cert.issued_year && <Badge tone="gold">{cert.issued_year}</Badge>}
+                          {cert.institution && (
+                            <span className="text-xs font-semibold text-[#A86F05]">
+                              {cert.institution}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-display text-xl font-semibold text-[#3E0049]">
+                          {cert.title}
+                        </h3>
+                        {cert.description && (
+                          <p className="line-clamp-2 text-xs text-[#564D58]">{cert.description}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 border-t border-[#EFEAE4] px-4 py-3">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => openEditMentorCert(cert)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Editar
+                      </Button>
+                      <a
+                        href={cert.file_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex"
+                      >
+                        <Button size="sm" variant="outline">
+                          <Eye className="h-3.5 w-3.5" />
+                          Abrir
+                        </Button>
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-auto text-[#942435]"
+                        onClick={() => void handleDeleteMentorCert(cert)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
 
       {/* Compact 3-col KPI Strip on Mobile */}
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -522,6 +779,118 @@ export function AdminCertificatesPage() {
         onClose={() => setPreviewCert(null)}
         certificate={previewCert}
       />
+      </>
+      )}
+
+      {/* Modal: Create / Edit Mentor Showcase Certificate */}
+      <BottomSheet
+        open={openMentorModal}
+        onClose={() => setOpenMentorModal(false)}
+        title={editingMentorCert ? 'Editar Certificado da Mentora' : 'Novo Certificado da Mentora'}
+        subtitle="Será exibido na vitrine de Formação & Autoridade da Landing Page."
+        maxWidthClass="md:max-w-xl"
+      >
+        <form onSubmit={handleSaveMentorCert} className="space-y-4">
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-[#594E5C]">
+              Arquivo do certificado (Imagem ou PDF)
+            </label>
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed border-[#B69BC0] bg-[#FAF6FB] px-4 py-3 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049]">
+              <Upload className="h-4 w-4" />
+              {mcUploading
+                ? 'Enviando arquivo...'
+                : mcFileUrl
+                  ? 'Trocar imagem ou PDF'
+                  : 'Selecionar PNG, JPG, WEBP ou PDF'}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
+                className="hidden"
+                onChange={handleUploadMentorFile}
+                disabled={mcUploading}
+              />
+            </label>
+            {mcFileUrl && (
+              <div className="overflow-hidden rounded-xl border border-[#D4C4D8] bg-white p-2">
+                {mcMimeType === 'application/pdf' || mcFileUrl.toLowerCase().endsWith('.pdf') ? (
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs font-semibold text-[#3E0049]">
+                    <span className="flex items-center gap-2">
+                      <FileText className="h-4 w-4 text-[#C98C0E]" />
+                      PDF carregado com sucesso
+                    </span>
+                    <a href={mcFileUrl} target="_blank" rel="noreferrer" className="underline">
+                      Visualizar
+                    </a>
+                  </div>
+                ) : (
+                  <img
+                    src={mcFileUrl}
+                    alt="Prévia do certificado"
+                    className="max-h-44 w-full rounded-lg object-contain"
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
+          <Input
+            label="Título da certificação"
+            placeholder="Ex: Formação Internacional em Hipnose Integrativa"
+            value={mcTitle}
+            onChange={(e) => setMcTitle(e.target.value)}
+            required
+          />
+
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Instituição / Escola"
+              placeholder="Ex: Instituto..."
+              value={mcInstitution}
+              onChange={(e) => setMcInstitution(e.target.value)}
+            />
+            <Input
+              label="Ano"
+              placeholder="Ex: 2024"
+              value={mcYear}
+              onChange={(e) => setMcYear(e.target.value)}
+            />
+          </div>
+
+          <Textarea
+            label="Descrição breve (opcional)"
+            rows={2}
+            placeholder="Resumo da certificação ou especialidade..."
+            value={mcDescription}
+            onChange={(e) => setMcDescription(e.target.value)}
+          />
+
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs font-semibold text-[#3E0049]">
+              <input
+                type="checkbox"
+                checked={mcFeatured}
+                onChange={(e) => setMcFeatured(e.target.checked)}
+                className="h-4 w-4 accent-[#3E0049]"
+              />
+              Exibir na Landing Page
+            </label>
+            <div className="w-28">
+              <Input
+                label="Ordem"
+                type="number"
+                min={0}
+                value={mcSortOrder}
+                onChange={(e) => setMcSortOrder(Number(e.target.value))}
+              />
+            </div>
+          </div>
+
+          <Button type="submit" fullWidth size="lg" loading={mcSaving || mcUploading}>
+            <Award className="h-4 w-4" />
+            {editingMentorCert ? 'Salvar alterações' : 'Publicar certificado'}
+          </Button>
+        </form>
+      </BottomSheet>
     </div>
   );
 }

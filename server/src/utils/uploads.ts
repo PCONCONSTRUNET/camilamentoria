@@ -5,6 +5,13 @@ import multer from 'multer';
 import { env } from '../config/env.js';
 
 const PUBLIC_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']);
+const PUBLIC_CERT_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/svg+xml',
+  'application/pdf',
+]);
 const PUBLIC_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
 const LESSON_MEDIA_MIMES = new Set([
   'video/mp4',
@@ -44,6 +51,15 @@ export const uploadPublicImage = multer({
   fileFilter: (_req, file, cb) => {
     if (PUBLIC_IMAGE_MIMES.has(file.mimetype)) cb(null, true);
     else cb(new Error('Formato de imagem não suportado. Use PNG, JPG, WEBP ou SVG.'));
+  },
+});
+
+export const uploadPublicCertificate = multer({
+  storage: createDiskStorage('public'),
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (PUBLIC_CERT_MIMES.has(file.mimetype)) cb(null, true);
+    else cb(new Error('Formato não suportado. Envie imagem (PNG, JPG, WEBP, SVG) ou PDF.'));
   },
 });
 

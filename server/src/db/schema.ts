@@ -419,6 +419,22 @@ CREATE TABLE IF NOT EXISTS certificates (
 
 CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(user_id, issued_at DESC);
 
+CREATE TABLE IF NOT EXISTS mentor_certificates (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  institution TEXT NOT NULL DEFAULT '',
+  issued_year TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  file_url TEXT NOT NULL,
+  mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+  featured INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mentor_certificates_order ON mentor_certificates(sort_order ASC, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS refund_requests (
   id TEXT PRIMARY KEY,
   payment_id TEXT NOT NULL UNIQUE REFERENCES payments(id) ON DELETE CASCADE,

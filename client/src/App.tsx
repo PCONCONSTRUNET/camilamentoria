@@ -11,6 +11,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { CheckoutPage } from './pages/public/CheckoutPage';
 import { LandingPage } from './pages/public/LandingPage';
 import { LegalPage } from './pages/public/LegalPage';
+import { PlansPage } from './pages/public/PlansPage';
 import { ValidateCertificatePage } from './pages/public/ValidateCertificatePage';
 import { CookieConsentBanner } from './components/brand/CookieConsentBanner';
 
@@ -84,6 +85,7 @@ export function App() {
           <BrowserRouter>
             <Routes>
               <Route path="/" element={<LandingPage />} />
+              <Route path="/planos" element={<PlansPage />} />
 
               {/* Public & Auth */}
               <Route path="/login" element={<MemberLoginPage />} />

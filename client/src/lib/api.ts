@@ -56,6 +56,34 @@ export type BillingCycle =
 
 export type MentorshipFormat = 'individual' | 'grupo' | 'hibrida' | 'conteudo';
 
+export interface PublicProduct {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  cover_image_url: string | null;
+  price_cents: number;
+  billing_cycle?: BillingCycle;
+  mentorship_format?: MentorshipFormat;
+  individual_mentorships_count: number;
+  group_mentorships_access: boolean;
+  access_duration_days: number | null;
+  featured: boolean;
+  show_on_landing?: boolean;
+}
+
+export interface MentorCertificate {
+  id: string;
+  title: string;
+  institution: string;
+  issued_year: string;
+  description: string;
+  file_url: string;
+  mime_type: string;
+  featured?: boolean;
+  sort_order: number;
+}
+
 export const BILLING_CYCLE_LABELS: Record<BillingCycle, string> = {
   avulsa: 'Avulsa / Única',
   mensal: 'Mensal',
@@ -271,6 +299,9 @@ const AUDIT_ACTION_LABELS_PT: Record<string, string> = {
   'mentorship.announced': 'Anúncio de sessão enviado',
   'certificate.issued': 'Certificado emitido',
   'certificate.deleted': 'Certificado removido',
+  'mentor_certificate.created': 'Certificado da mentora adicionado',
+  'mentor_certificate.updated': 'Certificado da mentora atualizado',
+  'mentor_certificate.deleted': 'Certificado da mentora removido',
   'announcement.created': 'Aviso publicado',
   'gateway.updated': 'Chaves de gateway salvas',
   'gateway.active_changed': 'Gateway principal alterado',

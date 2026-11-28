@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   Calendar,
   ChevronDown,
@@ -9,8 +10,10 @@ import {
   ChevronRight,
   Compass,
   ExternalLink,
+  Eye,
   FileText,
   Headphones,
+  Layers,
   Menu,
   PlayCircle,
   ShieldCheck,
@@ -21,33 +24,18 @@ import { BrandLogo } from '../../components/brand/BrandLogo';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
+import { BottomSheet } from '../../components/ui/BottomSheet';
+import { EmailIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
+import { ProductPlanCard } from '../../components/public/ProductPlanCard';
 import { useConfig } from '../../context/ConfigContext';
 import { useBodyScrollLock } from '../../lib/scrollLock';
 import seloGarantia from '../../assets/selo-garantia.webp';
 import {
   apiFetch,
-  BILLING_CYCLE_LABELS,
-  formatPriceWithCycle,
-  MENTORSHIP_FORMAT_LABELS,
-  type BillingCycle,
-  type MentorshipFormat,
+  type MentorCertificate,
+  type PublicProduct,
 } from '../../lib/api';
-
-interface PublicProduct {
-  id: string;
-  slug: string;
-  name: string;
-  description: string;
-  cover_image_url: string | null;
-  price_cents: number;
-  billing_cycle?: BillingCycle;
-  mentorship_format?: MentorshipFormat;
-  individual_mentorships_count: number;
-  group_mentorships_access: boolean;
-  access_duration_days: number | null;
-  featured: boolean;
-}
 
 const FAQ_ITEMS = [
   {
@@ -72,6 +60,8 @@ export function LandingPage() {
   const { config } = useConfig();
   const [products, setProducts] = useState<PublicProduct[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
+  const [mentorCertificates, setMentorCertificates] = useState<MentorCertificate[]>([]);
+  const [selectedMentorCert, setSelectedMentorCert] = useState<MentorCertificate | null>(null);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeProgramIdx, setActiveProgramIdx] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -97,6 +87,10 @@ export function LandingPage() {
       .then((res) => setProducts(res.products))
       .catch(() => {})
       .finally(() => setLoadingProducts(false));
+
+    apiFetch<{ certificates: MentorCertificate[] }>('/api/public/mentor-certificates')
+      .then((res) => setMentorCertificates(res.certificates))
+      .catch(() => {});
   }, []);
 
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
@@ -105,6 +99,8 @@ export function LandingPage() {
         'Olá! Gostaria de saber mais sobre os programas da Camila Integrativa Mentoria.',
       )}`
     : '';
+  const contactEmail = config?.contact.contactEmail?.trim() ?? '';
+  const emailHref = contactEmail ? `mailto:${contactEmail}` : '';
 
   function scrollProgramsBy(direction: -1 | 1) {
     const rail = programsRailRef.current;
@@ -148,18 +144,6 @@ export function LandingPage() {
             <BrandLogo variant="transparent" size="sm" />
           </Link>
           <div className="relative z-10 flex items-center gap-2">
-            <a
-              href="#apresentacao"
-              className="hidden min-h-[44px] items-center rounded-full px-3.5 text-sm font-semibold text-[#3E0049] transition hover:bg-white/55 hover:text-[#6B21A8] sm:inline-flex"
-            >
-              Apresentação
-            </a>
-            <a
-              href="#programas"
-              className="hidden min-h-[44px] items-center rounded-full px-3.5 text-sm font-semibold text-[#3E0049] transition hover:bg-white/55 hover:text-[#6B21A8] sm:inline-flex"
-            >
-              Programas
-            </a>
             <button
               type="button"
               onClick={() => setMenuOpen(true)}
@@ -198,17 +182,31 @@ export function LandingPage() {
               </button>
             </div>
 
-            <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5 pb-safe">
+            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-safe">
               {/* Navegação da página */}
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A86F05]">
                   Navegação
                 </p>
-                <nav className="space-y-2">
+                <nav className="space-y-1.5">
+                  <Link
+                    to="/planos"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex min-h-[38px] items-center justify-between gap-2.5 rounded-xl border border-[#C98C0E]/50 bg-[#FFFDF6] px-3 py-1.5 text-[13px] font-bold text-[#3E0049] shadow-xs transition hover:border-[#C98C0E] hover:bg-[#FAF4E4]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Layers className="h-3.5 w-3.5 text-[#C98C0E]" />
+                      Planos
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[#A86F05]" />
+                  </Link>
                   {[
                     { href: '#apresentacao', label: 'Apresentação em Vídeo', icon: PlayCircle },
                     { href: '#metodo', label: 'Método Integrativo', icon: Compass },
                     { href: '#programas', label: 'Programas & Mentorias', icon: Sparkles },
+                    ...(mentorCertificates.length > 0
+                      ? [{ href: '#certificacoes', label: 'Certificações da Mentora', icon: Award }]
+                      : []),
                     { href: '#faq', label: 'Dúvidas Frequentes', icon: FileText },
                   ].map((item) => {
                     const Icon = item.icon;
@@ -217,9 +215,9 @@ export function LandingPage() {
                         key={item.href}
                         href={item.href}
                         onClick={() => setMenuOpen(false)}
-                        className="flex min-h-[46px] items-center gap-3 rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                        className="flex min-h-[38px] items-center gap-2.5 rounded-xl border border-[#D4C4D8] bg-white px-3 py-1.5 text-[13px] font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
                       >
-                        <Icon className="h-4 w-4 text-[#C98C0E]" />
+                        <Icon className="h-3.5 w-3.5 text-[#C98C0E]" />
                         <span>{item.label}</span>
                       </a>
                     );
@@ -227,25 +225,23 @@ export function LandingPage() {
                 </nav>
               </div>
 
-              {/* Redes Sociais & Atendimento */}
-              {(waHref || config?.contact.instagramUrl || config?.contact.youtubeUrl || config?.contact.otherSocialUrl) && (
-                <div className="space-y-2">
+              {/* Redes Sociais & E-mail */}
+              {(waHref || config?.contact.instagramUrl || emailHref) && (
+                <div className="space-y-1.5">
                   <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A86F05]">
                     Redes Sociais & Contato
                   </p>
-                  <div className="space-y-2">
+                  <div className="flex items-center gap-2">
                     {waHref && (
                       <a
                         href={waHref}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex min-h-[46px] items-center justify-between gap-3 rounded-xl border border-[#BFE3CE] bg-[#F4FBF7] px-3.5 py-2.5 text-sm font-semibold text-[#17553B] shadow-xs transition hover:bg-[#E7F7EE]"
+                        aria-label="WhatsApp"
+                        title="Falar no WhatsApp"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#CFEAD9] bg-[#F4FBF7] shadow-xs transition hover:bg-[#E7F7EE] active:scale-95"
                       >
-                        <span className="flex items-center gap-2.5">
-                          <img src="/icons/whatsapp.png" alt="WhatsApp" className="h-5 w-5 object-contain" />
-                          Falar no WhatsApp
-                        </span>
-                        <ExternalLink className="h-4 w-4 opacity-70" />
+                        <img src="/icons/whatsapp.png" alt="WhatsApp" className="h-4.5 w-4.5 object-contain" />
                       </a>
                     )}
                     {config?.contact.instagramUrl && (
@@ -253,57 +249,48 @@ export function LandingPage() {
                         href={config.contact.instagramUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex min-h-[46px] items-center justify-between gap-3 rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                        aria-label="Instagram"
+                        title="Instagram"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4C4D8] bg-white shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB] active:scale-95"
                       >
-                        <span className="flex items-center gap-2.5">
-                          <img src="/icons/instagram.png" alt="Instagram" className="h-5 w-5 object-contain" />
-                          Instagram
-                        </span>
-                        <ExternalLink className="h-4 w-4 opacity-70" />
+                        <img src="/icons/instagram.png" alt="Instagram" className="h-4.5 w-4.5 object-contain" />
                       </a>
                     )}
-                    {config?.contact.youtubeUrl && (
+                    {emailHref && (
                       <a
-                        href={config.contact.youtubeUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex min-h-[46px] items-center justify-between gap-3 rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                        href={emailHref}
+                        aria-label="Enviar e-mail"
+                        title={contactEmail}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4C4D8] bg-white shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB] active:scale-95"
                       >
-                        <span className="flex items-center gap-2.5">
-                          <PlayCircle className="h-5 w-5 text-[#942435]" />
-                          YouTube
-                        </span>
-                        <ExternalLink className="h-4 w-4 opacity-70" />
-                      </a>
-                    )}
-                    {config?.contact.otherSocialUrl && (
-                      <a
-                        href={config.contact.otherSocialUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex min-h-[46px] items-center justify-between gap-3 rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Compass className="h-5 w-5 text-[#C98C0E]" />
-                          Link Oficial
-                        </span>
-                        <ExternalLink className="h-4 w-4 opacity-70" />
+                        <EmailIcon size={18} />
                       </a>
                     )}
                   </div>
                 </div>
               )}
 
-              {/* Políticas & Termos */}
-              <div className="space-y-2">
+              {/* Certificados, Termos & Políticas */}
+              <div className="space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A86F05]">
-                  Termos & Políticas
+                  Certificados & Políticas
                 </p>
-                <div className="grid gap-2">
+                <div className="grid gap-1.5">
+                  <Link
+                    to="/validar-certificado"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex min-h-[36px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Award className="h-3.5 w-3.5 text-[#C98C0E]" />
+                      Validar Certificado
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
                   <Link
                     to="/termos"
                     onClick={() => setMenuOpen(false)}
-                    className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                    className="flex min-h-[36px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
                   >
                     <span>Termos de Uso</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -311,7 +298,7 @@ export function LandingPage() {
                   <Link
                     to="/privacidade"
                     onClick={() => setMenuOpen(false)}
-                    className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                    className="flex min-h-[36px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
                   >
                     <span>Privacidade (LGPD)</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -319,7 +306,7 @@ export function LandingPage() {
                   <Link
                     to="/reembolso"
                     onClick={() => setMenuOpen(false)}
-                    className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#F0DCAD] bg-[#FFFDF6] px-3.5 py-2 text-xs font-semibold text-[#9A6306] transition hover:border-[#C98C0E]"
+                    className="flex min-h-[36px] items-center justify-between rounded-xl border border-[#F0DCAD] bg-[#FFFDF6] px-3 py-1.5 text-xs font-semibold text-[#9A6306] transition hover:border-[#C98C0E]"
                   >
                     <span>Política de Reembolso (7 dias)</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -327,7 +314,7 @@ export function LandingPage() {
                   <Link
                     to="/cookies"
                     onClick={() => setMenuOpen(false)}
-                    className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                    className="flex min-h-[36px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
                   >
                     <span>Preferências de Cookies</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -526,98 +513,10 @@ export function LandingPage() {
             >
             {products.map((prod) => (
               <div key={prod.id} className="w-full shrink-0 snap-center px-1 md:w-auto md:px-0">
-              <Card
-                padding="none"
-                className={`mx-auto flex h-full w-full max-w-[310px] flex-col justify-between overflow-hidden md:max-w-none ${
-                  prod.featured
-                    ? 'border-[#C98C0E] ring-1 ring-[#C98C0E]/35'
-                    : 'border-[#B69BC0]'
-                }`}
-              >
-                <div>
-                  <div
-                    className={`h-1.5 w-full ${
-                      prod.featured ? 'bg-[#C98C0E]' : 'bg-[#3E0049]'
-                    }`}
-                  />
-                  {prod.cover_image_url && (
-                    <img
-                      src={prod.cover_image_url}
-                      alt={prod.name}
-                      className="h-32 w-full object-cover"
-                    />
-                  )}
-                  <div className="p-4 sm:p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {prod.featured ? (
-                          <Badge tone="gold">Destaque</Badge>
-                        ) : (
-                          <Badge tone="plum">Programa</Badge>
-                        )}
-                        <Badge tone="neutral">
-                          {BILLING_CYCLE_LABELS[prod.billing_cycle ?? 'avulsa']}
-                        </Badge>
-                      </div>
-                      <span className="text-[11px] font-medium text-[#594E5C]">
-                        {prod.access_duration_days
-                          ? `${prod.access_duration_days} dias`
-                          : 'Contínuo'}
-                      </span>
-                    </div>
-
-                    <h3 className="mt-2.5 font-display text-xl font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                      {prod.name}
-                    </h3>
-                    <p className="mt-0.5 text-[11px] font-semibold text-[#A86F05]">
-                      {MENTORSHIP_FORMAT_LABELS[prod.mentorship_format ?? 'individual']}
-                    </p>
-                    <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-[#433946] sm:text-[13px]">
-                      {prod.description}
-                    </p>
-
-                    {prod.individual_mentorships_count > 0 && prod.mentorship_format !== 'conteudo' ? (
-                      <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-[#F4ECF6] px-2.5 py-1 text-[#3E0049]">
-                          <Sparkles className="h-3 w-3" />
-                          {prod.individual_mentorships_count} mentoria(s) 1:1
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-[#FAF6EC] px-2.5 py-1 text-[#945D06]">
-                          <BookOpen className="h-3 w-3" />
-                          Acesso aos cursos • Sem sessões 1:1
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="border-t border-[#E6DFD6] bg-[#FAF8F5] px-4 py-3 sm:px-5">
-                  <div className="flex flex-col gap-2.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#594E5C]">
-                        Investimento
-                      </span>
-                      <span className="whitespace-nowrap text-base font-bold text-[#3E0049] sm:text-lg">
-                        {formatPriceWithCycle(prod.price_cents, prod.billing_cycle)}
-                      </span>
-                    </div>
-                    <Link to={`/checkout/${prod.slug}`} className="block">
-                      <Button
-                        size="md"
-                        fullWidth
-                        variant={prod.featured ? 'primary' : 'gold'}
-                        className="whitespace-nowrap"
-                      >
-                        Inscrever-se
-                        <ArrowRight className="h-4 w-4 shrink-0" />
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              </Card>
+                <ProductPlanCard
+                  product={prod}
+                  className="mx-auto max-w-[310px] md:max-w-none"
+                />
               </div>
             ))}
             </div>
@@ -671,6 +570,82 @@ export function LandingPage() {
         </Card>
       </section>
 
+      {/* Mentor Certificates Showcase (Admin managed — below purchase section) */}
+      {mentorCertificates.length > 0 && (
+        <section id="certificacoes" className="border-t border-[#E8E1D9] bg-[#FAF8F5] py-10 md:py-14">
+          <div className="mx-auto max-w-5xl px-4 md:px-6">
+            <div className="mb-6 text-center md:mb-8">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
+                Formação & Autoridade
+              </p>
+              <h2 className="mt-1 font-display text-2xl font-semibold text-[#3E0049] sm:text-4xl">
+                Certificações da Mentora
+              </h2>
+              <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed text-[#564D58] sm:text-sm">
+                Qualificações e formações que fundamentam cada etapa do acompanhamento integrativo.
+              </p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {mentorCertificates.map((cert) => {
+                const isPdf = cert.mime_type === 'application/pdf' || cert.file_url.toLowerCase().endsWith('.pdf');
+                return (
+                  <Card
+                    key={cert.id}
+                    padding="none"
+                    className="group flex flex-col justify-between overflow-hidden border-[#D4C4D8] bg-white transition hover:border-[#3E0049]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMentorCert(cert)}
+                      className="flex flex-1 flex-col text-left"
+                    >
+                      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden border-b border-[#EFEAE4] bg-[#FAF6FB]">
+                        {isPdf ? (
+                          <div className="flex flex-col items-center gap-1.5 text-[#3E0049]">
+                            <FileText className="h-9 w-9 text-[#C98C0E]" />
+                            <span className="text-[11px] font-semibold">Documento PDF</span>
+                          </div>
+                        ) : (
+                          <img
+                            src={cert.file_url}
+                            alt={cert.title}
+                            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                          />
+                        )}
+                        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#3E0049]/85 px-2.5 py-1 text-[10px] font-semibold text-white shadow-xs">
+                          <Eye className="h-3 w-3" />
+                          Ampliar
+                        </span>
+                      </div>
+
+                      <div className="flex-1 space-y-1.5 p-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {cert.issued_year && <Badge tone="gold">{cert.issued_year}</Badge>}
+                          {cert.institution && (
+                            <span className="truncate text-[11px] font-semibold text-[#A86F05]">
+                              {cert.institution}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049]">
+                          {cert.title}
+                        </h3>
+                        {cert.description && (
+                          <p className="line-clamp-2 text-xs leading-relaxed text-[#564D58]">
+                            {cert.description}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  </Card>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* FAQ */}
       <section id="faq" className="border-t border-[#E8E1D9] bg-white py-12 md:py-16">
         <div className="mx-auto max-w-3xl px-4 md:px-6">
@@ -710,34 +685,52 @@ export function LandingPage() {
       </section>
 
       {/* Contact / Support Strip + Footer */}
-      <footer className="border-t border-[#E8E1D9] bg-[#FAF8F5] py-10 pb-safe">
+      <footer className="border-t border-[#E8E1D9] bg-[#FAF8F5] py-8 pb-safe">
         <div className="mx-auto max-w-5xl px-4 md:px-6">
-          <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
+          <div className="flex flex-col items-center justify-between gap-4 md:flex-row">
             <div className="text-center md:text-left">
               <BrandLogo variant="transparent" size="md" className="mx-auto md:mx-0" />
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <div className="flex items-center justify-center gap-2">
               {waHref && (
-                <a href={waHref} target="_blank" rel="noreferrer">
-                  <Button size="sm" variant="outline" className="border-[#CFEAD9] bg-[#F4FBF7] text-[#17553B] hover:bg-[#E7F7EE]">
-                    <img src="/icons/whatsapp.png" alt="WhatsApp" className="h-5 w-5 shrink-0 object-contain" />
-                    Falar no WhatsApp
-                  </Button>
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Falar no WhatsApp"
+                  title="Falar no WhatsApp"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-[#CFEAD9] bg-[#F4FBF7] shadow-xs transition hover:bg-[#E7F7EE] active:scale-95"
+                >
+                  <img src="/icons/whatsapp.png" alt="WhatsApp" className="h-4.5 w-4.5 object-contain" />
                 </a>
               )}
               {config?.contact.instagramUrl && (
-                <a href={config.contact.instagramUrl} target="_blank" rel="noreferrer">
-                  <Button size="sm" variant="outline">
-                    <img src="/icons/instagram.png" alt="Instagram" className="h-5 w-5 shrink-0 object-contain" />
-                    Instagram
-                  </Button>
+                <a
+                  href={config.contact.instagramUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Instagram"
+                  title="Instagram"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-[#D4C4D8] bg-white shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB] active:scale-95"
+                >
+                  <img src="/icons/instagram.png" alt="Instagram" className="h-4.5 w-4.5 object-contain" />
+                </a>
+              )}
+              {emailHref && (
+                <a
+                  href={emailHref}
+                  aria-label="Enviar e-mail"
+                  title={contactEmail}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-[#D4C4D8] bg-white shadow-xs transition hover:border-[#3E0049] hover:bg-[#FAF6FB] active:scale-95"
+                >
+                  <EmailIcon size={18} />
                 </a>
               )}
             </div>
           </div>
 
-          <div className="mt-8 flex flex-col items-center gap-4 border-t border-[#D4C4D8] pt-6 text-xs md:flex-row md:justify-between">
+          <div className="mt-6 flex flex-col items-center gap-3 border-t border-[#D4C4D8] pt-5 text-xs md:flex-row md:justify-between">
             <div className="flex flex-col items-center gap-1.5 text-center md:items-start md:text-left">
               <span className="font-medium text-[#564D58]">
                 © {new Date().getFullYear()} Camila Machado Mentoria
@@ -752,35 +745,77 @@ export function LandingPage() {
                 <span>DESENVOLVIDO POR P-CON CONSTRUNET LTDA</span>
               </a>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-2 pb-2">
-              <Link
-                to="/validar-certificado"
-                className="inline-flex min-h-[36px] items-center rounded-full border border-[#D4C4D8] bg-white px-3.5 py-1.5 font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#F7F1FA]"
-              >
-                Validar Certificado
-              </Link>
+            <div className="flex flex-wrap items-center justify-center gap-3 pb-1 text-xs">
               <Link
                 to="/termos"
-                className="inline-flex min-h-[36px] items-center rounded-full border border-[#D4C4D8] bg-white px-3.5 py-1.5 font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#F7F1FA]"
+                className="font-medium text-[#564D58] underline-offset-4 transition hover:text-[#3E0049] hover:underline"
               >
                 Termos de Uso
               </Link>
+              <span aria-hidden="true" className="text-[#C7B7CC]">•</span>
               <Link
                 to="/privacidade"
-                className="inline-flex min-h-[36px] items-center rounded-full border border-[#D4C4D8] bg-white px-3.5 py-1.5 font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#F7F1FA]"
+                className="font-medium text-[#564D58] underline-offset-4 transition hover:text-[#3E0049] hover:underline"
               >
                 Privacidade (LGPD)
-              </Link>
-              <Link
-                to="/cookies"
-                className="inline-flex min-h-[36px] items-center rounded-full border border-[#D4C4D8] bg-white px-3.5 py-1.5 font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#F7F1FA]"
-              >
-                Cookies
               </Link>
             </div>
           </div>
         </div>
       </footer>
+
+      {/* Mentor Certificate Preview Modal */}
+      <BottomSheet
+        open={Boolean(selectedMentorCert)}
+        onClose={() => setSelectedMentorCert(null)}
+        title={selectedMentorCert?.title || 'Certificado da Mentora'}
+        subtitle={
+          selectedMentorCert
+            ? [selectedMentorCert.institution, selectedMentorCert.issued_year].filter(Boolean).join(' • ') ||
+              'Formação da Mentora'
+            : undefined
+        }
+        maxWidthClass="md:max-w-2xl"
+      >
+        {selectedMentorCert && (
+          <div className="space-y-4">
+            {selectedMentorCert.mime_type === 'application/pdf' ||
+            selectedMentorCert.file_url.toLowerCase().endsWith('.pdf') ? (
+              <div className="space-y-3">
+                <iframe
+                  src={selectedMentorCert.file_url}
+                  title={selectedMentorCert.title}
+                  className="h-[60vh] w-full rounded-xl border border-[#D4C4D8] bg-white"
+                />
+                <a
+                  href={selectedMentorCert.file_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block"
+                >
+                  <Button fullWidth variant="outline">
+                    <ExternalLink className="h-4 w-4" />
+                    Abrir PDF em nova guia
+                  </Button>
+                </a>
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded-2xl border border-[#D4C4D8] bg-[#FAF8F5]">
+                <img
+                  src={selectedMentorCert.file_url}
+                  alt={selectedMentorCert.title}
+                  className="max-h-[65vh] w-full object-contain"
+                />
+              </div>
+            )}
+            {selectedMentorCert.description && (
+              <p className="text-sm leading-relaxed text-[#433946]">
+                {selectedMentorCert.description}
+              </p>
+            )}
+          </div>
+        )}
+      </BottomSheet>
     </div>
   );
 }

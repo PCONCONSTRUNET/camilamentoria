@@ -63,15 +63,20 @@ export function createPublicRouter(getDb: () => DbClient): Router {
     }
   });
 
-  router.get('/products', async (_req, res, next) => {
+  router.get('/products', async (req, res, next) => {
     try {
       const db = getDb();
+      const includeAll = req.query.all === '1' || req.query.all === 'true';
+      const whereClause = includeAll
+        ? "WHERE status = 'active'"
+        : "WHERE status = 'active' AND show_on_landing = 1";
+
       const products = await db.all<Record<string, unknown>>(
         `SELECT id, slug, name, description, cover_image_url, price_cents, currency,
                 billing_cycle, mentorship_format,
                 individual_mentorships_count, group_mentorships_access, access_duration_days, featured, show_on_landing
          FROM products
-         WHERE status = 'active' AND show_on_landing = 1
+         ${whereClause}
          ORDER BY featured DESC, sort_order ASC, created_at DESC`,
       );
 
@@ -83,6 +88,21 @@ export function createPublicRouter(getDb: () => DbClient): Router {
           show_on_landing: p.show_on_landing !== 0,
         })),
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/mentor-certificates', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        `SELECT id, title, institution, issued_year, description, file_url, mime_type, sort_order
+         FROM mentor_certificates
+         WHERE featured = 1
+         ORDER BY sort_order ASC, created_at DESC`,
+      );
+      res.json({ certificates: rows });
     } catch (err) {
       next(err);
     }

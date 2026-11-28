@@ -52,6 +52,42 @@ export function WhatsAppIcon({ size = 18, className = '' }: IconProps) {
   );
 }
 
+/** Crisp original full-color email envelope emblem */
+export function EmailIcon({ size = 18, className = '' }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      fill="none"
+      aria-hidden="true"
+      className={`shrink-0 ${className}`}
+    >
+      <defs>
+        <linearGradient id="emailTileGrad" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="100%" stopColor="#1D4ED8" />
+        </linearGradient>
+      </defs>
+      <rect x="3" y="3" width="42" height="42" rx="11" fill="url(#emailTileGrad)" />
+      <rect x="9.5" y="13.5" width="29" height="21" rx="3.2" fill="#FFFFFF" />
+      <path
+        d="M10.4 15.2L24 25.4L37.6 15.2"
+        stroke="#1D4ED8"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M10.5 32.8L18.6 24.8M37.5 32.8L29.4 24.8"
+        stroke="#93C5FD"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function ChannelBrandIcon({
   channel,
   size = 18,

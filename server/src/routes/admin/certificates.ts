@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { DbClient } from '../../db/connection.js';
 import { newId } from '../../utils/crypto.js';
 import { nowIso } from '../../utils/timezone.js';
+import { uploadPublicCertificate } from '../../utils/uploads.js';
 import { createNotification } from '../../services/notifications/NotificationService.js';
 import { recordAuditLog } from '../../services/audit.js';
 
@@ -14,6 +15,17 @@ const issueCertificateSchema = z.object({
   workloadHours: z.number().int().min(1, 'Informe a carga horária (horas).').max(2000),
   completionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de conclusão inválida (YYYY-MM-DD).'),
   notes: z.string().max(500).optional().default(''),
+});
+
+const mentorCertificateSchema = z.object({
+  title: z.string().min(2, 'Informe o título da certificação.').max(160),
+  institution: z.string().max(140).optional().default(''),
+  issuedYear: z.string().max(20).optional().default(''),
+  description: z.string().max(500).optional().default(''),
+  fileUrl: z.string().min(1, 'Envie a imagem ou PDF do certificado.'),
+  mimeType: z.string().max(100).optional().default('image/jpeg'),
+  featured: z.boolean().optional().default(true),
+  sortOrder: z.number().int().min(0).max(9999).optional().default(0),
 });
 
 async function generateCertificateCode(db: DbClient): Promise<string> {
@@ -184,6 +196,175 @@ export function createAdminCertificatesRouter(getDb: () => DbClient): Router {
         entityType: 'certificate',
         entityId: existing.id,
         summary: `Certificado ${existing.certificate_code} (${existing.participant_name}) removido.`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Mentor Showcase Certificates (Landing Page public gallery)
+  // ---------------------------------------------------------------------------
+  router.get('/mentor-certificates', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        `SELECT * FROM mentor_certificates ORDER BY sort_order ASC, created_at DESC`,
+      );
+      res.json({
+        certificates: rows.map((r) => ({ ...r, featured: r.featured === 1 })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/mentor-certificates/upload', uploadPublicCertificate.single('file'), (req, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Selecione uma imagem (PNG, JPG, WEBP, SVG) ou PDF.' });
+      return;
+    }
+    res.json({
+      url: `/uploads/public/${req.file.filename}`,
+      mimeType: req.file.mimetype,
+    });
+  });
+
+  router.post('/mentor-certificates', async (req, res, next) => {
+    try {
+      const parsed = mentorCertificateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const d = parsed.data;
+      const id = newId();
+      const now = nowIso();
+
+      await db.run(
+        `INSERT INTO mentor_certificates (
+          id, title, institution, issued_year, description, file_url, mime_type,
+          featured, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        d.title.trim(),
+        d.institution.trim(),
+        d.issuedYear.trim(),
+        d.description.trim(),
+        d.fileUrl.trim(),
+        d.mimeType.trim() || 'image/jpeg',
+        d.featured ? 1 : 0,
+        d.sortOrder,
+        now,
+        now,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'mentor_certificate.created',
+        entityType: 'mentor_certificate',
+        entityId: id,
+        summary: `Certificado da mentora "${d.title.trim()}" adicionado à vitrine.`,
+        ipAddress: req.ip,
+      });
+
+      const created = await db.get<Record<string, unknown>>(
+        'SELECT * FROM mentor_certificates WHERE id = ?',
+        id,
+      );
+      res.status(201).json({
+        certificate: created ? { ...created, featured: created.featured === 1 } : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/mentor-certificates/:id', async (req, res, next) => {
+    try {
+      const parsed = mentorCertificateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const existing = await db.get<{ id: string }>(
+        'SELECT id FROM mentor_certificates WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Certificado da mentora não encontrado.' });
+        return;
+      }
+
+      const d = parsed.data;
+      const now = nowIso();
+      await db.run(
+        `UPDATE mentor_certificates
+         SET title = ?, institution = ?, issued_year = ?, description = ?,
+             file_url = ?, mime_type = ?, featured = ?, sort_order = ?, updated_at = ?
+         WHERE id = ?`,
+        d.title.trim(),
+        d.institution.trim(),
+        d.issuedYear.trim(),
+        d.description.trim(),
+        d.fileUrl.trim(),
+        d.mimeType.trim() || 'image/jpeg',
+        d.featured ? 1 : 0,
+        d.sortOrder,
+        now,
+        existing.id,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'mentor_certificate.updated',
+        entityType: 'mentor_certificate',
+        entityId: existing.id,
+        summary: `Certificado da mentora "${d.title.trim()}" atualizado.`,
+        ipAddress: req.ip,
+      });
+
+      const updated = await db.get<Record<string, unknown>>(
+        'SELECT * FROM mentor_certificates WHERE id = ?',
+        existing.id,
+      );
+      res.json({
+        certificate: updated ? { ...updated, featured: updated.featured === 1 } : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/mentor-certificates/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const existing = await db.get<{ id: string; title: string }>(
+        'SELECT id, title FROM mentor_certificates WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Certificado da mentora não encontrado.' });
+        return;
+      }
+
+      await db.run('DELETE FROM mentor_certificates WHERE id = ?', existing.id);
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'mentor_certificate.deleted',
+        entityType: 'mentor_certificate',
+        entityId: existing.id,
+        summary: `Certificado da mentora "${existing.title}" removido.`,
         ipAddress: req.ip,
       });
 
