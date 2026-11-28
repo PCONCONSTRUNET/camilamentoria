@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   ShieldAlert,
+  Trash2,
   UserCheck,
   Users,
   XCircle,
@@ -158,6 +159,8 @@ export function AdminClientsPage() {
 
   // Quick Status Inspection BottomSheet
   const [inspectClient, setInspectClient] = useState<ClientRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ClientRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Create Modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -255,6 +258,22 @@ export function AdminClientsPage() {
       showToast(err instanceof ApiError ? err.message : 'Erro ao atualizar status.', 'error');
     } finally {
       setActionBusyId(null);
+    }
+  }
+
+  async function handleDeleteClient() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/admin/clients/${deleteTarget.id}`, { method: 'DELETE' });
+      showToast(`Cliente ${deleteTarget.full_name} excluída definitivamente.`, 'success');
+      if (inspectClient?.id === deleteTarget.id) setInspectClient(null);
+      setDeleteTarget(null);
+      await loadClients();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao excluir cliente.', 'error');
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -526,6 +545,17 @@ export function AdminClientsPage() {
                         <ChevronRight className="h-3.5 w-3.5" />
                       </Button>
                     </Link>
+
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setDeleteTarget(c)}
+                      aria-label={`Excluir ${c.full_name}`}
+                      className="text-xs text-[#942435] hover:bg-[#FDF0F2]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Excluir
+                    </Button>
                   </div>
                 </div>
               </Card>
@@ -691,13 +721,58 @@ export function AdminClientsPage() {
               </div>
             </div>
 
-            <div className="flex justify-end border-t border-[#EFEAE4] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE4] pt-3">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDeleteTarget(inspectClient)}
+                className="border-[#EBC3CA] text-[#942435] hover:bg-[#FDF0F2]"
+              >
+                <Trash2 className="h-4 w-4" />
+                Excluir cliente
+              </Button>
               <Link to={`/studio-elo-7k9m/clientes/${inspectClient.id}`} className="w-full sm:w-auto">
                 <Button fullWidth variant="primary">
                   Abrir ficha completa da cliente
                   <ChevronRight className="h-4 w-4" />
                 </Button>
               </Link>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      <BottomSheet
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title="Excluir Cliente Definitivamente"
+        subtitle={deleteTarget ? `${deleteTarget.full_name} (${deleteTarget.email})` : undefined}
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-[#F2CAD0] bg-[#FDF0F2] p-4 text-xs leading-relaxed text-[#7F1D2C]">
+              <strong>Atenção:</strong> esta ação remove definitivamente a conta de membro,
+              matrículas, agendamentos, atividades enviadas, certificados e histórico financeiro
+              vinculado a <strong>{deleteTarget.full_name}</strong>. Não é possível desfazer.
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={deleting}
+                onClick={() => void handleDeleteClient()}
+              >
+                <Trash2 className="h-4 w-4" />
+                Confirmar exclusão
+              </Button>
             </div>
           </div>
         )}

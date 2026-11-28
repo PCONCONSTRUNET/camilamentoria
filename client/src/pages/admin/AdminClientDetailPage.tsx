@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -132,6 +132,7 @@ const GATEWAY_LABELS: Record<string, string> = {
 
 export function AdminClientDetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { showToast } = useToast();
 
   const [data, setData] = useState<ClientDetailData | null>(null);
@@ -145,6 +146,8 @@ export function AdminClientDetailPage() {
   const [status, setStatus] = useState<'active' | 'pending' | 'suspended' | 'canceled'>('active');
   const [adminNotes, setAdminNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Modals
   const [enrollOpen, setEnrollOpen] = useState(false);
@@ -349,6 +352,20 @@ export function AdminClientDetailPage() {
       await loadAll();
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Erro ao ativar cliente.', 'error');
+    }
+  }
+
+  async function handleDeleteClient() {
+    if (!id) return;
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/admin/clients/${id}`, { method: 'DELETE' });
+      showToast('Cliente excluída definitivamente.', 'success');
+      navigate('/studio-elo-7k9m/clientes', { replace: true });
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao excluir cliente.', 'error');
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -1047,48 +1064,104 @@ export function AdminClientDetailPage() {
 
       {/* TAB 4: Editable Profile & Notes */}
       {activeTab === 'profile' && (
-        <Card padding="sm" className="sm:p-5">
-          <h2 className="mb-3 text-base font-bold text-[#3E0049] sm:text-lg">
-            Dados Cadastrais & Anotações
-          </h2>
-          <form onSubmit={handleSaveClient} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input
-                label="Nome completo"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                required
+        <div className="space-y-4">
+          <Card padding="sm" className="sm:p-5">
+            <h2 className="mb-3 text-base font-bold text-[#3E0049] sm:text-lg">
+              Dados Cadastrais & Anotações
+            </h2>
+            <form onSubmit={handleSaveClient} className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  label="Nome completo"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                />
+                <Input
+                  label="WhatsApp"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </div>
+              <Select
+                label="Situação do acesso"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as typeof status)}
+              >
+                <option value="active">Ativo</option>
+                <option value="pending">Pendente</option>
+                <option value="suspended">Suspenso (bloqueia imediatamente)</option>
+                <option value="canceled">Cancelado</option>
+              </Select>
+              <Textarea
+                label="Observações internas da Camila"
+                rows={3}
+                value={adminNotes}
+                onChange={(e) => setAdminNotes(e.target.value)}
               />
-              <Input
-                label="WhatsApp"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
-            </div>
-            <Select
-              label="Situação do acesso"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as typeof status)}
-            >
-              <option value="active">Ativo</option>
-              <option value="pending">Pendente</option>
-              <option value="suspended">Suspenso (bloqueia imediatamente)</option>
-              <option value="canceled">Cancelado</option>
-            </Select>
-            <Textarea
-              label="Observações internas da Camila"
-              rows={3}
-              value={adminNotes}
-              onChange={(e) => setAdminNotes(e.target.value)}
-            />
-            <div className="flex justify-end">
-              <Button type="submit" size="md" loading={saving}>
-                Salvar informações
+              <div className="flex justify-end">
+                <Button type="submit" size="md" loading={saving}>
+                  Salvar informações
+                </Button>
+              </div>
+            </form>
+          </Card>
+
+          <Card padding="sm" className="border-[#F2CAD0] bg-[#FFF9FA] sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm font-bold text-[#942435]">Zona de exclusão</p>
+                <p className="mt-0.5 text-xs text-[#665B69]">
+                  Remove permanentemente esta cliente, matrículas, sessões e registros vinculados.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                onClick={() => setDeleteOpen(true)}
+                className="shrink-0"
+              >
+                <Trash2 className="h-4 w-4" />
+                Excluir cliente definitivamente
               </Button>
             </div>
-          </form>
-        </Card>
+          </Card>
+        </div>
       )}
+
+      <BottomSheet
+        open={deleteOpen}
+        onClose={() => !deleting && setDeleteOpen(false)}
+        title="Excluir Cliente Definitivamente"
+        subtitle={`${data.client.full_name} (${data.client.email})`}
+      >
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#F2CAD0] bg-[#FDF0F2] p-4 text-xs leading-relaxed text-[#7F1D2C]">
+            <strong>Atenção:</strong> todos os dados desta cliente (conta, acessos, atividades,
+            sessões, certificados e pedidos) serão apagados definitivamente.
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleting}
+              onClick={() => setDeleteOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              loading={deleting}
+              onClick={() => void handleDeleteClient()}
+            >
+              <Trash2 className="h-4 w-4" />
+              Confirmar exclusão
+            </Button>
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* Grant Product Sheet */}
       <BottomSheet open={enrollOpen} onClose={() => setEnrollOpen(false)} title="Liberar Produto">

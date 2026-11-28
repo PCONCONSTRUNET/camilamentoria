@@ -295,6 +295,19 @@ async function run() {
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await assertNoHorizontalOverflow(aPage, 'Admin Clients 390px');
 
+    // Create and permanently delete a temporary client
+    await aPage.getByRole('button', { name: /Nova cliente/i }).click();
+    await aPage.locator('[role="dialog"] input').nth(0).fill('Cliente Teste Excluir');
+    await aPage.locator('[role="dialog"] input[type="email"]').fill('excluir.teste@exemplo.com');
+    await aPage.locator('[role="dialog"] input[type="tel"]').fill('48999287685');
+    await aPage.locator('[role="dialog"] input[type="password"]').fill('SenhaSegura!99');
+    await aPage.getByRole('button', { name: /Cadastrar cliente/i }).click();
+    await aPage.waitForSelector('text=Cliente Teste Excluir');
+    await aPage.getByRole('button', { name: 'Excluir Cliente Teste Excluir' }).click();
+    await aPage.waitForSelector('text=Excluir Cliente Definitivamente');
+    await aPage.getByRole('button', { name: /Confirmar exclusão/i }).click();
+    await aPage.waitForSelector('text=Cliente Teste Excluir excluída definitivamente.');
+
     // Open Mariana Costa full detail -> verify "Atividades & Caso" shows text, audio & file
     await aPage.getByText('Mariana Costa').first().click();
     await aPage.waitForURL('**/studio-elo-7k9m/clientes/*');

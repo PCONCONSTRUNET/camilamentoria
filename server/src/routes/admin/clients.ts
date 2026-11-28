@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/connection.js';
 import { hashPassword, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
@@ -7,6 +10,7 @@ import { revokeUserSessions } from '../../middleware/auth.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { createNotification } from '../../services/notifications/NotificationService.js';
 import { expireStalePendingPayments } from '../../services/payments/PaymentService.js';
+import { isR2StorageRef } from '../../services/storage/R2StorageService.js';
 
 const createClientSchema = z.object({
   fullName: z.string().min(2, 'Nome completo obrigatório.'),
@@ -537,6 +541,56 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       });
 
       res.status(201).json({ id: enrollmentId });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/clients/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const target = await db.get<{ id: string; full_name: string; email: string }>(
+        "SELECT id, full_name, email FROM users WHERE id = ? AND role = 'member' LIMIT 1",
+        req.params.id,
+      );
+
+      if (!target) {
+        res.status(404).json({ error: 'Cliente não encontrada.' });
+        return;
+      }
+
+      const localFiles = await db.all<{ storage_filename: string }>(
+        'SELECT storage_filename FROM lesson_exercise_attachments WHERE user_id = ?',
+        target.id,
+      );
+
+      await db.transaction(async (tx) => {
+        await tx.run("DELETE FROM users WHERE id = ? AND role = 'member'", target.id);
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'client.deleted',
+          entityType: 'user',
+          entityId: target.id,
+          summary: `Cliente excluída definitivamente: ${target.full_name} (${target.email})`,
+          ipAddress: req.ip,
+        });
+      });
+
+      for (const f of localFiles) {
+        if (!isR2StorageRef(f.storage_filename)) {
+          const p = path.join(env.uploadsDir, 'protected', path.basename(f.storage_filename));
+          if (fs.existsSync(p)) {
+            try {
+              fs.unlinkSync(p);
+            } catch {
+              // Ignore local cleanup failure
+            }
+          }
+        }
+      }
+
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }
