@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
 import { BrandLogo } from '../../components/brand/BrandLogo';
 import { Button } from '../../components/ui/Button';
@@ -104,15 +104,6 @@ export function AdminLoginPage() {
               Entrar no painel administrativo
             </Button>
           </form>
-
-          <div className="mt-5 flex items-center justify-between border-t border-[#EFEAE4] pt-4 text-xs text-[#665B69]">
-            <Link to="/recuperar-senha" className="font-medium text-[#3E0049] hover:underline">
-              Recuperar senha
-            </Link>
-            <Link to="/login" className="hover:text-[#3E0049]">
-              Área de membros →
-            </Link>
-          </div>
         </Card>
       </div>
     </div>
