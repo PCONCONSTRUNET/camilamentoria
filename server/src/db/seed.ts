@@ -217,9 +217,9 @@ export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boole
 
   await db.run(
     `UPDATE platform_settings
-     SET whatsapp_number = '5511999990000',
-         contact_email = 'contato@camilaintegrativa.com.br',
-         instagram_url = 'https://instagram.com/camilaintegrativa',
+     SET whatsapp_number = '5548999287685',
+         contact_email = 'mentoriaelo@proton.me',
+         instagram_url = 'https://www.instagram.com/eu.camilahipnoseintegrativa/',
          attendance_hours = 'Segunda a Sexta, das 09h às 18h (Horário de Brasília)',
          updated_at = ?
      WHERE id = 1`,

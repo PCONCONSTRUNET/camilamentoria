@@ -3,13 +3,37 @@ import { Clock, ExternalLink, Mail, Youtube } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { useConfig } from '../../context/ConfigContext';
+import { formatPhoneBrMask } from '../../lib/api';
+
+function formatWhatsAppDisplay(raw: string | undefined): string {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+  return formatPhoneBrMask(local);
+}
+
+function formatInstagramHandle(url: string | undefined): string {
+  if (!url) return 'Conteúdos e bastidores';
+  try {
+    const pathname = new URL(url).pathname.replace(/^\/+|\/+$/g, '');
+    if (pathname) return `@${pathname.split('/')[0]}`;
+  } catch {
+    // fallback
+  }
+  return 'Conteúdos e bastidores';
+}
 
 export function MemberContactPage() {
   const { config } = useConfig();
   const c = config?.contact;
   const cleanWhatsApp = (c?.whatsappNumber ?? '').replace(/\D/g, '');
-  const waHref = cleanWhatsApp
-    ? `https://wa.me/${cleanWhatsApp}?text=${encodeURIComponent('Olá! Sou membro da Camila Integrativa Mentoria e gostaria de falar com o suporte.')}`
+  const fullWhatsApp = cleanWhatsApp
+    ? cleanWhatsApp.startsWith('55')
+      ? cleanWhatsApp
+      : `55${cleanWhatsApp}`
+    : '';
+  const waHref = fullWhatsApp
+    ? `https://wa.me/${fullWhatsApp}?text=${encodeURIComponent('Olá! Sou membro da Camila Integrativa Mentoria e gostaria de falar com o suporte.')}`
     : '';
 
   return (
@@ -48,7 +72,7 @@ export function MemberContactPage() {
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-[#1F1722]">WhatsApp Oficial</p>
-                  <p className="text-xs text-[#665B69]">{c?.whatsappNumber}</p>
+                  <p className="text-xs text-[#665B69]">{formatWhatsAppDisplay(c?.whatsappNumber)}</p>
                 </div>
               </div>
               <Button size="sm" variant="primary">
@@ -84,7 +108,7 @@ export function MemberContactPage() {
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-[#1F1722]">Instagram</p>
-                  <p className="text-xs text-[#665B69]">Conteúdos e bastidores</p>
+                  <p className="text-xs text-[#665B69]">{formatInstagramHandle(c.instagramUrl)}</p>
                 </div>
               </div>
               <ExternalLink className="h-4 w-4 shrink-0 text-[#665B69]" />

@@ -57,6 +57,14 @@ interface MentorshipRow {
   google_event_id: string | null;
 }
 
+interface ActiveEnrollmentInfo {
+  user_id: string;
+  product_id: string;
+  product_name: string;
+  individual_mentorships_granted: number;
+  expires_at: string | null;
+}
+
 const CONF_LABEL: Record<
   MentorshipRow['conference_status'],
   { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'plum' }
@@ -107,6 +115,8 @@ function formatDayHeadingSp(ymd: string, todayYmd: string): string {
 export function AdminMentorshipsPage() {
   const { showToast } = useToast();
   const [list, setList] = useState<MentorshipRow[]>([]);
+  const [activeEnrollments, setActiveEnrollments] = useState<ActiveEnrollmentInfo[]>([]);
+  const [systemTitles, setSystemTitles] = useState<string[]>([]);
   const [clients, setClients] = useState<
     Array<{ id: string; full_name: string; email?: string; phone?: string; cpf?: string }>
   >([]);
@@ -142,23 +152,76 @@ export function AdminMentorshipsPage() {
   // Quick completed-session registration modal
   const [recordOpen, setRecordOpen] = useState(false);
   const [recordUserId, setRecordUserId] = useState('');
+  const [selectedExistingMentorshipId, setSelectedExistingMentorshipId] = useState('');
   const [recordTitle, setRecordTitle] = useState('Sessão Mentoria ELO realizada');
   const [recordNotes, setRecordNotes] = useState('');
   const [recording, setRecording] = useState(false);
+
+  function syncRecordSelectionForClient(
+    targetUserId: string,
+    sessionsSource: MentorshipRow[] = list,
+    enrollmentsSource: ActiveEnrollmentInfo[] = activeEnrollments,
+  ) {
+    setRecordUserId(targetUserId);
+    const scheduledForClient = sessionsSource.filter(
+      (m) => m.user_id === targetUserId && m.status === 'scheduled',
+    );
+    if (scheduledForClient.length > 0) {
+      const first = scheduledForClient[0];
+      setSelectedExistingMentorshipId(first.id);
+      setRecordTitle(first.title);
+      setRecordNotes(first.notes ?? '');
+      return;
+    }
+
+    setSelectedExistingMentorshipId('');
+    setRecordNotes('');
+    const doneCount = sessionsSource.filter(
+      (m) => m.user_id === targetUserId && m.status === 'completed',
+    ).length;
+    const activePlan = enrollmentsSource.find((e) => e.user_id === targetUserId);
+    if (activePlan) {
+      const totalLabel =
+        activePlan.individual_mentorships_granted > 0
+          ? `/${activePlan.individual_mentorships_granted}`
+          : '';
+      setRecordTitle(`Sessão ${doneCount + 1}${totalLabel} — ${activePlan.product_name}`);
+    } else {
+      setRecordTitle('Sessão Mentoria ELO realizada');
+    }
+  }
+
+  function openRecordModal() {
+    const initialClientId = recordUserId || clients[0]?.id || '';
+    syncRecordSelectionForClient(initialClientId, list, activeEnrollments);
+    setRecordOpen(true);
+  }
 
   async function loadAll() {
     setLoading(true);
     try {
       const [mRes, cRes] = await Promise.all([
-        apiFetch<{ mentorships: MentorshipRow[] }>('/api/admin/mentorships'),
+        apiFetch<{
+          mentorships: MentorshipRow[];
+          activeEnrollments?: ActiveEnrollmentInfo[];
+          systemTitles?: string[];
+        }>('/api/admin/mentorships'),
         apiFetch<{
           clients: Array<{ id: string; full_name: string; email?: string; phone?: string; cpf?: string }>;
         }>('/api/admin/clients'),
       ]);
       setList(mRes.mentorships);
+      setActiveEnrollments(mRes.activeEnrollments ?? []);
+      setSystemTitles(mRes.systemTitles ?? []);
       setClients(cRes.clients);
       if (!userId && cRes.clients[0]) setUserId(cRes.clients[0].id);
-      if (!recordUserId && cRes.clients[0]) setRecordUserId(cRes.clients[0].id);
+      if (!recordUserId && cRes.clients[0]) {
+        syncRecordSelectionForClient(
+          cRes.clients[0].id,
+          mRes.mentorships,
+          mRes.activeEnrollments ?? [],
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -276,19 +339,39 @@ export function AdminMentorshipsPage() {
     if (!recordUserId) return;
     setRecording(true);
     try {
-      const res = await apiFetch<{ completedSessions: number }>('/api/admin/mentorships/record-completed', {
-        method: 'POST',
-        body: JSON.stringify({
-          userId: recordUserId,
-          title: recordTitle,
-          notes: recordNotes,
-          durationMinutes: 120,
-        }),
-      });
+      let completedTotal = 0;
+      if (selectedExistingMentorshipId) {
+        const res = await apiFetch<{ completedSessions?: number }>(
+          `/api/admin/mentorships/${selectedExistingMentorshipId}/complete`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              title: recordTitle,
+              notes: recordNotes,
+            }),
+          },
+        );
+        completedTotal = res.completedSessions ?? 0;
+      } else {
+        const res = await apiFetch<{ completedSessions: number }>(
+          '/api/admin/mentorships/record-completed',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              userId: recordUserId,
+              title: recordTitle,
+              notes: recordNotes,
+              durationMinutes: 120,
+            }),
+          },
+        );
+        completedTotal = res.completedSessions;
+      }
       setRecordOpen(false);
+      setSelectedExistingMentorshipId('');
       setRecordNotes('');
       showToast(
-        `Sessão realizada contabilizada! Total da cliente: ${res.completedSessions}/6 para certificado.`,
+        `Sessão realizada contabilizada! Total da cliente: ${completedTotal}/6 para certificado.`,
         'success'
       );
       await loadAll();
@@ -613,7 +696,7 @@ export function AdminMentorshipsPage() {
             size="sm"
             variant="secondary"
             className="whitespace-nowrap text-xs sm:text-sm"
-            onClick={() => setRecordOpen(true)}
+            onClick={openRecordModal}
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             Registrar sessão feita
@@ -954,12 +1037,56 @@ export function AdminMentorshipsPage() {
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           {!editingId && (
-            <ClientSearchPicker
-              label="Cliente"
-              clients={clients}
-              value={userId}
-              onChange={(nextId) => setUserId(nextId)}
-            />
+            <>
+              <ClientSearchPicker
+                label="Cliente"
+                clients={clients}
+                value={userId}
+                onChange={(nextId) => setUserId(nextId)}
+              />
+              {(() => {
+                const clientPlans = activeEnrollments.filter((e) => e.user_id === userId);
+                const doneCount = list.filter(
+                  (m) => m.user_id === userId && m.status === 'completed',
+                ).length;
+                const scheduledCount = list.filter(
+                  (m) => m.user_id === userId && m.status === 'scheduled',
+                ).length;
+                return (
+                  <div className="rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] px-3 py-2 text-xs text-[#564D58] space-y-1">
+                    {clientPlans.length > 0 ? (
+                      <p>
+                        Plano ativo:{' '}
+                        <strong className="text-[#3E0049]">{clientPlans[0].product_name}</strong> •{' '}
+                        {doneCount} realizada(s) / {scheduledCount} agendada(s)
+                      </p>
+                    ) : (
+                      <p>
+                        Sem pacote ativo vinculado • {doneCount} realizada(s) / {scheduledCount}{' '}
+                        agendada(s)
+                      </p>
+                    )}
+                    {systemTitles.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[11px] font-semibold text-[#665B69]">
+                          Puxar do sistema:
+                        </span>
+                        {systemTitles.slice(0, 4).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setTitle(t)}
+                            className="rounded-full border border-[#D4C4D8] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#3E0049] hover:bg-[#FAF6FB]"
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </>
           )}
           <Input
             label="Título da mentoria"
@@ -1080,15 +1207,127 @@ export function AdminMentorshipsPage() {
       >
         <form onSubmit={handleRecordCompleted} className="space-y-4">
           <p className="text-xs leading-relaxed text-[#433946]">
-            Registra imediatamente uma sessão feita com a cliente, atualizando o controle administrativo,
-            o módulo da cliente e a meta de 6 sessões para emissão do certificado.
+            Puxe uma sessão já agendada no perfil da cliente, selecione um modelo do sistema ou
+            registre uma nova sessão realizada para atualizar a meta do certificado.
           </p>
           <ClientSearchPicker
             label="Cliente"
             clients={clients}
             value={recordUserId}
-            onChange={(nextId) => setRecordUserId(nextId)}
+            onChange={(nextId) => syncRecordSelectionForClient(nextId)}
           />
+
+          {(() => {
+            const clientScheduled = list.filter(
+              (m) => m.user_id === recordUserId && m.status === 'scheduled',
+            );
+            const clientPlans = activeEnrollments.filter((e) => e.user_id === recordUserId);
+            const doneCount = list.filter(
+              (m) => m.user_id === recordUserId && m.status === 'completed',
+            ).length;
+            const suggestedTitles = Array.from(
+              new Set([
+                ...clientPlans.map((p) => {
+                  const totalLabel =
+                    p.individual_mentorships_granted > 0
+                      ? `/${p.individual_mentorships_granted}`
+                      : '';
+                  return `Sessão ${doneCount + 1}${totalLabel} — ${p.product_name}`;
+                }),
+                ...systemTitles,
+              ]),
+            );
+
+            return (
+              <div className="space-y-3">
+                {/* Active plan summary for selected client */}
+                <div className="rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] px-3 py-2 text-xs text-[#564D58]">
+                  {clientPlans.length > 0 ? (
+                    <p>
+                      Plano ativo:{' '}
+                      <strong className="text-[#3E0049]">{clientPlans[0].product_name}</strong> •{' '}
+                      {doneCount} realizada(s) • {clientScheduled.length} agendada(s)
+                    </p>
+                  ) : (
+                    <p>
+                      Sessões no perfil: {doneCount} realizada(s) • {clientScheduled.length}{' '}
+                      agendada(s)
+                    </p>
+                  )}
+                </div>
+
+                {/* Pull active scheduled session from client's profile OR create new */}
+                <div className="space-y-1.5">
+                  <Select
+                    label={
+                      clientScheduled.length > 0
+                        ? `Puxar sessão ativa/agendada do perfil (${clientScheduled.length})`
+                        : 'Sessão do perfil da cliente'
+                    }
+                    value={selectedExistingMentorshipId}
+                    onChange={(e) => {
+                      const nextMentorshipId = e.target.value;
+                      setSelectedExistingMentorshipId(nextMentorshipId);
+                      const picked = clientScheduled.find((m) => m.id === nextMentorshipId);
+                      if (picked) {
+                        setRecordTitle(picked.title);
+                        setRecordNotes(picked.notes ?? '');
+                      } else if (clientPlans[0]) {
+                        const totalLabel =
+                          clientPlans[0].individual_mentorships_granted > 0
+                            ? `/${clientPlans[0].individual_mentorships_granted}`
+                            : '';
+                        setRecordTitle(
+                          `Sessão ${doneCount + 1}${totalLabel} — ${clientPlans[0].product_name}`,
+                        );
+                        setRecordNotes('');
+                      } else {
+                        setRecordTitle('Sessão Mentoria ELO realizada');
+                        setRecordNotes('');
+                      }
+                    }}
+                  >
+                    {clientScheduled.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        Agendada: {m.title} ({formatDateTimeSp(m.starts_at).full})
+                      </option>
+                    ))}
+                    <option value="">
+                      {clientScheduled.length > 0
+                        ? '+ Não usar agendamento — registrar nova sessão avulsa'
+                        : 'Nova sessão realizada (nenhuma agendada ativa no perfil)'}
+                    </option>
+                  </Select>
+                </div>
+
+                {/* Quick-pick from system session titles */}
+                {suggestedTitles.length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-[#564D58]">
+                      Puxar título / sessão já cadastrada no sistema
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {suggestedTitles.slice(0, 6).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => setRecordTitle(t)}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                            recordTitle === t
+                              ? 'border-[#3E0049] bg-[#3E0049] text-white'
+                              : 'border-[#D4C4D8] bg-white text-[#3E0049] hover:bg-[#FAF6FB]'
+                          }`}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <Input
             label="Título / Tema da sessão"
             value={recordTitle}
@@ -1103,7 +1342,9 @@ export function AdminMentorshipsPage() {
           />
           <Button type="submit" fullWidth size="lg" loading={recording}>
             <CheckCircle2 className="h-4 w-4" />
-            Contabilizar +1 sessão realizada
+            {selectedExistingMentorshipId
+              ? 'Concluir sessão selecionada do perfil'
+              : 'Contabilizar +1 sessão realizada'}
           </Button>
         </form>
       </BottomSheet>

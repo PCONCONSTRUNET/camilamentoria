@@ -378,6 +378,14 @@ async function run() {
     await aPage.waitForSelector('text=Anúncio da sessão enviado');
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '05-desktop-admin-mentorships.png') });
 
+    // Verify "Registrar sessão feita" pulls active scheduled session & system titles for selected client
+    await aPage.getByRole('button', { name: /Registrar sessão feita/i }).click();
+    await aPage.locator('[role="dialog"] select').first().selectOption({ label: 'Mariana Costa' });
+    await aPage.waitForSelector('text=Puxar sessão ativa/agendada do perfil (1)');
+    await aPage.waitForSelector('text=Puxar título / sessão já cadastrada no sistema');
+    await aPage.waitForSelector('text=Concluir sessão selecionada do perfil');
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+
     // Subscriptions & Session Accounting Flow (/studio-elo-7k9m/assinaturas) + Active Subscription Receipt
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/assinaturas`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Assinaturas & Controle de Sessões');

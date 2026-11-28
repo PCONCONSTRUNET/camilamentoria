@@ -134,8 +134,42 @@ export function createAdminMentorshipsRouter(getDb: () => DbClient): Router {
         params.push(status);
       }
       sql += ' ORDER BY m.starts_at ASC';
-      const mentorships = await db.all(sql, ...params);
-      res.json({ mentorships });
+      const [mentorships, activeEnrollments, productNames] = await Promise.all([
+        db.all<{ title: string } & Record<string, unknown>>(sql, ...params),
+        db.all<{
+          user_id: string;
+          product_id: string;
+          product_name: string;
+          individual_mentorships_granted: number;
+          expires_at: string | null;
+        }>(
+          `SELECT e.user_id, e.product_id, p.name AS product_name,
+                  e.individual_mentorships_granted, e.expires_at
+           FROM enrollments e
+           JOIN products p ON p.id = e.product_id
+           WHERE e.status = 'active'
+           ORDER BY e.created_at DESC`,
+        ),
+        db.all<{ name: string }>("SELECT name FROM products WHERE status = 'active' ORDER BY sort_order ASC"),
+      ]);
+
+      const titleSet = new Set<string>(['Mentoria Individual Integrativa']);
+      for (const m of mentorships) {
+        if (typeof m.title === 'string' && m.title.trim()) {
+          titleSet.add(m.title.trim());
+        }
+      }
+      for (const p of productNames) {
+        if (typeof p.name === 'string' && p.name.trim()) {
+          titleSet.add(`Sessão — ${p.name.trim()}`);
+        }
+      }
+
+      res.json({
+        mentorships,
+        activeEnrollments,
+        systemTitles: Array.from(titleSet),
+      });
     } catch (err) {
       next(err);
     }
@@ -430,14 +464,22 @@ export function createAdminMentorshipsRouter(getDb: () => DbClient): Router {
     }
   });
 
-  // 1-click mark session as completed
+  // 1-click mark session as completed (optionally updating title/notes when pulled from modal)
   router.post('/mentorships/:id/complete', async (req, res, next) => {
     try {
+      const bodySchema = z
+        .object({
+          title: z.string().min(2).optional(),
+          notes: z.string().optional(),
+        })
+        .optional();
+      const parsedBody = bodySchema.safeParse(req.body ?? {});
       const db = getDb();
       const row = await db.get<{
         id: string;
         user_id: string;
         title: string;
+        notes: string;
         status: string;
         starts_at: string;
       }>('SELECT * FROM mentorships WHERE id = ?', req.params.id);
@@ -447,9 +489,18 @@ export function createAdminMentorshipsRouter(getDb: () => DbClient): Router {
         return;
       }
 
+      const finalTitle = parsedBody.success && parsedBody.data?.title
+        ? parsedBody.data.title.trim()
+        : row.title;
+      const finalNotes = parsedBody.success && parsedBody.data?.notes !== undefined
+        ? parsedBody.data.notes
+        : row.notes;
+
       if (row.status !== 'completed') {
         await db.run(
-          "UPDATE mentorships SET status = 'completed', updated_at = ? WHERE id = ?",
+          "UPDATE mentorships SET status = 'completed', title = ?, notes = ?, updated_at = ? WHERE id = ?",
+          finalTitle,
+          finalNotes,
           nowIso(),
           row.id,
         );
@@ -469,7 +520,7 @@ export function createAdminMentorshipsRouter(getDb: () => DbClient): Router {
           userId: row.user_id,
           type: 'mentorship_scheduled',
           title: 'Sessão contabilizada como realizada!',
-          body: `Sua sessão "${row.title}" foi registrada como concluída.${eligibleMsg}`,
+          body: `Sua sessão "${finalTitle}" foi registrada como concluída.${eligibleMsg}`,
           linkUrl: '/app/mentorias',
           metadata: { mentorshipId: row.id, completedSessions: doneCount },
         });
@@ -480,13 +531,19 @@ export function createAdminMentorshipsRouter(getDb: () => DbClient): Router {
           action: 'mentorship.completed',
           entityType: 'mentorship',
           entityId: row.id,
-          summary: `Sessão "${row.title}" contabilizada como realizada (total cliente: ${doneCount}).`,
+          summary: `Sessão "${finalTitle}" contabilizada como realizada (total cliente: ${doneCount}).`,
           ipAddress: req.ip,
         });
       }
 
+      const totalDoneRow = await db.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'",
+        row.user_id,
+      );
+
       res.json({
         ok: true,
+        completedSessions: Number(totalDoneRow?.cnt ?? 0),
         mentorship: await db.get('SELECT * FROM mentorships WHERE id = ?', row.id),
       });
     } catch (err) {

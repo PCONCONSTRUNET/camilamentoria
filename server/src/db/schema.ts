@@ -564,22 +564,56 @@ export async function initializeSchema(db: DbClient): Promise<void> {
 
   const existingSettings = await db.get<{
     id: number;
+    whatsapp_number?: string;
+    contact_email?: string;
+    instagram_url?: string;
     privacy_policy?: string;
     refund_policy?: string;
-  }>('SELECT id, privacy_policy, refund_policy FROM platform_settings WHERE id = 1');
+  }>('SELECT id, whatsapp_number, contact_email, instagram_url, privacy_policy, refund_policy FROM platform_settings WHERE id = 1');
+
+  const OFFICIAL_WHATSAPP = '5548999287685';
+  const OFFICIAL_EMAIL = 'mentoriaelo@proton.me';
+  const OFFICIAL_INSTAGRAM = 'https://www.instagram.com/eu.camilahipnoseintegrativa/';
 
   if (!existingSettings) {
     const now = new Date().toISOString();
     await db.run(
       `INSERT INTO platform_settings (
-        id, terms_of_use, privacy_policy, refund_policy, updated_at
-      ) VALUES (1, ?, ?, ?, ?)`,
+        id, whatsapp_number, contact_email, instagram_url, terms_of_use, privacy_policy, refund_policy, updated_at
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+      OFFICIAL_WHATSAPP,
+      OFFICIAL_EMAIL,
+      OFFICIAL_INSTAGRAM,
       DEFAULT_TERMS,
       DEFAULT_PRIVACY,
       DEFAULT_REFUND_POLICY,
       now,
     );
   } else {
+    if (!existingSettings.whatsapp_number || existingSettings.whatsapp_number === '5511999990000') {
+      await db.run(
+        'UPDATE platform_settings SET whatsapp_number = ? WHERE id = 1',
+        OFFICIAL_WHATSAPP,
+      );
+    }
+    if (
+      !existingSettings.contact_email ||
+      existingSettings.contact_email === 'contato@camilaintegrativa.com.br'
+    ) {
+      await db.run(
+        'UPDATE platform_settings SET contact_email = ? WHERE id = 1',
+        OFFICIAL_EMAIL,
+      );
+    }
+    if (
+      !existingSettings.instagram_url ||
+      existingSettings.instagram_url === 'https://instagram.com/camilaintegrativa'
+    ) {
+      await db.run(
+        'UPDATE platform_settings SET instagram_url = ? WHERE id = 1',
+        OFFICIAL_INSTAGRAM,
+      );
+    }
     if (!existingSettings.refund_policy) {
       await db.run(
         'UPDATE platform_settings SET refund_policy = ? WHERE id = 1',
