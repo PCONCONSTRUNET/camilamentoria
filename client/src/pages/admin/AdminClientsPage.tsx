@@ -163,7 +163,7 @@ export function AdminClientsPage() {
           {clients.map((c) => {
             const st = STATUS_BADGE[c.status];
             return (
-              <Link key={c.id} to={`/admin/clientes/${c.id}`} className="block">
+              <Link key={c.id} to={`/studio-elo-7k9m/clientes/${c.id}`} className="block">
                 <Card
                   padding="sm"
                   className="flex items-center justify-between gap-3 transition hover:border-[#3E0049] hover:shadow-[0_6px_20px_rgba(41,0,49,0.1)]"

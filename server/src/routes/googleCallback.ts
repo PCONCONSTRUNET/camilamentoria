@@ -13,13 +13,13 @@ export function createGoogleCallbackRouter(getDb: () => DbClient): Router {
     const errParam = typeof req.query.error === 'string' ? req.query.error : '';
 
     if (errParam) {
-      res.redirect(`${env.appUrl}/admin/configuracoes?google=error&reason=${encodeURIComponent(errParam)}`);
+      res.redirect(`${env.appUrl}/studio-elo-7k9m/configuracoes?google=error&reason=${encodeURIComponent(errParam)}`);
       return;
     }
 
     const verifiedState = GoogleCalendarMeetProvider.verifySignedState(state);
     if (!code || !verifiedState) {
-      res.redirect(`${env.appUrl}/admin/configuracoes?google=error&reason=invalid_state`);
+      res.redirect(`${env.appUrl}/studio-elo-7k9m/configuracoes?google=error&reason=invalid_state`);
       return;
     }
 
@@ -37,10 +37,10 @@ export function createGoogleCallbackRouter(getDb: () => DbClient): Router {
         ipAddress: req.ip,
       });
 
-      res.redirect(`${env.appUrl}/admin/configuracoes?google=connected`);
+      res.redirect(`${env.appUrl}/studio-elo-7k9m/configuracoes?google=connected`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'oauth_error';
-      res.redirect(`${env.appUrl}/admin/configuracoes?google=error&reason=${encodeURIComponent(msg)}`);
+      res.redirect(`${env.appUrl}/studio-elo-7k9m/configuracoes?google=error&reason=${encodeURIComponent(msg)}`);
     }
   });
 

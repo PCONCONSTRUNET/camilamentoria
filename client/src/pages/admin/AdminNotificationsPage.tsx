@@ -89,25 +89,25 @@ const TONE_STYLES: Record<
 function getEntityDestination(item: AdminNotificationRow): { label: string; to: string } | null {
   switch (item.entity_type) {
     case 'payment':
-      return { label: 'Abrir Financeiro', to: '/admin/financeiro' };
+      return { label: 'Abrir Financeiro', to: '/studio-elo-7k9m/financeiro' };
     case 'refund_request':
-      return { label: 'Abrir Central de Reembolsos', to: '/admin/reembolsos' };
+      return { label: 'Abrir Central de Reembolsos', to: '/studio-elo-7k9m/reembolsos' };
     case 'enrollment':
-      return { label: 'Abrir Assinaturas', to: '/admin/assinaturas' };
+      return { label: 'Abrir Assinaturas', to: '/studio-elo-7k9m/assinaturas' };
     case 'mentorship':
-      return { label: 'Abrir Agenda 1:1', to: '/admin/mentorias' };
+      return { label: 'Abrir Agenda 1:1', to: '/studio-elo-7k9m/mentorias' };
     case 'certificate':
-      return { label: 'Abrir Certificados', to: '/admin/certificados' };
+      return { label: 'Abrir Certificados', to: '/studio-elo-7k9m/certificados' };
     case 'product':
-      return { label: 'Abrir Pacotes & Cursos', to: '/admin/produtos' };
+      return { label: 'Abrir Pacotes & Cursos', to: '/studio-elo-7k9m/produtos' };
     case 'gateway':
     case 'platform_settings':
-      return { label: 'Abrir Gateways', to: '/admin/gateways' };
+      return { label: 'Abrir Gateways', to: '/studio-elo-7k9m/gateways' };
     case 'user':
     case 'client':
       return item.entity_id
-        ? { label: 'Ver Perfil do Cliente', to: `/admin/clientes/${item.entity_id}` }
-        : { label: 'Abrir Clientes', to: '/admin/clientes' };
+        ? { label: 'Ver Perfil do Cliente', to: `/studio-elo-7k9m/clientes/${item.entity_id}` }
+        : { label: 'Abrir Clientes', to: '/studio-elo-7k9m/clientes' };
     default:
       return null;
   }

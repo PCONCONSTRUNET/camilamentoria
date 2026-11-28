@@ -65,7 +65,7 @@ function RequireMemberRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <FullScreenLoader />;
   if (!user) return <Navigate to="/login" replace />;
-  if (user.role === 'admin') return <Navigate to="/admin" replace />;
+  if (user.role === 'admin') return <Navigate to="/studio-elo-7k9m" replace />;
   if (user.status !== 'active') return <Navigate to="/login" replace />;
   return <>{children}</>;
 }
@@ -73,7 +73,8 @@ function RequireMemberRoute({ children }: { children: React.ReactNode }) {
 function RequireAdminRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <FullScreenLoader />;
-  if (!user || user.role !== 'admin') return <Navigate to="/admin/login" replace />;
+  if (!user) return <Navigate to="/studio-elo-7k9m/entrar" replace />;
+  if (user.role !== 'admin') return <Navigate to="/app" replace />;
   return <>{children}</>;
 }
 
@@ -89,7 +90,7 @@ export function App() {
 
               {/* Public & Auth */}
               <Route path="/login" element={<MemberLoginPage />} />
-              <Route path="/admin/login" element={<AdminLoginPage />} />
+              <Route path="/studio-elo-7k9m/entrar" element={<AdminLoginPage />} />
               <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
               <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
               <Route path="/checkout" element={<CheckoutPage />} />
@@ -122,7 +123,7 @@ export function App() {
 
               {/* Private Admin Panel */}
               <Route
-                path="/admin"
+                path="/studio-elo-7k9m"
                 element={
                   <RequireAdminRoute>
                     <AdminLayout />

@@ -199,7 +199,7 @@ export function AdminSubscriptionsPage() {
             validades e contagem de sessões realizadas.
           </p>
         </div>
-        <Link to="/admin/clientes">
+        <Link to="/studio-elo-7k9m/clientes">
           <Button variant="secondary">
             <Plus className="h-4 w-4" />
             Nova cliente / acesso
@@ -368,7 +368,7 @@ export function AdminSubscriptionsPage() {
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     +1 Sessão realizada
                   </Button>
-                  <Link to="/admin/mentorias" className="block">
+                  <Link to="/studio-elo-7k9m/mentorias" className="block">
                     <Button size="sm" variant="secondary" fullWidth className="whitespace-nowrap text-xs">
                       <CalendarPlus className="h-3.5 w-3.5" />
                       Agendar 1:1
@@ -400,14 +400,14 @@ export function AdminSubscriptionsPage() {
                     {sub.billing_cycle === 'mensal' ? '+30 dias' : '+6 meses'}
                   </Button>
                   {sub.certificate_eligible && (
-                    <Link to="/admin/certificados" className="block">
+                    <Link to="/studio-elo-7k9m/certificados" className="block">
                       <Button size="sm" variant="gold" fullWidth className="whitespace-nowrap text-xs">
                         <Sparkles className="h-3.5 w-3.5" />
                         Certificado
                       </Button>
                     </Link>
                   )}
-                  <Link to={`/admin/clientes/${sub.user_id}`} className="block sm:ml-auto">
+                  <Link to={`/studio-elo-7k9m/clientes/${sub.user_id}`} className="block sm:ml-auto">
                     <Button size="sm" variant="ghost" fullWidth className="whitespace-nowrap text-xs">
                       Gerenciar
                     </Button>

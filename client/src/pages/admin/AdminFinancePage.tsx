@@ -370,7 +370,7 @@ export function AdminFinancePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/admin/reembolsos">
+          <Link to="/studio-elo-7k9m/reembolsos">
             <Button variant="outline">
               <RotateCcw className="h-4 w-4" />
               Central de Reembolsos
@@ -635,7 +635,7 @@ export function AdminFinancePage() {
                 Taxas, credenciais e ativação ficam na aba <strong>Gateway de Pagamento</strong>.
               </span>
               <Link
-                to="/admin/gateways"
+                to="/studio-elo-7k9m/gateways"
                 className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#3E0049] hover:underline"
               >
                 Configurar gateways
@@ -842,7 +842,7 @@ export function AdminFinancePage() {
                   <p className="text-[#665B69]">WhatsApp: {selectedPayment.client_phone}</p>
                 )}
                 <Link
-                  to={`/admin/clientes/${selectedPayment.user_id}`}
+                  to={`/studio-elo-7k9m/clientes/${selectedPayment.user_id}`}
                   onClick={() => setSelectedPayment(null)}
                   className="mt-1 inline-flex items-center gap-1 font-semibold text-[#3E0049] hover:underline"
                 >

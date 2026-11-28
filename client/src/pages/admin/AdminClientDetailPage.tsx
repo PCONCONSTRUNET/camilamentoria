@@ -331,7 +331,7 @@ export function AdminClientDetailPage() {
       {/* Compact Breadcrumb & Primary Action Row */}
       <div className="flex items-center justify-between gap-2">
         <Link
-          to="/admin/clientes"
+          to="/studio-elo-7k9m/clientes"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3E0049] hover:underline sm:text-sm"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -390,7 +390,7 @@ export function AdminClientDetailPage() {
               </Button>
             </a>
           )}
-          <Link to="/admin/certificados">
+          <Link to="/studio-elo-7k9m/certificados">
             <Button size="sm" variant="secondary" className="whitespace-nowrap text-xs">
               <Award className="h-3.5 w-3.5" />
               Certificados
@@ -767,7 +767,7 @@ export function AdminClientDetailPage() {
         <Card padding="sm" className="space-y-2.5 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold text-[#3E0049] sm:text-lg">Histórico de Pagamentos</h2>
-            <Link to="/admin/financeiro" className="text-xs font-semibold text-[#3E0049] hover:underline">
+            <Link to="/studio-elo-7k9m/financeiro" className="text-xs font-semibold text-[#3E0049] hover:underline">
               Abrir financeiro completo
             </Link>
           </div>

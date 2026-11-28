@@ -55,31 +55,31 @@ interface AdminNavItem {
   integrationKey?: 'google' | 'gateway';
 }
 
-const ADMIN_NAV_ORDER_KEY = 'cim_admin_nav_order_v1';
+const ADMIN_NAV_ORDER_KEY = 'cim_admin_nav_order_v2';
 
 const DEFAULT_ADMIN_NAV: AdminNavItem[] = [
-  { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/admin/clientes', label: 'Clientes', icon: Users, end: false },
-  { to: '/admin/assinaturas', label: 'Assinaturas', icon: Repeat, end: false },
-  { to: '/admin/mentorias', label: 'Agenda 1:1', icon: Calendar, end: false },
-  { to: '/admin/certificados', label: 'Certificados', icon: Award, end: false },
-  { to: '/admin/produtos', label: 'Pacotes & Cursos', icon: Package, end: false },
-  { to: '/admin/conteudos', label: 'Conteúdos', icon: BookOpen, end: false },
-  { to: '/admin/financeiro', label: 'Financeiro', icon: CreditCard, end: false },
-  { to: '/admin/reembolsos', label: 'Reembolsos', icon: Undo2, end: false, isRefunds: true },
-  { to: '/admin/notificacoes', label: 'Notificações', icon: Bell, end: false, isNotifications: true },
-  { to: '/admin/avisos', label: 'Avisos', icon: Megaphone, end: false },
-  { to: '/admin/auditoria', label: 'Auditoria', icon: FileCheck2, end: false },
-  { to: '/admin/configuracoes', label: 'Configurações', icon: Settings, end: false },
+  { to: '/studio-elo-7k9m', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/studio-elo-7k9m/clientes', label: 'Clientes', icon: Users, end: false },
+  { to: '/studio-elo-7k9m/assinaturas', label: 'Assinaturas', icon: Repeat, end: false },
+  { to: '/studio-elo-7k9m/mentorias', label: 'Agenda 1:1', icon: Calendar, end: false },
+  { to: '/studio-elo-7k9m/certificados', label: 'Certificados', icon: Award, end: false },
+  { to: '/studio-elo-7k9m/produtos', label: 'Pacotes & Cursos', icon: Package, end: false },
+  { to: '/studio-elo-7k9m/conteudos', label: 'Conteúdos', icon: BookOpen, end: false },
+  { to: '/studio-elo-7k9m/financeiro', label: 'Financeiro', icon: CreditCard, end: false },
+  { to: '/studio-elo-7k9m/reembolsos', label: 'Reembolsos', icon: Undo2, end: false, isRefunds: true },
+  { to: '/studio-elo-7k9m/notificacoes', label: 'Notificações', icon: Bell, end: false, isNotifications: true },
+  { to: '/studio-elo-7k9m/avisos', label: 'Avisos', icon: Megaphone, end: false },
+  { to: '/studio-elo-7k9m/auditoria', label: 'Auditoria', icon: FileCheck2, end: false },
+  { to: '/studio-elo-7k9m/configuracoes', label: 'Configurações', icon: Settings, end: false },
   {
-    to: '/admin/configuracoes?integracao=google',
+    to: '/studio-elo-7k9m/configuracoes?integracao=google',
     label: 'Google Meet',
     icon: ({ className }) => <GoogleMeetIcon size={17} className={className} />,
     end: false,
     integrationKey: 'google',
   },
   {
-    to: '/admin/gateways',
+    to: '/studio-elo-7k9m/gateways',
     label: 'Gateway de Pagamento',
     icon: Wallet,
     end: false,
@@ -105,10 +105,10 @@ function loadSavedNavOrder(): string[] {
 }
 
 const MOBILE_QUICK_NAV = [
-  { to: '/admin', label: 'Painel', icon: BarChart3, end: true },
-  { to: '/admin/clientes', label: 'Clientes', icon: Users, end: false },
-  { to: '/admin/mentorias', label: 'Agenda', icon: Calendar, end: false },
-  { to: '/admin/financeiro', label: 'Financeiro', icon: CreditCard, end: false },
+  { to: '/studio-elo-7k9m', label: 'Painel', icon: BarChart3, end: true },
+  { to: '/studio-elo-7k9m/clientes', label: 'Clientes', icon: Users, end: false },
+  { to: '/studio-elo-7k9m/mentorias', label: 'Agenda', icon: Calendar, end: false },
+  { to: '/studio-elo-7k9m/financeiro', label: 'Financeiro', icon: CreditCard, end: false },
 ];
 
 export function AdminLayout() {
@@ -204,7 +204,7 @@ export function AdminLayout() {
 
   async function handleLogout() {
     await logout();
-    navigate('/admin/login');
+    navigate('/studio-elo-7k9m/entrar');
   }
 
   return (
@@ -212,7 +212,7 @@ export function AdminLayout() {
       {/* Desktop Admin Sidebar */}
       <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#D4C4D8] lg:bg-white lg:px-4 lg:py-5">
         <div className="mb-4 flex items-center justify-between px-2">
-          <Link to="/admin">
+          <Link to="/studio-elo-7k9m">
             <BrandLogo variant="transparent" size="sm" />
           </Link>
           <span className="rounded-full bg-[#FBF4E3] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#9A6306]">
@@ -414,7 +414,7 @@ export function AdminLayout() {
               aria-hidden="true"
               className="uv-ray-beam pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-[#C084FC]/50 to-transparent blur-[2px]"
             />
-            <Link to="/admin" className="relative z-10 flex items-center gap-2">
+            <Link to="/studio-elo-7k9m" className="relative z-10 flex items-center gap-2">
               <BrandLogo variant="transparent" size="sm" />
               <span className="rounded-full bg-[#FBF4E3]/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#9A6306]">
                 Admin
@@ -422,7 +422,7 @@ export function AdminLayout() {
             </Link>
             <div className="relative z-10 flex items-center gap-1.5">
               <Link
-                to="/admin/notificacoes"
+                to="/studio-elo-7k9m/notificacoes"
                 aria-label="Notificações"
                 className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/55 text-[#3E0049] backdrop-blur-sm transition hover:bg-white/80"
               >

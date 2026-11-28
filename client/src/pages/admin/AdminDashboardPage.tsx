@@ -264,31 +264,31 @@ export function AdminDashboardPage() {
           </p>
         </div>
         <div className="no-scrollbar -mx-3.5 flex gap-2 overflow-x-auto px-3.5 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
-          <Link to="/admin/clientes" className="shrink-0">
+          <Link to="/studio-elo-7k9m/clientes" className="shrink-0">
             <Button size="sm" variant="secondary" className="whitespace-nowrap">
               <Users className="h-3.5 w-3.5" />
               Clientes
             </Button>
           </Link>
-          <Link to="/admin/assinaturas" className="shrink-0">
+          <Link to="/studio-elo-7k9m/assinaturas" className="shrink-0">
             <Button size="sm" variant="outline" className="whitespace-nowrap">
               <Repeat className="h-3.5 w-3.5" />
               Assinaturas
             </Button>
           </Link>
-          <Link to="/admin/conteudos" className="shrink-0">
+          <Link to="/studio-elo-7k9m/conteudos" className="shrink-0">
             <Button size="sm" variant="outline" className="whitespace-nowrap">
               <BookOpen className="h-3.5 w-3.5" />
               Conteúdos
             </Button>
           </Link>
-          <Link to="/admin/certificados" className="shrink-0">
+          <Link to="/studio-elo-7k9m/certificados" className="shrink-0">
             <Button size="sm" variant="outline" className="whitespace-nowrap">
               <Award className="h-3.5 w-3.5" />
               Certificados
             </Button>
           </Link>
-          <Link to="/admin/mentorias" className="shrink-0">
+          <Link to="/studio-elo-7k9m/mentorias" className="shrink-0">
             <Button size="sm" variant="primary" className="whitespace-nowrap">
               Agenda 1:1
             </Button>
@@ -304,32 +304,32 @@ export function AdminDashboardPage() {
             {
               done: cl.hasPaymentGatewayConfigured,
               label: 'Configurar Mercado Pago (Pix e Cartão)',
-              to: '/admin/gateways',
+              to: '/studio-elo-7k9m/gateways',
             },
             {
               done: cl.hasActiveProducts,
               label: 'Cadastrar pacotes / planos na Landing Page',
-              to: '/admin/produtos',
+              to: '/studio-elo-7k9m/produtos',
             },
             {
               done: cl.hasContactConfigured,
               label: 'Preencher WhatsApp e e-mail de atendimento',
-              to: '/admin/configuracoes',
+              to: '/studio-elo-7k9m/configuracoes',
             },
             {
               done: cl.hasChangedDefaultPassword,
               label: 'Atualizar senha inicial da administradora',
-              to: '/admin/configuracoes?tab=seguranca',
+              to: '/studio-elo-7k9m/configuracoes?tab=seguranca',
             },
             {
               done: cl.hasIntroVideo,
               label: 'Adicionar vídeo de apresentação na Home',
-              to: '/admin/configuracoes?tab=video',
+              to: '/studio-elo-7k9m/configuracoes?tab=video',
             },
             {
               done: cl.hasGoogleConnected,
               label: 'Conectar Google Calendar & Meet (opcional)',
-              to: '/admin/configuracoes?integracao=google',
+              to: '/studio-elo-7k9m/configuracoes?integracao=google',
             },
           ];
           const doneCount = items.filter((i) => i.done).length;
@@ -662,7 +662,7 @@ export function AdminDashboardPage() {
                 Sessões & Meta Certificado (6/6)
               </h2>
             </div>
-            <Link to="/admin/assinaturas" className="text-xs font-semibold text-[#3E0049] hover:underline">
+            <Link to="/studio-elo-7k9m/assinaturas" className="text-xs font-semibold text-[#3E0049] hover:underline">
               Gerenciar →
             </Link>
           </div>
@@ -760,7 +760,7 @@ export function AdminDashboardPage() {
                 Meios de Pagamento
               </h2>
             </div>
-            <Link to="/admin/financeiro" className="text-xs font-semibold text-[#3E0049] hover:underline">
+            <Link to="/studio-elo-7k9m/financeiro" className="text-xs font-semibold text-[#3E0049] hover:underline">
               Ver financeiro →
             </Link>
           </div>
@@ -823,7 +823,7 @@ export function AdminDashboardPage() {
             Próximas Mentorias Individuais
           </h2>
           <Link
-            to="/admin/mentorias"
+            to="/studio-elo-7k9m/mentorias"
             className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#3E0049] hover:underline"
           >
             Ver agenda →

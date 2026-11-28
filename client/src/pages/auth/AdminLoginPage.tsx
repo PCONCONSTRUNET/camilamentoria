@@ -18,7 +18,7 @@ export function AdminLoginPage() {
   const [error, setError] = useState('');
 
   if (!loading && user?.role === 'admin') {
-    return <Navigate to="/admin" replace />;
+    return <Navigate to="/studio-elo-7k9m" replace />;
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -27,7 +27,7 @@ export function AdminLoginPage() {
     setSubmitting(true);
     try {
       await login(email.trim(), password, 'admin');
-      navigate('/admin', { replace: true });
+      navigate('/studio-elo-7k9m', { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);

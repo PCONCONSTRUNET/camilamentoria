@@ -24,7 +24,7 @@ export function CookieConsentBanner() {
 
   // Keep private authenticated areas and the dedicated /cookies tab unobstructed
   const isHiddenRoute =
-    pathname.startsWith('/app') || pathname.startsWith('/admin') || pathname === '/cookies';
+    pathname.startsWith('/app') || pathname.startsWith('/studio-elo-7k9m') || pathname === '/cookies';
 
   if (isHiddenRoute || !bannerVisible) {
     return null;

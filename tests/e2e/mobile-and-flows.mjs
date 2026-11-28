@@ -67,7 +67,7 @@ async function run() {
       const seal = document.querySelector('img[alt="Selo Garantia 7 Dias"]');
       const wpp = document.querySelector('img[alt="WhatsApp"]');
       const hasAdminLink = Boolean(
-        document.querySelector('a[href="/admin"], a[href="/admin/login"]'),
+        document.querySelector('a[href="/admin"], a[href="/admin/login"], a[href="/studio-elo-7k9m"], a[href="/studio-elo-7k9m/entrar"]'),
       );
       return Boolean(
         seal && seal.complete && seal.naturalWidth > 0 &&
@@ -235,12 +235,18 @@ async function run() {
       isMobile: true,
     });
     const aPage = await adminCtx.newPage();
+    // Verify old /admin & /admin/login routes no longer exist (redirect cleanly to '/')
+    await aPage.goto(`${baseUrl}/admin`, { waitUntil: 'networkidle' });
+    assert.equal(new URL(aPage.url()).pathname, '/');
     await aPage.goto(`${baseUrl}/admin/login`, { waitUntil: 'networkidle' });
+    assert.equal(new URL(aPage.url()).pathname, '/');
+
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/entrar`, { waitUntil: 'networkidle' });
     await assertNoHorizontalOverflow(aPage, 'Admin Login 390px');
     await aPage.fill('input[name="email"]', env.adminEmail);
     await aPage.fill('input[name="password"]', env.adminInitialPassword);
     await aPage.click('button[type="submit"]');
-    await aPage.waitForURL('**/admin');
+    await aPage.waitForURL('**/studio-elo-7k9m');
     await aPage.waitForSelector('text=Visão Geral');
     await aPage.waitForSelector('text=Evolução de Faturamento');
     await aPage.waitForSelector('text=Receita por Plano');
@@ -254,7 +260,7 @@ async function run() {
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '04b-desktop-admin-dashboard-charts.png') });
 
     // Create, edit & delete packages/courses (with sessions + Anual without sessions)
-    await aPage.goto(`${baseUrl}/admin/produtos`, { waitUntil: 'networkidle' });
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/produtos`, { waitUntil: 'networkidle' });
     await aPage.getByRole('button', { name: /Criar pacote \/ plano/i }).click();
     await aPage.locator('form input').first().fill('Mentoria Executiva Mensal');
     await aPage.getByRole('button', { name: /^Mensal$/i }).click();
@@ -298,13 +304,13 @@ async function run() {
     await aPage.waitForSelector('text=Seus Dados de Acesso');
 
     // Delete the edited Anual package cleanly from Admin
-    await aPage.goto(`${baseUrl}/admin/produtos`, { waitUntil: 'networkidle' });
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/produtos`, { waitUntil: 'networkidle' });
     const editCard = aPage.locator('div', { hasText: 'Formação Anual Editada' }).filter({ has: aPage.getByRole('button', { name: /^Excluir$/i }) }).last();
     await editCard.getByRole('button', { name: /^Excluir$/i }).click();
     await aPage.getByRole('button', { name: /Confirmar exclusão/i }).click();
     await aPage.waitForSelector('text=Pacote excluído definitivamente.');
 
-    await aPage.goto(`${baseUrl}/admin/mentorias`, { waitUntil: 'networkidle' });
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/mentorias`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Recorrentes');
     await aPage.getByRole('button', { name: /^Agendar mentoria$/i }).click();
     await aPage.locator('[role="dialog"] button:has-text("WhatsApp")').click();
@@ -322,8 +328,8 @@ async function run() {
     await aPage.waitForSelector('text=Anúncio da sessão enviado');
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '05-desktop-admin-mentorships.png') });
 
-    // Subscriptions & Session Accounting Flow (/admin/assinaturas) + Active Subscription Receipt
-    await aPage.goto(`${baseUrl}/admin/assinaturas`, { waitUntil: 'networkidle' });
+    // Subscriptions & Session Accounting Flow (/studio-elo-7k9m/assinaturas) + Active Subscription Receipt
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/assinaturas`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Assinaturas & Controle de Sessões');
     await aPage.waitForSelector('text=Mariana Costa');
     await aPage.getByRole('button', { name: /\+1 Sessão realizada/i }).first().click();
@@ -333,14 +339,14 @@ async function run() {
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '11-desktop-admin-subscriptions.png') });
 
-    // Dedicated Gateways Tab (/admin/gateways) — Mercado Pago only
-    await aPage.goto(`${baseUrl}/admin/gateways`, { waitUntil: 'networkidle' });
+    // Dedicated Gateways Tab (/studio-elo-7k9m/gateways) — Mercado Pago only
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/gateways`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Gateway de Pagamento');
     await aPage.waitForSelector('text=Modo de cobrança no Checkout Público');
     await aPage.getByText('/api/webhooks/mercadopago').first().waitFor();
 
-    // Admin Notifications Tab (/admin/notificacoes)
-    await aPage.goto(`${baseUrl}/admin/notificacoes`, { waitUntil: 'networkidle' });
+    // Admin Notifications Tab (/studio-elo-7k9m/notificacoes)
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/notificacoes`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Notificações do Sistema');
     await aPage.locator('[role="button"]:has-text("Ver detalhes")').first().click();
     await aPage.waitForSelector('text=Detalhes da Notificação');
@@ -348,15 +354,15 @@ async function run() {
     await aPage.getByRole('button', { name: /Marcar todas como lidas/i }).click();
     await aPage.waitForSelector('text=Todas as notificações marcadas como lidas.');
 
-    // Admin Audit Logs Detail + PDF Proof Modal (/admin/auditoria)
-    await aPage.goto(`${baseUrl}/admin/auditoria`, { waitUntil: 'networkidle' });
+    // Admin Audit Logs Detail + PDF Proof Modal (/studio-elo-7k9m/auditoria)
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/auditoria`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Registro de Auditoria');
     await aPage.locator('button:has-text("Ver detalhes / Gerar PDF")').first().click();
     await aPage.waitForSelector('text=Comprovante de Auditoria');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
 
     // Financial Dashboard ("Hoje" period pill + Payment Receipt)
-    await aPage.goto(`${baseUrl}/admin/financeiro`, { waitUntil: 'networkidle' });
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/financeiro`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Dashboard Financeiro');
     await aPage.getByRole('button', { name: /^Hoje$/i }).click();
     await aPage.waitForSelector('text=Evolução por Mês');
@@ -371,8 +377,8 @@ async function run() {
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').last().click();
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '09-desktop-finance-modal.png') });
 
-    // Certificate Generator Flow (/admin/certificados) + Search by CPF/name/phone/email
-    await aPage.goto(`${baseUrl}/admin/certificados`, { waitUntil: 'networkidle' });
+    // Certificate Generator Flow (/studio-elo-7k9m/certificados) + Search by CPF/name/phone/email
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/certificados`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('h1:has-text("Certificados")');
     await aPage.getByRole('button', { name: /^Emitir certificado$/i }).first().click();
     await aPage
