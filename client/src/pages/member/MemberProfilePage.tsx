@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   Award,
   BellRing,
   Camera,
@@ -10,12 +11,14 @@ import {
   Eye,
   LogOut,
   Package,
+  RotateCcw,
   Shield,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { Input } from '../../components/ui/Input';
+import { Input, Textarea } from '../../components/ui/Input';
+import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
 import { CertificatePreviewModal } from '../../components/certificates/CertificatePreviewModal';
 import {
@@ -34,6 +37,37 @@ import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 
+interface RefundRequestInfo {
+  id: string;
+  payment_id: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  admin_notes: string;
+  purchase_date_at: string;
+  eligible_until: string;
+  requested_at: string;
+  reviewed_at: string | null;
+}
+
+interface PaymentWithRefund {
+  id: string;
+  product_name: string;
+  amount_cents: number;
+  gateway: string;
+  payment_method: string;
+  status: string;
+  paid_at: string | null;
+  created_at: string;
+  refundWindow: {
+    purchaseDateAt: string;
+    eligibleUntil: string;
+    within7Days: boolean;
+    daysSincePurchase: number;
+    daysRemaining: number;
+  };
+  refundRequest: RefundRequestInfo | null;
+}
+
 interface ProfileData {
   user: {
     id: string;
@@ -46,19 +80,12 @@ interface ProfileData {
   enrollments: Array<{
     id: string;
     product_name: string;
+    payment_id: string | null;
     status: string;
     expires_at: string | null;
     granted_at: string;
   }>;
-  payments: Array<{
-    id: string;
-    product_name: string;
-    amount_cents: number;
-    gateway: string;
-    payment_method: string;
-    status: string;
-    created_at: string;
-  }>;
+  payments: PaymentWithRefund[];
   sessionsProgress?: {
     completed: number;
     scheduled: number;
@@ -76,12 +103,24 @@ interface ProfileData {
   }>;
 }
 
-const PAY_STATUS_LABEL: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
+const PAY_STATUS_LABEL: Record<
+  string,
+  { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }
+> = {
   approved: { label: 'Aprovado', tone: 'success' },
   pending: { label: 'Pendente', tone: 'warning' },
   refused: { label: 'Recusado', tone: 'danger' },
   refunded: { label: 'Reembolsado', tone: 'neutral' },
   canceled: { label: 'Cancelado', tone: 'neutral' },
+};
+
+const REFUND_STATUS_LABEL: Record<
+  RefundRequestInfo['status'],
+  { label: string; tone: 'warning' | 'success' | 'danger' }
+> = {
+  pending: { label: 'Reembolso em análise', tone: 'warning' },
+  approved: { label: 'Reembolso aprovado', tone: 'success' },
+  rejected: { label: 'Reembolso recusado', tone: 'danger' },
 };
 
 export function MemberProfilePage() {
@@ -100,17 +139,25 @@ export function MemberProfilePage() {
   const [changingPass, setChangingPass] = useState(false);
   const [previewCert, setPreviewCert] = useState<CertificateRenderInput | null>(null);
 
+  // Subtle detail/refund modal state
+  const [selectedPayment, setSelectedPayment] = useState<PaymentWithRefund | null>(null);
+  const [refundReason, setRefundReason] = useState('');
+  const [submittingRefund, setSubmittingRefund] = useState(false);
+
   const [pushSupported] = useState(
     () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window,
   );
   const [pushActive, setPushActive] = useState(false);
 
+  async function loadProfile() {
+    const res = await apiFetch<ProfileData>('/api/member/profile');
+    setProfile(res);
+    setFullName(res.user.fullName);
+    setPhone(formatPhoneBrMask(res.user.phone ?? ''));
+  }
+
   useEffect(() => {
-    apiFetch<ProfileData>('/api/member/profile').then((res) => {
-      setProfile(res);
-      setFullName(res.user.fullName);
-      setPhone(formatPhoneBrMask(res.user.phone ?? ''));
-    });
+    void loadProfile();
   }, []);
 
   useEffect(() => {
@@ -204,6 +251,32 @@ export function MemberProfilePage() {
     }
   }
 
+  async function handleSubmitRefund(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedPayment) return;
+    setSubmittingRefund(true);
+    try {
+      await apiFetch('/api/member/refund-requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentId: selectedPayment.id,
+          reason: refundReason,
+        }),
+      });
+      showToast('Solicitação de reembolso enviada para nossa central de análise.', 'success');
+      setSelectedPayment(null);
+      setRefundReason('');
+      await loadProfile();
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Não foi possível enviar o pedido de reembolso.',
+        'error',
+      );
+    } finally {
+      setSubmittingRefund(false);
+    }
+  }
+
   async function handleLogout() {
     await logout();
     navigate('/login');
@@ -212,6 +285,8 @@ export function MemberProfilePage() {
   if (!profile) {
     return <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />;
   }
+
+  const paymentById = new Map(profile.payments.map((p) => [p.id, p]));
 
   return (
     <div className="space-y-5 animate-fade-slide">
@@ -309,7 +384,7 @@ export function MemberProfilePage() {
                 }}
               />
             </div>
-            <p className="text-xs leading-relaxed text-[#433946]">
+            <p className="text-xs text-[#594E5C]">
               {profile.sessionsProgress.eligible
                 ? 'Você completou as 6 sessões individuais da Mentoria ELO!'
                 : `Ao concluir ${profile.sessionsProgress.requiredForCertificate} sessões individuais realizadas, seu certificado oficial ficará disponível para emissão pela Camila.`}
@@ -384,30 +459,52 @@ export function MemberProfilePage() {
           <p className="text-sm text-[#665B69]">Nenhum produto ativo no momento.</p>
         ) : (
           <div className="space-y-2.5">
-            {profile.enrollments.map((en) => (
-              <div
-                key={en.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-[#1F1722]">{en.product_name}</p>
-                  <p className="text-xs text-[#665B69]">
-                    Prazo de acesso:{' '}
-                    {en.expires_at
-                      ? `até ${formatDateTimeSp(en.expires_at).date}`
-                      : 'Acesso contínuo'}
-                  </p>
+            {profile.enrollments.map((en) => {
+              const linkedPayment = en.payment_id ? paymentById.get(en.payment_id) : undefined;
+              return (
+                <div
+                  key={en.id}
+                  onClick={() => {
+                    if (linkedPayment) {
+                      setRefundReason('');
+                      setSelectedPayment(linkedPayment);
+                    }
+                  }}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5 ${
+                    linkedPayment ? 'cursor-pointer transition hover:border-[#D4C4D8]' : ''
+                  }`}
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-[#1F1722]">{en.product_name}</p>
+                    <p className="text-xs text-[#665B69]">
+                      Prazo de acesso:{' '}
+                      {en.expires_at
+                        ? `até ${formatDateTimeSp(en.expires_at).date}`
+                        : 'Acesso contínuo'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={en.status === 'active' ? 'success' : 'neutral'}>
+                      {en.status === 'active'
+                        ? 'Ativo'
+                        : en.status === 'revoked'
+                          ? 'Revogado'
+                          : en.status}
+                    </Badge>
+                    {linkedPayment && (
+                      <span className="text-[11px] font-medium text-[#7B7080] underline">
+                        Detalhes
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <Badge tone={en.status === 'active' ? 'success' : 'neutral'}>
-                  {en.status === 'active' ? 'Ativo' : en.status}
-                </Badge>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>
 
-      {/* Payment History */}
+      {/* Payment History (with discreet detail/refund trigger) */}
       <Card className="space-y-3">
         <div className="flex items-center gap-2">
           <CreditCard className="h-5 w-5 text-[#3E0049]" />
@@ -420,11 +517,25 @@ export function MemberProfilePage() {
         ) : (
           <div className="space-y-2.5">
             {profile.payments.map((pay) => {
-              const st = PAY_STATUS_LABEL[pay.status] ?? { label: pay.status, tone: 'neutral' as const };
+              const st = PAY_STATUS_LABEL[pay.status] ?? {
+                label: pay.status,
+                tone: 'neutral' as const,
+              };
+              const rr = pay.refundRequest;
               return (
                 <div
                   key={pay.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[#EFEAE4] p-3.5"
+                  onClick={() => {
+                    if (pay.status === 'approved' || pay.status === 'refunded' || rr) {
+                      setRefundReason('');
+                      setSelectedPayment(pay);
+                    }
+                  }}
+                  className={`flex items-center justify-between gap-3 rounded-xl border border-[#EFEAE4] p-3.5 ${
+                    pay.status === 'approved' || pay.status === 'refunded' || rr
+                      ? 'cursor-pointer transition hover:border-[#D4C4D8] hover:bg-[#FCF9FD]'
+                      : ''
+                  }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#EFEAE4] bg-[#FAF8F5]">
@@ -442,13 +553,27 @@ export function MemberProfilePage() {
                             ? 'Cartão'
                             : 'Manual'}
                       </p>
+                      {rr && (
+                        <div className="mt-1">
+                          <Badge tone={REFUND_STATUS_LABEL[rr.status].tone}>
+                            {REFUND_STATUS_LABEL[rr.status].label}
+                          </Badge>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0 space-y-1">
                     <p className="text-sm font-bold text-[#3E0049]">
                       {formatCurrencyBrl(pay.amount_cents)}
                     </p>
                     <Badge tone={st.tone}>{st.label}</Badge>
+                    {(pay.status === 'approved' || rr) && (
+                      <div>
+                        <span className="text-[11px] font-medium text-[#7B7080] underline">
+                          Ver detalhes
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -531,6 +656,115 @@ export function MemberProfilePage() {
         onClose={() => setPreviewCert(null)}
         certificate={previewCert}
       />
+
+      {/* Transaction Detail & Discreet 7-Day Legal Refund Sheet */}
+      <BottomSheet
+        open={Boolean(selectedPayment)}
+        onClose={() => setSelectedPayment(null)}
+        title="Detalhes da Compra"
+        subtitle={
+          selectedPayment
+            ? `${selectedPayment.product_name} • ${formatCurrencyBrl(selectedPayment.amount_cents)}`
+            : undefined
+        }
+      >
+        {selectedPayment && (
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">Data da compra:</span>
+                <span className="font-semibold text-[#1F1722]">
+                  {formatDateTimeSp(selectedPayment.refundWindow.purchaseDateAt).full}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">Status do pagamento:</span>
+                <span className="font-semibold text-[#3E0049]">
+                  {PAY_STATUS_LABEL[selectedPayment.status]?.label ?? selectedPayment.status}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">Garantia legal (7 dias):</span>
+                <span className="font-semibold text-[#1F1722]">
+                  até {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}
+                </span>
+              </div>
+            </div>
+
+            {selectedPayment.refundRequest ? (
+              <div className="space-y-2 rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold text-[#3E0049]">Solicitação de Reembolso</p>
+                  <Badge tone={REFUND_STATUS_LABEL[selectedPayment.refundRequest.status].tone}>
+                    {REFUND_STATUS_LABEL[selectedPayment.refundRequest.status].label}
+                  </Badge>
+                </div>
+                <p className="text-xs text-[#433946]">
+                  <strong>Seu motivo:</strong> {selectedPayment.refundRequest.reason}
+                </p>
+                {selectedPayment.refundRequest.admin_notes && (
+                  <p className="rounded-xl bg-white p-2.5 text-xs text-[#1F1722]">
+                    <strong>Resposta da administração:</strong>{' '}
+                    {selectedPayment.refundRequest.admin_notes}
+                  </p>
+                )}
+              </div>
+            ) : selectedPayment.status === 'refunded' ? (
+              <div className="rounded-2xl border border-[#C5E4D3] bg-[#F4FBF7] p-3.5 text-xs text-[#17553B]">
+                Esta compra já foi reembolsada.
+              </div>
+            ) : !selectedPayment.refundWindow.within7Days ? (
+              <div className="space-y-2 rounded-2xl border border-[#F2CAD0] bg-[#FDF0F2] p-4 text-xs leading-relaxed text-[#942435]">
+                <p className="flex items-center gap-1.5 font-bold">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Prazo de reembolso expirado (passaram-se mais de 7 dias da compra)
+                </p>
+                <p>
+                  Conforme o Art. 49 do Código de Defesa do Consumidor e nossa{' '}
+                  <Link to="/reembolso" className="underline font-semibold">
+                    Política de Reembolso
+                  </Link>
+                  , a solicitação de reembolso é permitida exclusivamente dentro de{' '}
+                  <strong>7 dias corridos após a compra</strong> (encerrado em{' '}
+                  {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}). Após este
+                  prazo não há direito ao reembolso.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitRefund} className="space-y-3 border-t border-[#EFEAE4] pt-3">
+                <div className="rounded-xl border border-[#E5C97B] bg-[#FFFDF8] p-3 text-xs text-[#7A5106]">
+                  Você está dentro do prazo legal de 7 dias (restam{' '}
+                  <strong>{selectedPayment.refundWindow.daysRemaining} dia(s)</strong>, até{' '}
+                  {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}).
+                </div>
+
+                <Textarea
+                  label="Motivo da solicitação de reembolso"
+                  rows={3}
+                  placeholder="Explique brevemente o motivo do seu pedido..."
+                  value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)}
+                  required
+                />
+
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setSelectedPayment(null)}
+                  >
+                    Fechar
+                  </Button>
+                  <Button type="submit" variant="danger" loading={submittingRefund}>
+                    <RotateCcw className="h-4 w-4" />
+                    Solicitar reembolso
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </BottomSheet>
     </div>
   );
 }

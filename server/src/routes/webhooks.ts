@@ -1,12 +1,13 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
 import { createSession, setSessionCookie } from '../middleware/auth.js';
 import {
   applyPaymentStatusTransition,
   getGatewayAdapter,
 } from '../services/payments/PaymentService.js';
+import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
 import type { GatewayName } from '../services/payments/PaymentGateway.js';
 
 type RawBodyRequest = Request & { rawBody?: Buffer };
@@ -17,99 +18,135 @@ const devConfirmSchema = z.object({
   status: z.enum(['approved', 'refused', 'refunded', 'canceled']).default('approved'),
 });
 
-export function createWebhooksRouter(getDb: () => DatabaseSync): Router {
+export function createWebhooksRouter(getDb: () => DbClient): Router {
   const router = Router();
 
-  // Development-only webhook simulator for end-to-end validation without live gateway secrets
-  router.post('/dev-confirm', (req, res) => {
-    if (env.isProd) {
-      res.status(404).json({ error: 'Not found' });
-      return;
-    }
-
-    const parsed = devConfirmSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Payload inválido.' });
-      return;
-    }
-
-    const db = getDb();
-    const result = applyPaymentStatusTransition({
-      db,
-      paymentId: parsed.data.paymentId,
-      provider: 'dev_sandbox',
-      eventId: parsed.data.eventId ?? `dev-${parsed.data.paymentId}-${parsed.data.status}`,
-      eventType: `dev.${parsed.data.status}`,
-      rawPayload: JSON.stringify(parsed.data),
-      targetStatus: parsed.data.status,
-      actorRole: 'dev_webhook',
-      ipAddress: req.ip,
-    });
-
-    if (!result.ok) {
-      res.status(404).json({ error: 'Pagamento não encontrado.' });
-      return;
-    }
-
-    if (parsed.data.status === 'approved' && (!req.user || req.user.role === 'admin')) {
-      const paymentRow = db
-        .prepare('SELECT user_id FROM payments WHERE id = ? LIMIT 1')
-        .get(parsed.data.paymentId) as { user_id: string } | undefined;
-      if (paymentRow) {
-        const session = createSession(db, paymentRow.user_id, req);
-        setSessionCookie(res, session.rawToken, session.expiresAt);
+  router.post('/dev-confirm', async (req, res, next) => {
+    try {
+      if (env.isProd) {
+        res.status(404).json({ error: 'Not found' });
+        return;
       }
-    }
 
-    res.json({
-      ok: true,
-      deduplicated: result.deduplicated,
-      enrollmentCreated: result.enrollmentCreated,
-    });
+      const parsed = devConfirmSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Payload inválido.' });
+        return;
+      }
+
+      const db = getDb();
+      const result = await applyPaymentStatusTransition({
+        db,
+        paymentId: parsed.data.paymentId,
+        provider: 'dev_sandbox',
+        eventId: parsed.data.eventId ?? `dev-${parsed.data.paymentId}-${parsed.data.status}`,
+        eventType: `dev.${parsed.data.status}`,
+        rawPayload: JSON.stringify(parsed.data),
+        targetStatus: parsed.data.status,
+        actorRole: 'dev_webhook',
+        ipAddress: req.ip,
+      });
+
+      if (!result.ok) {
+        res.status(404).json({ error: 'Pagamento não encontrado.' });
+        return;
+      }
+
+      if (parsed.data.status === 'approved' && (!req.user || req.user.role === 'admin')) {
+        const paymentRow = await db.get<{ user_id: string }>(
+          'SELECT user_id FROM payments WHERE id = ? LIMIT 1',
+          parsed.data.paymentId,
+        );
+        if (paymentRow) {
+          const session = await createSession(db, paymentRow.user_id, req);
+          setSessionCookie(res, session.rawToken, session.expiresAt);
+        }
+      }
+
+      res.json({
+        ok: true,
+        deduplicated: result.deduplicated,
+        enrollmentCreated: result.enrollmentCreated,
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.post('/:provider', (req: RawBodyRequest, res) => {
-    const providerParam = req.params.provider as GatewayName;
-    if (!['efi', 'mercadopago', 'stripe'].includes(providerParam)) {
-      res.status(404).json({ error: 'Provedor de pagamento desconhecido.' });
-      return;
-    }
+  router.post('/:provider', async (req: RawBodyRequest, res, next) => {
+    try {
+      const providerParam = req.params.provider as GatewayName;
+      if (!['efi', 'mercadopago', 'stripe'].includes(providerParam)) {
+        res.status(404).json({ error: 'Provedor de pagamento desconhecido.' });
+        return;
+      }
 
-    const adapter = getGatewayAdapter(providerParam);
-    const rawBody = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
+      const adapter = getGatewayAdapter(providerParam);
+      const rawBody = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
 
-    const verification = adapter.verifyWebhook({
-      headers: req.headers,
-      rawBody,
-      parsedBody: req.body,
-    });
-
-    if (!verification.verified) {
-      res.status(401).json({
-        error: verification.reason ?? 'Assinatura de webhook inválida ou não autorizada.',
+      const verification = adapter.verifyWebhook({
+        headers: req.headers,
+        query: req.query,
+        rawBody,
+        parsedBody: req.body,
       });
-      return;
+
+      if (!verification.verified) {
+        res.status(401).json({
+          error: verification.reason ?? 'Assinatura de webhook inválida ou não autorizada.',
+        });
+        return;
+      }
+
+      let resolvedPaymentId: string | undefined;
+      let resolvedTargetStatus = verification.targetStatus;
+      let resolvedProviderPaymentId = verification.providerPaymentId;
+
+      const bodyWithStatus = req.body as { data?: { status?: string }; type?: string; action?: string };
+      const isMercadoPagoPaymentNotice =
+        providerParam === 'mercadopago' &&
+        !bodyWithStatus?.data?.status &&
+        (bodyWithStatus?.type === 'payment' ||
+          String(bodyWithStatus?.action ?? '').startsWith('payment.') ||
+          verification.providerPaymentId.length > 0);
+
+      if (isMercadoPagoPaymentNotice && env.mercadoPagoAccessToken) {
+        const mpAdapter = adapter as MercadoPagoAdapter;
+        const details = await mpAdapter
+          .fetchPaymentDetails(verification.providerPaymentId)
+          .catch(() => null);
+        if (details) {
+          resolvedTargetStatus = details.status;
+          resolvedProviderPaymentId = details.providerPaymentId;
+          if (details.externalReference) {
+            resolvedPaymentId = details.externalReference;
+          }
+        }
+      }
+
+      const db = getDb();
+      const result = await applyPaymentStatusTransition({
+        db,
+        paymentId: resolvedPaymentId,
+        provider: providerParam,
+        providerPaymentId: resolvedProviderPaymentId,
+        eventId: `${verification.eventId}:${resolvedTargetStatus}`,
+        eventType: verification.eventType,
+        rawPayload: rawBody.toString('utf8'),
+        targetStatus: resolvedTargetStatus,
+        actorRole: `webhook:${providerParam}`,
+        ipAddress: req.ip,
+      });
+
+      res.status(200).json({
+        received: true,
+        matchedPayment: result.ok,
+        deduplicated: result.deduplicated,
+        enrollmentCreated: result.enrollmentCreated,
+      });
+    } catch (err) {
+      next(err);
     }
-
-    const db = getDb();
-    const result = applyPaymentStatusTransition({
-      db,
-      provider: providerParam,
-      providerPaymentId: verification.providerPaymentId,
-      eventId: verification.eventId,
-      eventType: verification.eventType,
-      rawPayload: rawBody.toString('utf8'),
-      targetStatus: verification.targetStatus,
-      actorRole: `webhook:${providerParam}`,
-      ipAddress: req.ip,
-    });
-
-    res.status(200).json({
-      received: true,
-      matchedPayment: result.ok,
-      deduplicated: result.deduplicated,
-      enrollmentCreated: result.enrollmentCreated,
-    });
   });
 
   return router;

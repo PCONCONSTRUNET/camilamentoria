@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Edit2,
+  ListFilter,
   Megaphone,
   MessageCircle,
   Plus,
@@ -22,6 +23,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ChannelBrandIcon, GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import { ClientSearchPicker } from '../../components/admin/ClientSearchPicker';
 import {
   apiFetch,
@@ -112,10 +114,13 @@ export function AdminMentorshipsPage() {
 
   // Calendar & Filters
   const todaySp = useMemo(() => getTodaySpYmd(), []);
+  const [agendaView, setAgendaView] = useState<'calendar' | 'list'>('calendar');
   const [viewYear, setViewYear] = useState(() => Number(todaySp.slice(0, 4)));
   const [viewMonth, setViewMonth] = useState(() => Number(todaySp.slice(5, 7)) - 1); // 0-indexed
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'scheduled' | 'completed' | 'canceled'>('all');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'meet' | 'whatsapp'>('all');
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'next7' | 'month'>('all');
   const [cycleFilter, setCycleFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
 
@@ -126,7 +131,7 @@ export function AdminMentorshipsPage() {
   const [title, setTitle] = useState('Mentoria Individual Integrativa');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('14:00');
-  const [durationMinutes, setDurationMinutes] = useState(60);
+  const [durationMinutes, setDurationMinutes] = useState(120);
   const [notes, setNotes] = useState('');
   const [manualMeetUrl, setManualMeetUrl] = useState('');
   const [status, setStatus] = useState<'scheduled' | 'completed' | 'canceled'>('scheduled');
@@ -168,7 +173,7 @@ export function AdminMentorshipsPage() {
     setTitle('Mentoria Individual Integrativa');
     setDate(presetDate || selectedDate || todaySp);
     setTime('14:00');
-    setDurationMinutes(60);
+    setDurationMinutes(120);
     setNotes('');
     setManualMeetUrl('');
     setStatus('scheduled');
@@ -277,7 +282,7 @@ export function AdminMentorshipsPage() {
           userId: recordUserId,
           title: recordTitle,
           notes: recordNotes,
-          durationMinutes: 60,
+          durationMinutes: 120,
         }),
       });
       setRecordOpen(false);
@@ -320,11 +325,23 @@ export function AdminMentorshipsPage() {
     return map;
   }, [list]);
 
-  // Filtered list + grouped by day
+  // Calendar View list (filtered only by selected calendar day)
+  const calendarList = useMemo(() => {
+    if (!selectedDate) return list;
+    return list.filter((m) => toSpInputDateAndTime(m.starts_at).date === selectedDate);
+  }, [list, selectedDate]);
+
+  // Dedicated Filtered Appointments View list
   const filteredList = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const nowMs = Date.now();
+    const weekMs = nowMs + 7 * 86_400_000;
+    const monthPrefix = todaySp.slice(0, 7);
+
     return list.filter((m) => {
       if (statusFilter !== 'all' && m.status !== statusFilter) return false;
+      const ch = m.meeting_channel === 'whatsapp' ? 'whatsapp' : 'meet';
+      if (channelFilter !== 'all' && ch !== channelFilter) return false;
       if (cycleFilter === 'recorrente' && !isRecurringCycle(m.billing_cycle)) return false;
       if (
         cycleFilter !== 'all' &&
@@ -333,19 +350,25 @@ export function AdminMentorshipsPage() {
       ) {
         return false;
       }
-      if (selectedDate && toSpInputDateAndTime(m.starts_at).date !== selectedDate) return false;
+      const mYmd = toSpInputDateAndTime(m.starts_at).date;
+      if (periodFilter === 'today' && mYmd !== todaySp) return false;
+      if (periodFilter === 'month' && !mYmd.startsWith(monthPrefix)) return false;
+      if (periodFilter === 'next7') {
+        const t = new Date(m.starts_at).getTime();
+        if (t < nowMs - 3_600_000 || t > weekMs) return false;
+      }
       if (q) {
         const hay = `${m.client_name} ${m.client_email} ${m.title} ${m.product_name ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [list, statusFilter, cycleFilter, selectedDate, search]);
+  }, [list, statusFilter, channelFilter, cycleFilter, periodFilter, search, todaySp]);
 
-  const groupedDays = useMemo(() => {
+  function groupMentorshipsByDay(items: MentorshipRow[]) {
     const groups: Array<{ ymd: string; items: MentorshipRow[] }> = [];
     const index = new Map<string, MentorshipRow[]>();
-    for (const m of filteredList) {
+    for (const m of items) {
       const ymd = toSpInputDateAndTime(m.starts_at).date;
       let arr = index.get(ymd);
       if (!arr) {
@@ -356,7 +379,10 @@ export function AdminMentorshipsPage() {
       arr.push(m);
     }
     return groups;
-  }, [filteredList]);
+  }
+
+  const calendarGroupedDays = useMemo(() => groupMentorshipsByDay(calendarList), [calendarList]);
+  const filteredGroupedDays = useMemo(() => groupMentorshipsByDay(filteredList), [filteredList]);
 
   // KPI metrics
   const kpis = useMemo(() => {
@@ -406,18 +432,183 @@ export function AdminMentorshipsPage() {
     setViewMonth(next.getUTCMonth());
   }
 
+  function renderSessionGroups(groups: Array<{ ymd: string; items: MentorshipRow[] }>) {
+    return (
+      <div className="space-y-4">
+        {groups.map((group) => (
+          <div key={group.ymd} className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="font-display text-xl font-semibold text-[#3E0049]">
+                {formatDayHeadingSp(group.ymd, todaySp)}
+              </h3>
+              <Badge tone="plum">
+                {group.items.length} {group.items.length === 1 ? 'sessão' : 'sessões'}
+              </Badge>
+            </div>
+
+            {group.items.map((m) => {
+              const fmt = formatDateTimeSp(m.starts_at);
+              const conf = CONF_LABEL[m.conference_status];
+              const link = m.manual_meet_url || m.meet_url;
+              const rec = getRecurrenceBadge(m.billing_cycle);
+              return (
+                <Card key={m.id} className="space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge
+                          tone={
+                            m.status === 'scheduled'
+                              ? 'gold'
+                              : m.status === 'completed'
+                                ? 'success'
+                                : 'danger'
+                          }
+                        >
+                          {m.status === 'scheduled'
+                            ? 'Agendada'
+                            : m.status === 'completed'
+                              ? 'Realizada'
+                              : 'Cancelada'}
+                        </Badge>
+                        <Badge tone={rec.tone}>{rec.label}</Badge>
+                        <Badge tone={m.meeting_channel === 'whatsapp' ? 'success' : 'plum'}>
+                          <ChannelBrandIcon
+                            channel={m.meeting_channel === 'whatsapp' ? 'whatsapp' : 'meet'}
+                            size={12}
+                          />
+                          {m.meeting_channel === 'whatsapp' ? 'Via WhatsApp' : 'Via Google Meet'}
+                        </Badge>
+                        <Badge tone={conf.tone}>{conf.label}</Badge>
+                      </div>
+
+                      <h4 className="text-base font-semibold text-[#1F1722]">{m.title}</h4>
+                      <p className="text-sm text-[#433946]">
+                        Cliente: <strong className="text-[#1F1722]">{m.client_name}</strong> •{' '}
+                        {m.client_email}
+                        {m.client_phone ? ` • ${formatPhoneBrMask(m.client_phone)}` : ''}
+                      </p>
+                      {m.product_name && (
+                        <p className="text-xs font-medium text-[#594E5C]">
+                          Plano: <span className="text-[#3E0049]">{m.product_name}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {m.conference_status === 'pending' && m.google_event_id && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void handleRefreshConference(m.id)}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Verificar link
+                        </Button>
+                      )}
+                      {m.status === 'scheduled' && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => void handleCompleteSession(m.id)}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Concluir sessão
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleAnnounceSession(m.id)}
+                          >
+                            <Megaphone className="h-3.5 w-3.5" />
+                            Anunciar no App
+                          </Button>
+                        </>
+                      )}
+                      {(() => {
+                        const waUrl = buildWhatsappUrl(m, fmt.full, link);
+                        return waUrl ? (
+                          <a href={waUrl} target="_blank" rel="noreferrer">
+                            <Button size="sm" variant="outline">
+                              <WhatsAppIcon size={15} />
+                              WhatsApp
+                            </Button>
+                          </a>
+                        ) : null;
+                      })()}
+                      <Button size="sm" variant="secondary" onClick={() => openEdit(m)}>
+                        <Edit2 className="h-3.5 w-3.5" />
+                        Gerenciar
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE4] pt-2.5 text-xs">
+                    <span className="flex items-center gap-1.5 font-semibold text-[#3E0049]">
+                      <Calendar className="h-4 w-4 text-[#C98C0E]" />
+                      {fmt.full} ({m.duration_minutes} min)
+                    </span>
+                    {link ? (
+                      <a
+                        href={link}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 font-semibold text-[#1C6445] hover:underline"
+                      >
+                        <ChannelBrandIcon
+                          channel={m.meeting_channel === 'whatsapp' ? 'whatsapp' : 'meet'}
+                          size={16}
+                        />
+                        Acessar sala
+                      </a>
+                    ) : (
+                      <span className="text-[#594E5C]">
+                        {m.integration_error || 'Sem link definido'}
+                      </span>
+                    )}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5 animate-fade-slide">
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-semibold text-[#3E0049] sm:text-3xl">
-            Agenda de Mentorias 1:1
+            {agendaView === 'calendar' ? 'Agenda de Mentorias 1:1' : 'Agendamentos & Filtros'}
           </h1>
           <p className="text-xs text-[#433946] sm:text-sm">
-            Visualize os dias marcados, clientes, tipo de plano e canal (Google Meet ou WhatsApp).
+            {agendaView === 'calendar'
+              ? 'Calendário padrão da mentoria. Clique em um dia para filtrar ou abra a lista completa.'
+              : 'Visualize somente os agendamentos com filtros por cliente, status, plano, canal e período.'}
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="whitespace-nowrap text-xs sm:text-sm"
+            onClick={() => setAgendaView((prev) => (prev === 'calendar' ? 'list' : 'calendar'))}
+          >
+            {agendaView === 'calendar' ? (
+              <>
+                <ListFilter className="h-4 w-4 shrink-0" />
+                Ver Agendamentos ({list.length})
+              </>
+            ) : (
+              <>
+                <CalendarDays className="h-4 w-4 shrink-0" />
+                Voltar ao Calendário
+              </>
+            )}
+          </Button>
           <Button
             size="sm"
             variant="secondary"
@@ -490,116 +681,170 @@ export function AdminMentorshipsPage() {
         </Card>
       </div>
 
-      {/* Calendar + Agenda Grid */}
-      <div className="grid gap-5 lg:grid-cols-12">
-        {/* Left: Visual Month Calendar */}
-        <Card className="h-fit space-y-3 lg:col-span-5 xl:col-span-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-2xl font-semibold text-[#3E0049]">{monthLabel}</h2>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Mês anterior"
-                onClick={() => changeMonth(-1)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4C4D8] bg-white text-[#3E0049] hover:bg-[#FAF6FB]"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewYear(Number(todaySp.slice(0, 4)));
-                  setViewMonth(Number(todaySp.slice(5, 7)) - 1);
-                  setSelectedDate('');
-                }}
-                className="rounded-xl border border-[#D4C4D8] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#3E0049] hover:bg-[#FAF6FB]"
-              >
-                Hoje
-              </button>
-              <button
-                type="button"
-                aria-label="Próximo mês"
-                onClick={() => changeMonth(1)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4C4D8] bg-white text-[#3E0049] hover:bg-[#FAF6FB]"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold uppercase tracking-wide text-[#594E5C]">
-            {WEEKDAYS_PT.map((w) => (
-              <div key={w} className="py-1">
-                {w}
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-7 gap-1">
-            {calendarDays.map((cell, idx) => {
-              if (!cell) return <div key={`empty-${idx}`} className="h-11" />;
-              const info = sessionsByDay.get(cell.ymd);
-              const isSelected = selectedDate === cell.ymd;
-              const isToday = cell.ymd === todaySp;
-              return (
+      {agendaView === 'calendar' ? (
+        /* Default Standard Calendar View */
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* Left: Visual Month Calendar */}
+          <Card className="h-fit space-y-3 lg:col-span-5 xl:col-span-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-2xl font-semibold text-[#3E0049]">{monthLabel}</h2>
+              <div className="flex items-center gap-1">
                 <button
-                  key={cell.ymd}
                   type="button"
-                  onClick={() => setSelectedDate(isSelected ? '' : cell.ymd)}
-                  className={`relative flex h-11 flex-col items-center justify-center rounded-xl border text-xs font-semibold transition ${
-                    isSelected
-                      ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
-                      : info
-                        ? 'border-[#E2C275] bg-[#FFFDF6] text-[#3E0049] hover:border-[#3E0049]'
-                        : isToday
-                          ? 'border-[#B69BC0] bg-[#FAF6FB] text-[#3E0049]'
-                          : 'border-transparent bg-white text-[#1F1722] hover:bg-[#FAF6FB]'
-                  }`}
+                  aria-label="Mês anterior"
+                  onClick={() => changeMonth(-1)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4C4D8] bg-white text-[#3E0049] hover:bg-[#FAF6FB]"
                 >
-                  <span>{cell.day}</span>
-                  {info && (
-                    <span
-                      className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
-                        isSelected
-                          ? 'bg-[#DDA222]'
-                          : info.scheduled > 0
-                            ? 'bg-[#C98C0E]'
-                            : 'bg-[#1C6445]'
-                      }`}
-                    />
-                  )}
+                  <ChevronLeft className="h-4 w-4" />
                 </button>
-              );
-            })}
-          </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewYear(Number(todaySp.slice(0, 4)));
+                    setViewMonth(Number(todaySp.slice(5, 7)) - 1);
+                    setSelectedDate('');
+                  }}
+                  className="rounded-xl border border-[#D4C4D8] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#3E0049] hover:bg-[#FAF6FB]"
+                >
+                  Hoje
+                </button>
+                <button
+                  type="button"
+                  aria-label="Próximo mês"
+                  onClick={() => changeMonth(1)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4C4D8] bg-white text-[#3E0049] hover:bg-[#FAF6FB]"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE4] pt-3 text-[11px] text-[#594E5C]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#C98C0E]" /> Dia com sessão agendada
-            </span>
-            {selectedDate ? (
-              <button
-                type="button"
-                onClick={() => setSelectedDate('')}
-                className="font-semibold text-[#3E0049] underline"
-              >
-                Limpar dia selecionado
-              </button>
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold uppercase tracking-wide text-[#594E5C]">
+              {WEEKDAYS_PT.map((w) => (
+                <div key={w} className="py-1">
+                  {w}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-1">
+              {calendarDays.map((cell, idx) => {
+                if (!cell) return <div key={`empty-${idx}`} className="h-11" />;
+                const info = sessionsByDay.get(cell.ymd);
+                const isSelected = selectedDate === cell.ymd;
+                const isToday = cell.ymd === todaySp;
+                return (
+                  <button
+                    key={cell.ymd}
+                    type="button"
+                    onClick={() => setSelectedDate(isSelected ? '' : cell.ymd)}
+                    className={`relative flex h-11 flex-col items-center justify-center rounded-xl border text-xs font-semibold transition ${
+                      isSelected
+                        ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
+                        : info
+                          ? 'border-[#E2C275] bg-[#FFFDF6] text-[#3E0049] hover:border-[#3E0049]'
+                          : isToday
+                            ? 'border-[#B69BC0] bg-[#FAF6FB] text-[#3E0049]'
+                            : 'border-transparent bg-white text-[#1F1722] hover:bg-[#FAF6FB]'
+                    }`}
+                  >
+                    <span>{cell.day}</span>
+                    {info && (
+                      <span
+                        className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
+                          isSelected
+                            ? 'bg-[#DDA222]'
+                            : info.scheduled > 0
+                              ? 'bg-[#C98C0E]'
+                              : 'bg-[#1C6445]'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE4] pt-3 text-[11px] text-[#594E5C]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#C98C0E]" /> Dia com sessão agendada
+              </span>
+              {selectedDate ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate('')}
+                  className="font-semibold text-[#3E0049] underline"
+                >
+                  Limpar dia selecionado
+                </button>
+              ) : (
+                <span>Toque no dia para ver o dia</span>
+              )}
+            </div>
+          </Card>
+
+          {/* Right: Selected Day or Chronological Calendar Agenda */}
+          <div className="space-y-4 lg:col-span-7 xl:col-span-8">
+            {selectedDate && (
+              <Card padding="sm" className="flex flex-wrap items-center justify-between gap-2 border-[#DFCFE4] bg-[#FAF6FB] text-xs">
+                <span className="font-semibold text-[#3E0049]">
+                  Dia selecionado: {formatDayHeadingSp(selectedDate, todaySp)}
+                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => openNew(selectedDate)}
+                    className="font-semibold text-[#A86F05] underline"
+                  >
+                    + Agendar neste dia
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate('')}
+                    className="font-semibold text-[#3E0049] underline"
+                  >
+                    Ver todos os dias
+                  </button>
+                </div>
+              </Card>
+            )}
+
+            {loading ? (
+              <div className="h-44 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
+            ) : calendarGroupedDays.length === 0 ? (
+              <Card className="space-y-3 py-8 text-center">
+                <Sparkles className="mx-auto h-6 w-6 text-[#A86F05]" />
+                <p className="text-sm font-medium text-[#433946]">
+                  {selectedDate
+                    ? 'Nenhuma mentoria marcada para esta data.'
+                    : 'Nenhuma mentoria agendada no calendário.'}
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => openNew(selectedDate || undefined)}>
+                    <Plus className="h-4 w-4" />
+                    Agendar primeira mentoria
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setAgendaView('list')}>
+                    <ListFilter className="h-4 w-4" />
+                    Abrir agenda de filtros
+                  </Button>
+                </div>
+              </Card>
             ) : (
-              <span>Toque no dia para filtrar</span>
+              renderSessionGroups(calendarGroupedDays)
             )}
           </div>
-        </Card>
-
-        {/* Right: Filters + Chronological Daily Agenda */}
-        <div className="space-y-4 lg:col-span-7 xl:col-span-8">
+        </div>
+      ) : (
+        /* Dedicated Filtered Appointments View (No Calendar Grid) */
+        <div className="space-y-4">
           <Card padding="sm" className="space-y-3">
-            <div className="grid gap-2.5 sm:grid-cols-3">
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#665B69]" />
                 <input
                   type="text"
-                  placeholder="Buscar cliente ou sessão..."
+                  placeholder="Buscar cliente, e-mail ou sessão..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="min-h-[44px] w-full rounded-xl border-[1.5px] border-[#C9BCCB] bg-white pl-9 pr-3 text-sm text-[#1F1722] outline-none focus:border-[#3E0049]"
@@ -616,6 +861,15 @@ export function AdminMentorshipsPage() {
                 <option value="canceled">Canceladas</option>
               </Select>
 
+              <Select
+                value={channelFilter}
+                onChange={(e) => setChannelFilter(e.target.value as typeof channelFilter)}
+              >
+                <option value="all">Todos os canais</option>
+                <option value="meet">Google Meet</option>
+                <option value="whatsapp">WhatsApp</option>
+              </Select>
+
               <Select value={cycleFilter} onChange={(e) => setCycleFilter(e.target.value)}>
                 <option value="all">Todas as recorrências</option>
                 <option value="recorrente">Somente recorrentes</option>
@@ -627,183 +881,70 @@ export function AdminMentorshipsPage() {
               </Select>
             </div>
 
-            {selectedDate && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DFCFE4] bg-[#FAF6FB] px-3 py-2 text-xs">
-                <span className="font-semibold text-[#3E0049]">
-                  Agenda filtrada: {formatDayHeadingSp(selectedDate, todaySp)}
-                </span>
-                <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE4] pt-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: 'all', label: 'Todo período' },
+                    { key: 'today', label: 'Hoje' },
+                    { key: 'next7', label: 'Próx. 7 dias' },
+                    { key: 'month', label: 'Este mês' },
+                  ] as const
+                ).map((p) => (
                   <button
+                    key={p.key}
                     type="button"
-                    onClick={() => openNew(selectedDate)}
-                    className="font-semibold text-[#A86F05] underline"
+                    onClick={() => setPeriodFilter(p.key)}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      periodFilter === p.key
+                        ? 'border-[#3E0049] bg-[#3E0049] text-white'
+                        : 'border-[#DFD2E3] bg-white text-[#594E5C] hover:border-[#3E0049]'
+                    }`}
                   >
-                    + Agendar neste dia
+                    {p.label}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDate('')}
-                    className="font-semibold text-[#3E0049] underline"
-                  >
-                    Mostrar todos os dias
-                  </button>
-                </div>
+                ))}
               </div>
-            )}
+              {(search ||
+                statusFilter !== 'all' ||
+                channelFilter !== 'all' ||
+                cycleFilter !== 'all' ||
+                periodFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                    setChannelFilter('all');
+                    setCycleFilter('all');
+                    setPeriodFilter('all');
+                  }}
+                  className="text-xs font-semibold text-[#3E0049] underline"
+                >
+                  Limpar filtros
+                </button>
+              )}
+            </div>
           </Card>
 
           {loading ? (
             <div className="h-44 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-          ) : groupedDays.length === 0 ? (
-            <Card className="text-center py-8 space-y-3">
+          ) : filteredGroupedDays.length === 0 ? (
+            <Card className="space-y-3 py-8 text-center">
               <Sparkles className="mx-auto h-6 w-6 text-[#A86F05]" />
               <p className="text-sm font-medium text-[#433946]">
-                {selectedDate
-                  ? 'Nenhuma mentoria encontrada para esta data.'
-                  : 'Nenhuma mentoria agendada com esses filtros.'}
+                Nenhum agendamento encontrado com esses filtros.
               </p>
-              <Button size="sm" variant="secondary" onClick={() => openNew(selectedDate || undefined)}>
+              <Button size="sm" variant="secondary" onClick={() => openNew()}>
                 <Plus className="h-4 w-4" />
                 Agendar primeira mentoria
               </Button>
             </Card>
           ) : (
-            <div className="space-y-4">
-              {groupedDays.map((group) => (
-                <div key={group.ymd} className="space-y-2.5">
-                  <div className="flex items-center justify-between px-1">
-                    <h3 className="font-display text-xl font-semibold text-[#3E0049]">
-                      {formatDayHeadingSp(group.ymd, todaySp)}
-                    </h3>
-                    <Badge tone="plum">
-                      {group.items.length} {group.items.length === 1 ? 'sessão' : 'sessões'}
-                    </Badge>
-                  </div>
-
-                  {group.items.map((m) => {
-                    const fmt = formatDateTimeSp(m.starts_at);
-                    const conf = CONF_LABEL[m.conference_status];
-                    const link = m.manual_meet_url || m.meet_url;
-                    const rec = getRecurrenceBadge(m.billing_cycle);
-                    return (
-                      <Card key={m.id} className="space-y-3">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0 space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge
-                                tone={
-                                  m.status === 'scheduled'
-                                    ? 'gold'
-                                    : m.status === 'completed'
-                                      ? 'success'
-                                      : 'danger'
-                                }
-                              >
-                                {m.status === 'scheduled'
-                                  ? 'Agendada'
-                                  : m.status === 'completed'
-                                    ? 'Realizada'
-                                    : 'Cancelada'}
-                              </Badge>
-                              <Badge tone={rec.tone}>{rec.label}</Badge>
-                              <Badge tone={m.meeting_channel === 'whatsapp' ? 'success' : 'plum'}>
-                                {m.meeting_channel === 'whatsapp' ? 'Via WhatsApp' : 'Via Google Meet'}
-                              </Badge>
-                              <Badge tone={conf.tone}>{conf.label}</Badge>
-                            </div>
-
-                            <h4 className="text-base font-semibold text-[#1F1722]">{m.title}</h4>
-                            <p className="text-sm text-[#433946]">
-                              Cliente: <strong className="text-[#1F1722]">{m.client_name}</strong> •{' '}
-                              {m.client_email}
-                              {m.client_phone ? ` • ${formatPhoneBrMask(m.client_phone)}` : ''}
-                            </p>
-                            {m.product_name && (
-                              <p className="text-xs font-medium text-[#594E5C]">
-                                Plano: <span className="text-[#3E0049]">{m.product_name}</span>
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                            {m.conference_status === 'pending' && m.google_event_id && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => void handleRefreshConference(m.id)}
-                              >
-                                <RefreshCw className="h-3.5 w-3.5" />
-                                Verificar link
-                              </Button>
-                            )}
-                            {m.status === 'scheduled' && (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  onClick={() => void handleCompleteSession(m.id)}
-                                >
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                  Concluir sessão
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => void handleAnnounceSession(m.id)}
-                                >
-                                  <Megaphone className="h-3.5 w-3.5" />
-                                  Anunciar no App
-                                </Button>
-                              </>
-                            )}
-                            {(() => {
-                              const waUrl = buildWhatsappUrl(m, fmt.full, link);
-                              return waUrl ? (
-                                <a href={waUrl} target="_blank" rel="noreferrer">
-                                  <Button size="sm" variant="outline">
-                                    <MessageCircle className="h-3.5 w-3.5 text-[#1C6445]" />
-                                    WhatsApp
-                                  </Button>
-                                </a>
-                              ) : null;
-                            })()}
-                            <Button size="sm" variant="secondary" onClick={() => openEdit(m)}>
-                              <Edit2 className="h-3.5 w-3.5" />
-                              Gerenciar
-                            </Button>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE4] pt-2.5 text-xs">
-                          <span className="flex items-center gap-1.5 font-semibold text-[#3E0049]">
-                            <Calendar className="h-4 w-4 text-[#C98C0E]" />
-                            {fmt.full} ({m.duration_minutes} min)
-                          </span>
-                          {link ? (
-                            <a
-                              href={link}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 font-semibold text-[#1C6445] hover:underline"
-                            >
-                              <Video className="h-4 w-4" />
-                              Acessar sala
-                            </a>
-                          ) : (
-                            <span className="text-[#594E5C]">
-                              {m.integration_error || 'Sem link definido'}
-                            </span>
-                          )}
-                        </div>
-                      </Card>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+            renderSessionGroups(filteredGroupedDays)
           )}
         </div>
-      </div>
+      )}
 
       <BottomSheet
         open={open}
@@ -832,12 +973,13 @@ export function AdminMentorshipsPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="Duração (min)"
+              label="Duração (min — mín. 2h)"
               type="number"
-              min={15}
-              max={360}
+              min={120}
+              max={480}
               value={durationMinutes}
               onChange={(e) => setDurationMinutes(Number(e.target.value))}
+              hint="Mínimo obrigatório: 120 min (2 horas)"
               required
             />
             {editingId && (
@@ -865,7 +1007,7 @@ export function AdminMentorshipsPage() {
                     : 'border-[#DDD3C8] bg-white text-[#433946] hover:bg-[#FAF6F1]'
                 }`}
               >
-                <Video className="h-4 w-4 shrink-0" />
+                <GoogleMeetIcon size={18} />
                 Google Meet
               </button>
               <button
@@ -880,7 +1022,7 @@ export function AdminMentorshipsPage() {
                     : 'border-[#DDD3C8] bg-white text-[#433946] hover:bg-[#F4FBF7]'
                 }`}
               >
-                <MessageCircle className="h-4 w-4 shrink-0" />
+                <WhatsAppIcon size={18} />
                 WhatsApp
               </button>
             </div>

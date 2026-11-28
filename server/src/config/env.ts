@@ -21,6 +21,7 @@ export const env = {
   apiUrl: (process.env.API_URL ?? 'http://localhost:3001').replace(/\/+$/, ''),
   timezone: process.env.TIMEZONE ?? 'America/Sao_Paulo',
 
+  databaseUrl: (process.env.DATABASE_URL ?? '').trim(),
   databasePath: resolveFromRoot(process.env.DATABASE_PATH, './data/camila-mentoria.db'),
   uploadsDir: resolveFromRoot(process.env.UPLOADS_DIR, './uploads'),
   backupsDir: resolveFromRoot(process.env.BACKUPS_DIR, './backups'),

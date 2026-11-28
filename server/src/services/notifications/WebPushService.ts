@@ -1,5 +1,5 @@
 import webPush from 'web-push';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../../db/connection.js';
 import { env } from '../../config/env.js';
 
 let generatedDevKeys: { publicKey: string; privateKey: string } | null = null;
@@ -26,7 +26,7 @@ export function getPublicVapidKey(): { publicKey: string | null; configured: boo
 }
 
 export async function dispatchPushToUser(
-  db: DatabaseSync,
+  db: DbExecutor,
   userId: string,
   payload: { title: string; body: string; url?: string },
 ): Promise<void> {
@@ -35,9 +35,10 @@ export async function dispatchPushToUser(
 
   webPush.setVapidDetails(env.vapidSubject, keys.publicKey, keys.privateKey);
 
-  const subs = db
-    .prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?')
-    .all(userId) as Array<{ id: string; endpoint: string; p256dh: string; auth: string }>;
+  const subs = await db.all<{ id: string; endpoint: string; p256dh: string; auth: string }>(
+    'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?',
+    userId,
+  );
 
   if (subs.length === 0) return;
 
@@ -60,7 +61,7 @@ export async function dispatchPushToUser(
       } catch (err: unknown) {
         const statusCode = (err as { statusCode?: number })?.statusCode;
         if (statusCode === 404 || statusCode === 410) {
-          db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(sub.id);
+          await db.run('DELETE FROM push_subscriptions WHERE id = ?', sub.id);
         }
       }
     }),

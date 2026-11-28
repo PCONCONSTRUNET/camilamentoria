@@ -10,6 +10,23 @@ import type {
   VerifiedWebhookEvent,
 } from './PaymentGateway.js';
 
+export function normalizeMercadoPagoStatus(rawStatus: string | undefined): NormalizedPaymentStatus {
+  switch ((rawStatus ?? '').toLowerCase()) {
+    case 'approved':
+    case 'authorized':
+      return 'approved';
+    case 'rejected':
+    case 'charged_back':
+      return 'refused';
+    case 'refunded':
+      return 'refunded';
+    case 'cancelled':
+      return 'canceled';
+    default:
+      return 'pending';
+  }
+}
+
 export class MercadoPagoAdapter implements PaymentGatewayAdapter {
   readonly name = 'mercadopago' as const;
   readonly label = 'Mercado Pago (Pix & Cartão)';
@@ -31,14 +48,74 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     };
   }
 
+  async testConnection(): Promise<{
+    ok: boolean;
+    mode: 'sandbox' | 'production';
+    accountId?: string;
+    nickname?: string;
+    email?: string;
+    error?: string;
+  }> {
+    if (!env.mercadoPagoAccessToken) {
+      return {
+        ok: false,
+        mode: 'sandbox',
+        error: 'MERCADOPAGO_ACCESS_TOKEN não configurado.',
+      };
+    }
+
+    const mode = env.mercadoPagoAccessToken.startsWith('TEST-') ? 'sandbox' : 'production';
+    const res = await fetch('https://api.mercadopago.com/users/me', {
+      headers: { Authorization: `Bearer ${env.mercadoPagoAccessToken}` },
+    });
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        mode,
+        error: `Access Token rejeitado pelo Mercado Pago (HTTP ${res.status}).`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      id?: number | string;
+      nickname?: string;
+      email?: string;
+    };
+
+    return {
+      ok: true,
+      mode,
+      accountId: data.id ? String(data.id) : undefined,
+      nickname: data.nickname,
+      email: data.email,
+    };
+  }
+
   async createCheckout(input: CreateGatewayCheckoutInput): Promise<CreateGatewayCheckoutOutput> {
     if (!env.mercadoPagoAccessToken) {
       throw new Error(
-        'Mercado Pago não configurado (MERCADOPAGO_ACCESS_TOKEN). Configure no .env para gerar cobranças reais.',
+        'Mercado Pago não configurado (MERCADOPAGO_ACCESS_TOKEN). Configure no .env ou em Gateways para gerar cobranças reais.',
       );
     }
 
+    const isTest = env.mercadoPagoAccessToken.startsWith('TEST-');
+    const notificationUrl = `${env.apiUrl}/api/webhooks/mercadopago`;
+    const cleanCpf = (input.customerCpf ?? '').replace(/\D/g, '');
+    const nameParts = input.customerName.trim().split(/\s+/);
+    const firstName = nameParts[0] || input.customerName;
+    const lastName = nameParts.slice(1).join(' ') || undefined;
+
     if (input.paymentMethod === 'pix') {
+      const payer: Record<string, unknown> = {
+        email: input.customerEmail,
+        first_name: firstName,
+        ...(lastName ? { last_name: lastName } : {}),
+        ...(cleanCpf.length === 11
+          ? { identification: { type: 'CPF', number: cleanCpf } }
+          : {}),
+      };
+
       const res = await fetch('https://api.mercadopago.com/v1/payments', {
         method: 'POST',
         headers: {
@@ -48,22 +125,30 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
         },
         body: JSON.stringify({
           transaction_amount: Number((input.amountCents / 100).toFixed(2)),
-          description: input.productName,
+          description: input.productName.slice(0, 200),
           payment_method_id: 'pix',
           external_reference: input.paymentId,
-          payer: {
-            email: input.customerEmail,
-            first_name: input.customerName.split(' ')[0] ?? input.customerName,
-          },
+          notification_url: notificationUrl,
+          payer,
         }),
       });
 
       if (!res.ok) {
-        throw new Error(`Erro ao gerar Pix Mercado Pago (${res.status}).`);
+        const errBody = (await res.json().catch(() => ({}))) as {
+          message?: string;
+          cause?: Array<{ description?: string }>;
+        };
+        const detail = errBody.cause?.[0]?.description || errBody.message;
+        throw new Error(
+          detail
+            ? `Erro ao gerar Pix Mercado Pago: ${detail}`
+            : `Erro ao gerar Pix Mercado Pago (${res.status}).`,
+        );
       }
 
       const data = (await res.json()) as {
         id: number;
+        status?: string;
         point_of_interaction?: {
           transaction_data?: { qr_code?: string; qr_code_base64?: string };
         };
@@ -71,7 +156,7 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
 
       return {
         providerPaymentId: String(data.id),
-        status: 'pending',
+        status: normalizeMercadoPagoStatus(data.status),
         pixCopyPaste: data.point_of_interaction?.transaction_data?.qr_code,
         pixQrCode: data.point_of_interaction?.transaction_data?.qr_code_base64,
       };
@@ -82,18 +167,33 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       headers: {
         Authorization: `Bearer ${env.mercadoPagoAccessToken}`,
         'Content-Type': 'application/json',
+        'X-Idempotency-Key': `pref-${input.paymentId}`,
       },
       body: JSON.stringify({
         external_reference: input.paymentId,
+        notification_url: notificationUrl,
+        statement_descriptor: 'MENTORIA ELO',
         items: [
           {
-            title: input.productName,
+            id: input.paymentId,
+            title: input.productName.slice(0, 200),
             quantity: 1,
             currency_id: 'BRL',
             unit_price: Number((input.amountCents / 100).toFixed(2)),
           },
         ],
-        payer: { email: input.customerEmail, name: input.customerName },
+        payer: {
+          email: input.customerEmail,
+          name: firstName,
+          surname: lastName,
+          ...(cleanCpf.length === 11
+            ? { identification: { type: 'CPF', number: cleanCpf } }
+            : {}),
+        },
+        payment_methods: {
+          excluded_payment_types: [{ id: 'ticket' }, { id: 'atm' }, { id: 'bank_transfer' }],
+          installments: 12,
+        },
         back_urls: {
           success: input.successUrl,
           failure: input.cancelUrl,
@@ -104,19 +204,94 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     });
 
     if (!prefRes.ok) {
-      throw new Error(`Erro ao criar preferência Mercado Pago (${prefRes.status}).`);
+      const errBody = (await prefRes.json().catch(() => ({}))) as {
+        message?: string;
+        cause?: Array<{ description?: string }>;
+      };
+      const detail = errBody.cause?.[0]?.description || errBody.message;
+      throw new Error(
+        detail
+          ? `Erro ao criar checkout de cartão no Mercado Pago: ${detail}`
+          : `Erro ao criar preferência Mercado Pago (${prefRes.status}).`,
+      );
     }
 
-    const pref = (await prefRes.json()) as { id: string; init_point?: string };
+    const pref = (await prefRes.json()) as {
+      id: string;
+      init_point?: string;
+      sandbox_init_point?: string;
+    };
+
     return {
       providerPaymentId: pref.id,
       status: 'pending',
-      checkoutUrl: pref.init_point,
+      checkoutUrl: isTest ? (pref.sandbox_init_point || pref.init_point) : (pref.init_point || pref.sandbox_init_point),
+    };
+  }
+
+  async fetchPaymentDetails(mpPaymentId: string): Promise<{
+    providerPaymentId: string;
+    externalReference: string | null;
+    status: NormalizedPaymentStatus;
+  } | null> {
+    if (!env.mercadoPagoAccessToken || !mpPaymentId) return null;
+
+    const res = await fetch(
+      `https://api.mercadopago.com/v1/payments/${encodeURIComponent(mpPaymentId)}`,
+      {
+        headers: { Authorization: `Bearer ${env.mercadoPagoAccessToken}` },
+      },
+    );
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      id?: number | string;
+      status?: string;
+      external_reference?: string | null;
+    };
+
+    return {
+      providerPaymentId: String(data.id ?? mpPaymentId),
+      externalReference: data.external_reference ?? null,
+      status: normalizeMercadoPagoStatus(data.status),
+    };
+  }
+
+  async findLatestPaymentByExternalReference(externalRef: string): Promise<{
+    providerPaymentId: string;
+    externalReference: string | null;
+    status: NormalizedPaymentStatus;
+  } | null> {
+    if (!env.mercadoPagoAccessToken || !externalRef) return null;
+
+    const res = await fetch(
+      `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(externalRef)}&sort=date_created&criteria=desc&limit=1`,
+      {
+        headers: { Authorization: `Bearer ${env.mercadoPagoAccessToken}` },
+      },
+    );
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      results?: Array<{
+        id?: number | string;
+        status?: string;
+        external_reference?: string | null;
+      }>;
+    };
+    const item = data.results?.[0];
+    if (!item?.id) return null;
+
+    return {
+      providerPaymentId: String(item.id),
+      externalReference: item.external_reference ?? externalRef,
+      status: normalizeMercadoPagoStatus(item.status),
     };
   }
 
   verifyWebhook(args: {
     headers: Record<string, string | string[] | undefined>;
+    query?: Record<string, unknown>;
     rawBody: Buffer;
     parsedBody: unknown;
   }): VerifiedWebhookEvent {
@@ -141,7 +316,8 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       data?: { id?: string | number; status?: string };
     };
 
-    const dataId = String(body?.data?.id ?? '');
+    const queryDataId = args.query?.['data.id'];
+    const dataId = String(queryDataId ?? body?.data?.id ?? '').trim();
     const parts = Object.fromEntries(
       xSig.split(',').map((p) => {
         const [k, v] = p.trim().split('=');
@@ -160,10 +336,12 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       };
     }
 
-    const manifest = `id:${dataId};request-id:${xReqId};ts:${parts.ts};`;
-    const expected = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    const manifestLower = `id:${dataId.toLowerCase()};request-id:${xReqId};ts:${parts.ts};`;
+    const manifestRaw = `id:${dataId};request-id:${xReqId};ts:${parts.ts};`;
+    const expectedLower = crypto.createHmac('sha256', secret).update(manifestLower).digest('hex');
+    const expectedRaw = crypto.createHmac('sha256', secret).update(manifestRaw).digest('hex');
 
-    if (!safeCompareHex(parts.v1, expected)) {
+    if (!safeCompareHex(parts.v1, expectedLower) && !safeCompareHex(parts.v1, expectedRaw)) {
       return {
         verified: false,
         eventId: '',
@@ -175,20 +353,16 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     }
 
     let targetStatus: NormalizedPaymentStatus = 'pending';
-    if (body.action === 'payment.updated' || body.type === 'payment') {
-      const s = body.data?.status;
-      if (s === 'approved') targetStatus = 'approved';
-      else if (s === 'rejected') targetStatus = 'refused';
-      else if (s === 'refunded') targetStatus = 'refunded';
-      else if (s === 'cancelled') targetStatus = 'canceled';
+    if (body?.data?.status) {
+      targetStatus = normalizeMercadoPagoStatus(body.data.status);
     }
 
     return {
       verified: true,
-      eventId: String(body.id ?? `${dataId}:${body.action ?? 'event'}`),
+      eventId: String(body?.id ?? `${dataId}:${body?.action ?? 'event'}`),
       providerPaymentId: dataId,
       targetStatus,
-      eventType: body.action ?? body.type ?? 'payment',
+      eventType: body?.action ?? body?.type ?? 'payment',
     };
   }
 }

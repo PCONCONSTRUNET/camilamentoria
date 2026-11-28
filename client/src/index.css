@@ -67,6 +67,36 @@
   display: none;
 }
 
+/* Custom site-wide scrollbar matching Camila Integrativa theme (Plum & Gold) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(107, 26, 122, 0.52) #f3ede5;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f3ede5;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #6b1a7a 0%, #3e0049 100%);
+  border-radius: 9999px;
+  border: 2px solid #f3ede5;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #c98c0e 0%, #550a63 100%);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 @keyframes sheetUp {
   from {
     opacity: 0;

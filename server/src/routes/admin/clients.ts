@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../../db/connection.js';
 import { hashPassword, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { revokeUserSessions } from '../../middleware/auth.js';
@@ -39,48 +39,53 @@ const overrideSchema = z.object({
   reason: z.string().optional().default(''),
 });
 
-export function createAdminClientsRouter(getDb: () => DatabaseSync): Router {
+export function createAdminClientsRouter(getDb: () => DbClient): Router {
   const router = Router();
 
-  router.get('/clients', (req, res) => {
-    const db = getDb();
-    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+  router.get('/clients', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+      const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
 
-    let sql = `
-      SELECT u.id, u.full_name, u.email, u.phone, u.cpf, u.avatar_url, u.status, u.last_login_at, u.created_at,
-             (SELECT COUNT(*) FROM enrollments e WHERE e.user_id = u.id AND e.status = 'active') AS active_products_count,
-             (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'scheduled') AS upcoming_mentorships_count
-      FROM users u
-      WHERE u.role = 'member'
-    `;
-    const params: string[] = [];
+      let sql = `
+        SELECT u.id, u.full_name, u.email, u.phone, u.cpf, u.avatar_url, u.status, u.last_login_at, u.created_at,
+               (SELECT COUNT(*) FROM enrollments e WHERE e.user_id = u.id AND e.status = 'active') AS active_products_count,
+               (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'scheduled') AS upcoming_mentorships_count
+        FROM users u
+        WHERE u.role = 'member'
+      `;
+      const params: string[] = [];
 
-    if (status && ['active', 'pending', 'suspended', 'canceled'].includes(status)) {
-      sql += ' AND u.status = ?';
-      params.push(status);
-    }
-
-    if (search) {
-      const like = `%${search}%`;
-      const digits = search.replace(/\D/g, '');
-      if (digits.length >= 2) {
-        const dLike = `%${digits}%`;
-        sql += ` AND (
-          u.full_name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR u.cpf LIKE ?
-          OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(u.phone, ''), '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
-          OR REPLACE(REPLACE(REPLACE(COALESCE(u.cpf, ''), '.', ''), '-', ''), ' ', '') LIKE ?
-        )`;
-        params.push(like, like, like, like, dLike, dLike);
-      } else {
-        sql += ' AND (u.full_name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR u.cpf LIKE ?)';
-        params.push(like, like, like, like);
+      if (status && ['active', 'pending', 'suspended', 'canceled'].includes(status)) {
+        sql += ' AND u.status = ?';
+        params.push(status);
       }
-    }
 
-    sql += ' ORDER BY u.created_at DESC';
-    const clients = db.prepare(sql).all(...params);
-    res.json({ clients });
+      if (search) {
+        const like = `%${search}%`;
+        const digits = search.replace(/\D/g, '');
+        if (digits.length >= 2) {
+          const dLike = `%${digits}%`;
+          sql += ` AND (
+            LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(COALESCE(u.phone, '')) LIKE ? OR LOWER(COALESCE(u.cpf, '')) LIKE ?
+            OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(u.phone, ''), '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
+            OR REPLACE(REPLACE(REPLACE(COALESCE(u.cpf, ''), '.', ''), '-', ''), ' ', '') LIKE ?
+          )`;
+          params.push(like, like, like, like, dLike, dLike);
+        } else {
+          sql +=
+            " AND (LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(COALESCE(u.phone, '')) LIKE ? OR LOWER(COALESCE(u.cpf, '')) LIKE ?)";
+          params.push(like, like, like, like);
+        }
+      }
+
+      sql += ' ORDER BY u.created_at DESC';
+      const clients = await db.all(sql, ...params);
+      res.json({ clients });
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.post('/clients', async (req, res, next) => {
@@ -93,7 +98,7 @@ export function createAdminClientsRouter(getDb: () => DatabaseSync): Router {
 
       const db = getDb();
       const email = parsed.data.email.trim().toLowerCase();
-      const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+      const existing = await db.get('SELECT id FROM users WHERE email = ?', email);
       if (existing) {
         res.status(409).json({ error: 'Já existe um usuário cadastrado com este e-mail.' });
         return;
@@ -103,11 +108,10 @@ export function createAdminClientsRouter(getDb: () => DatabaseSync): Router {
       const now = nowIso();
       const passwordHash = await hashPassword(parsed.data.password);
 
-      db.prepare(
+      await db.run(
         `INSERT INTO users (
           id, role, full_name, email, phone, password_hash, status, admin_notes, lgpd_consent_at, created_at, updated_at
         ) VALUES (?, 'member', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
         id,
         parsed.data.fullName.trim(),
         email,
@@ -121,29 +125,24 @@ export function createAdminClientsRouter(getDb: () => DatabaseSync): Router {
       );
 
       if (parsed.data.initialProductId) {
-        const product = db
-          .prepare('SELECT * FROM products WHERE id = ?')
-          .get(parsed.data.initialProductId) as
-          | {
-              id: string;
-              name: string;
-              individual_mentorships_count: number;
-              group_mentorships_access: number;
-              access_duration_days: number | null;
-            }
-          | undefined;
+        const product = await db.get<{
+          id: string;
+          name: string;
+          individual_mentorships_count: number;
+          group_mentorships_access: number;
+          access_duration_days: number | null;
+        }>('SELECT * FROM products WHERE id = ?', parsed.data.initialProductId);
 
         if (product) {
           const expiresAt = product.access_duration_days
             ? addDaysIso(now, product.access_duration_days)
             : null;
-          db.prepare(
+          await db.run(
             `INSERT INTO enrollments (
               id, user_id, product_id, source, status,
               individual_mentorships_granted, group_mentorships_access,
               granted_at, expires_at, created_at, updated_at
             ) VALUES (?, ?, ?, 'manual', 'active', ?, ?, ?, ?, ?, ?)`,
-          ).run(
             newId(),
             id,
             product.id,
@@ -155,7 +154,7 @@ export function createAdminClientsRouter(getDb: () => DatabaseSync): Router {
             now,
           );
 
-          createNotification(db, {
+          await createNotification(db, {
             userId: id,
             type: 'access_granted',
             title: `Acesso liberado: ${product.name}`,
@@ -165,7 +164,7 @@ export function createAdminClientsRouter(getDb: () => DatabaseSync): Router {
         }
       }
 
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
         action: 'client.created',
@@ -181,395 +180,430 @@ export function createAdminClientsRouter(getDb: () => DatabaseSync): Router {
     }
   });
 
-  router.get('/clients/:id', (req, res) => {
-    const db = getDb();
-    const client = db
-      .prepare(
+  router.get('/clients/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const client = await db.get(
         `SELECT id, role, full_name, email, phone, avatar_url, status, admin_notes,
                 lgpd_consent_at, last_login_at, created_at, updated_at
          FROM users WHERE id = ? AND role = 'member' LIMIT 1`,
-      )
-      .get(req.params.id);
+        req.params.id,
+      );
 
-    if (!client) {
-      res.status(404).json({ error: 'Cliente não encontrada.' });
-      return;
-    }
+      if (!client) {
+        res.status(404).json({ error: 'Cliente não encontrada.' });
+        return;
+      }
 
-    const enrollments = db
-      .prepare(
+      const enrollments = await db.all(
         `SELECT e.*, p.name AS product_name
          FROM enrollments e
          JOIN products p ON p.id = e.product_id
          WHERE e.user_id = ?
          ORDER BY e.granted_at DESC`,
-      )
-      .all(req.params.id);
+        req.params.id,
+      );
 
-    const payments = db
-      .prepare(
+      const payments = await db.all(
         `SELECT pay.*, pr.name AS product_name
          FROM payments pay
          JOIN products pr ON pr.id = pay.product_id
          WHERE pay.user_id = ?
          ORDER BY pay.created_at DESC`,
-      )
-      .all(req.params.id);
+        req.params.id,
+      );
 
-    const mentorships = db
-      .prepare(
+      const mentorships = await db.all(
         `SELECT * FROM mentorships
          WHERE user_id = ?
          ORDER BY starts_at DESC`,
-      )
-      .all(req.params.id);
+        req.params.id,
+      );
 
-    const overrides = db
-      .prepare(
+      const overrides = await db.all(
         `SELECT o.*, m.title AS module_title, l.title AS lesson_title
          FROM user_content_overrides o
          LEFT JOIN modules m ON m.id = o.module_id
          LEFT JOIN lessons l ON l.id = o.lesson_id
          WHERE o.user_id = ?
          ORDER BY o.created_at DESC`,
-      )
-      .all(req.params.id);
+        req.params.id,
+      );
 
-    res.json({ client, enrollments, payments, mentorships, overrides });
+      res.json({ client, enrollments, payments, mentorships, overrides });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.put('/clients/:id', (req, res) => {
-    const parsed = updateClientSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
-      return;
-    }
-
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT * FROM users WHERE id = ? AND role = 'member'")
-      .get(req.params.id) as Record<string, unknown> | undefined;
-
-    if (!existing) {
-      res.status(404).json({ error: 'Cliente não encontrada.' });
-      return;
-    }
-
-    const nextEmail = parsed.data.email
-      ? parsed.data.email.trim().toLowerCase()
-      : String(existing.email);
-    if (nextEmail !== existing.email) {
-      const conflict = db
-        .prepare('SELECT id FROM users WHERE email = ? AND id != ?')
-        .get(nextEmail, req.params.id);
-      if (conflict) {
-        res.status(409).json({ error: 'Outro usuário já utiliza este e-mail.' });
+  router.put('/clients/:id', async (req, res, next) => {
+    try {
+      const parsed = updateClientSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
         return;
       }
-    }
 
-    const nextStatus = parsed.data.status ?? String(existing.status);
-    const now = nowIso();
+      const db = getDb();
+      const existing = await db.get<Record<string, unknown>>(
+        "SELECT * FROM users WHERE id = ? AND role = 'member'",
+        req.params.id,
+      );
 
-    db.prepare(
-      `UPDATE users
-       SET full_name = ?, email = ?, phone = ?, status = ?, admin_notes = ?, updated_at = ?
-       WHERE id = ?`,
-    ).run(
-      parsed.data.fullName?.trim() ?? String(existing.full_name),
-      nextEmail,
-      parsed.data.phone?.trim() ?? String(existing.phone ?? ''),
-      nextStatus,
-      parsed.data.adminNotes ?? String(existing.admin_notes ?? ''),
-      now,
-      req.params.id,
-    );
-
-    if (nextStatus === 'suspended' || nextStatus === 'canceled') {
-      revokeUserSessions(db, req.params.id);
-    }
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'client.updated',
-      entityType: 'user',
-      entityId: req.params.id,
-      summary: `Perfil de cliente atualizado (${nextStatus})`,
-      ipAddress: req.ip,
-    });
-
-    res.json({ ok: true });
-  });
-
-  router.post('/clients/:id/enrollments', (req, res) => {
-    const parsed = manualEnrollmentSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Dados de liberação inválidos.' });
-      return;
-    }
-
-    const db = getDb();
-    const client = db
-      .prepare("SELECT id, full_name FROM users WHERE id = ? AND role = 'member'")
-      .get(req.params.id) as { id: string; full_name: string } | undefined;
-    if (!client) {
-      res.status(404).json({ error: 'Cliente não encontrada.' });
-      return;
-    }
-
-    const product = db
-      .prepare('SELECT * FROM products WHERE id = ?')
-      .get(parsed.data.productId) as
-      | {
-          id: string;
-          name: string;
-          individual_mentorships_count: number;
-          group_mentorships_access: number;
-          access_duration_days: number | null;
-        }
-      | undefined;
-    if (!product) {
-      res.status(404).json({ error: 'Produto não encontrado.' });
-      return;
-    }
-
-    const now = nowIso();
-    const durationDays =
-      parsed.data.accessDurationDays !== undefined
-        ? parsed.data.accessDurationDays
-        : product.access_duration_days;
-    const expiresAt = durationDays ? addDaysIso(now, durationDays) : null;
-    const enrollmentId = newId();
-
-    db.prepare(
-      `INSERT INTO enrollments (
-        id, user_id, product_id, source, status,
-        individual_mentorships_granted, group_mentorships_access,
-        granted_at, expires_at, created_at, updated_at
-      ) VALUES (?, ?, ?, 'manual', 'active', ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      enrollmentId,
-      client.id,
-      product.id,
-      parsed.data.individualMentorshipsGranted ?? product.individual_mentorships_count,
-      parsed.data.groupMentorshipsAccess !== undefined
-        ? parsed.data.groupMentorshipsAccess
-          ? 1
-          : 0
-        : product.group_mentorships_access,
-      now,
-      expiresAt,
-      now,
-      now,
-    );
-
-    db.prepare("UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND status = 'pending'").run(
-      now,
-      client.id,
-    );
-
-    createNotification(db, {
-      userId: client.id,
-      type: 'access_granted',
-      title: `Acesso liberado: ${product.name}`,
-      body: 'Camila liberou seu acesso ao programa na área de membros.',
-      linkUrl: '/app/conteudos',
-    });
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'enrollment.manual_grant',
-      entityType: 'enrollment',
-      entityId: enrollmentId,
-      summary: `Acesso manual liberado para ${client.full_name}: ${product.name}`,
-      ipAddress: req.ip,
-    });
-
-    res.status(201).json({ id: enrollmentId });
-  });
-
-  router.delete('/clients/:id/enrollments/:enrollmentId', (req, res) => {
-    const db = getDb();
-    db.prepare(
-      "UPDATE enrollments SET status = 'revoked', updated_at = ? WHERE id = ? AND user_id = ?",
-    ).run(nowIso(), req.params.enrollmentId, req.params.id);
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'enrollment.revoked',
-      entityType: 'enrollment',
-      entityId: req.params.enrollmentId,
-      summary: `Matrícula ${req.params.enrollmentId} revogada`,
-      ipAddress: req.ip,
-    });
-
-    res.json({ ok: true });
-  });
-
-  router.post('/clients/:id/overrides', (req, res) => {
-    const parsed = overrideSchema.safeParse(req.body);
-    if (!parsed.success || (!parsed.data.moduleId && !parsed.data.lessonId)) {
-      res.status(400).json({ error: 'Selecione um módulo ou aula e o modo de acesso.' });
-      return;
-    }
-
-    const db = getDb();
-    const id = newId();
-    db.prepare(
-      `INSERT INTO user_content_overrides (id, user_id, module_id, lesson_id, access_mode, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      req.params.id,
-      parsed.data.moduleId ?? null,
-      parsed.data.lessonId ?? null,
-      parsed.data.accessMode,
-      parsed.data.reason,
-      nowIso(),
-    );
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: `content_override.${parsed.data.accessMode}`,
-      entityType: 'user',
-      entityId: req.params.id,
-      summary: `Regra individual (${parsed.data.accessMode}) aplicada ao cliente`,
-      ipAddress: req.ip,
-    });
-
-    res.status(201).json({ id });
-  });
-
-  router.delete('/clients/:id/overrides/:overrideId', (req, res) => {
-    const db = getDb();
-    db.prepare('DELETE FROM user_content_overrides WHERE id = ? AND user_id = ?').run(
-      req.params.overrideId,
-      req.params.id,
-    );
-    res.json({ ok: true });
-  });
-
-  // --- SUBSCRIPTIONS / ASSINATURAS (Mensal 1-2 sessões & Pacote 6 Sessões) ---
-  router.get('/subscriptions', (req, res) => {
-    const db = getDb();
-    const status = typeof req.query.status === 'string' ? req.query.status : '';
-    const cycle = typeof req.query.cycle === 'string' ? req.query.cycle : '';
-    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
-
-    let sql = `
-      SELECT e.*,
-             u.full_name AS client_name, u.email AS client_email, u.phone AS client_phone, u.cpf AS client_cpf, u.status AS client_status,
-             p.name AS product_name, p.billing_cycle, p.price_cents, p.access_duration_days,
-             p.individual_mentorships_count AS product_sessions_count,
-             (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'completed') AS completed_sessions,
-             (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'scheduled') AS scheduled_sessions
-      FROM enrollments e
-      JOIN users u ON u.id = e.user_id
-      JOIN products p ON p.id = e.product_id
-      WHERE u.role = 'member'
-    `;
-    const params: string[] = [];
-
-    if (status && ['active', 'expired', 'revoked'].includes(status)) {
-      sql += ' AND e.status = ?';
-      params.push(status);
-    }
-    if (cycle) {
-      sql += ' AND p.billing_cycle = ?';
-      params.push(cycle);
-    }
-    if (search) {
-      const like = `%${search}%`;
-      const digits = search.replace(/\D/g, '');
-      if (digits.length >= 2) {
-        const dLike = `%${digits}%`;
-        sql += ` AND (
-          LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(p.name) LIKE ?
-          OR LOWER(COALESCE(u.phone, '')) LIKE ? OR LOWER(COALESCE(u.cpf, '')) LIKE ?
-          OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(u.phone, ''), '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
-          OR REPLACE(REPLACE(REPLACE(COALESCE(u.cpf, ''), '.', ''), '-', ''), ' ', '') LIKE ?
-        )`;
-        params.push(like, like, like, like, like, dLike, dLike);
-      } else {
-        sql +=
-          " AND (LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(p.name) LIKE ? OR LOWER(COALESCE(u.phone, '')) LIKE ? OR LOWER(COALESCE(u.cpf, '')) LIKE ?)";
-        params.push(like, like, like, like, like);
+      if (!existing) {
+        res.status(404).json({ error: 'Cliente não encontrada.' });
+        return;
       }
+
+      const nextEmail = parsed.data.email
+        ? parsed.data.email.trim().toLowerCase()
+        : String(existing.email);
+      if (nextEmail !== existing.email) {
+        const conflict = await db.get(
+          'SELECT id FROM users WHERE email = ? AND id != ?',
+          nextEmail,
+          req.params.id,
+        );
+        if (conflict) {
+          res.status(409).json({ error: 'Outro usuário já utiliza este e-mail.' });
+          return;
+        }
+      }
+
+      const nextStatus = parsed.data.status ?? String(existing.status);
+      const now = nowIso();
+
+      await db.run(
+        `UPDATE users
+         SET full_name = ?, email = ?, phone = ?, status = ?, admin_notes = ?, updated_at = ?
+         WHERE id = ?`,
+        parsed.data.fullName?.trim() ?? String(existing.full_name),
+        nextEmail,
+        parsed.data.phone?.trim() ?? String(existing.phone ?? ''),
+        nextStatus,
+        parsed.data.adminNotes ?? String(existing.admin_notes ?? ''),
+        now,
+        req.params.id,
+      );
+
+      if (nextStatus === 'suspended' || nextStatus === 'canceled') {
+        await revokeUserSessions(db, req.params.id);
+      }
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'client.updated',
+        entityType: 'user',
+        entityId: req.params.id,
+        summary: `Perfil de cliente atualizado (${nextStatus})`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
-    sql += " ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END, e.created_at DESC";
-
-    const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-    const subscriptions = rows.map((r) => {
-      const granted = Number(r.individual_mentorships_granted ?? 0);
-      const completed = Number(r.completed_sessions ?? 0);
-      return {
-        ...r,
-        granted_sessions: granted,
-        completed_sessions: completed,
-        scheduled_sessions: Number(r.scheduled_sessions ?? 0),
-        remaining_sessions: Math.max(0, granted - completed),
-        certificate_eligible: completed >= 6,
-      };
-    });
-
-    res.json({ subscriptions });
   });
 
-  router.patch('/subscriptions/:id', (req, res) => {
-    const schema = z.object({
-      status: z.enum(['active', 'expired', 'revoked']).optional(),
-      individualMentorshipsGranted: z.number().int().min(0).max(500).optional(),
-      extendDays: z.number().int().min(1).max(730).optional(),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
-      return;
+  router.post('/clients/:id/enrollments', async (req, res, next) => {
+    try {
+      const parsed = manualEnrollmentSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Dados de liberação inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const client = await db.get<{ id: string; full_name: string }>(
+        "SELECT id, full_name FROM users WHERE id = ? AND role = 'member'",
+        req.params.id,
+      );
+      if (!client) {
+        res.status(404).json({ error: 'Cliente não encontrada.' });
+        return;
+      }
+
+      const product = await db.get<{
+        id: string;
+        name: string;
+        individual_mentorships_count: number;
+        group_mentorships_access: number;
+        access_duration_days: number | null;
+      }>('SELECT * FROM products WHERE id = ?', parsed.data.productId);
+      if (!product) {
+        res.status(404).json({ error: 'Produto não encontrado.' });
+        return;
+      }
+
+      const now = nowIso();
+      const durationDays =
+        parsed.data.accessDurationDays !== undefined
+          ? parsed.data.accessDurationDays
+          : product.access_duration_days;
+      const expiresAt = durationDays ? addDaysIso(now, durationDays) : null;
+      const enrollmentId = newId();
+
+      await db.run(
+        `INSERT INTO enrollments (
+          id, user_id, product_id, source, status,
+          individual_mentorships_granted, group_mentorships_access,
+          granted_at, expires_at, created_at, updated_at
+        ) VALUES (?, ?, ?, 'manual', 'active', ?, ?, ?, ?, ?, ?)`,
+        enrollmentId,
+        client.id,
+        product.id,
+        parsed.data.individualMentorshipsGranted ?? product.individual_mentorships_count,
+        parsed.data.groupMentorshipsAccess !== undefined
+          ? parsed.data.groupMentorshipsAccess
+            ? 1
+            : 0
+          : product.group_mentorships_access,
+        now,
+        expiresAt,
+        now,
+        now,
+      );
+
+      await db.run(
+        "UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND status = 'pending'",
+        now,
+        client.id,
+      );
+
+      await createNotification(db, {
+        userId: client.id,
+        type: 'access_granted',
+        title: `Acesso liberado: ${product.name}`,
+        body: 'Camila liberou seu acesso ao programa na área de membros.',
+        linkUrl: '/app/conteudos',
+      });
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'enrollment.manual_grant',
+        entityType: 'enrollment',
+        entityId: enrollmentId,
+        summary: `Acesso manual liberado para ${client.full_name}: ${product.name}`,
+        ipAddress: req.ip,
+      });
+
+      res.status(201).json({ id: enrollmentId });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    const db = getDb();
-    const existing = db.prepare('SELECT * FROM enrollments WHERE id = ?').get(req.params.id) as
-      | Record<string, unknown>
-      | undefined;
+  router.delete('/clients/:id/enrollments/:enrollmentId', async (req, res, next) => {
+    try {
+      const db = getDb();
+      await db.run(
+        "UPDATE enrollments SET status = 'revoked', updated_at = ? WHERE id = ? AND user_id = ?",
+        nowIso(),
+        req.params.enrollmentId,
+        req.params.id,
+      );
 
-    if (!existing) {
-      res.status(404).json({ error: 'Assinatura não encontrada.' });
-      return;
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'enrollment.revoked',
+        entityType: 'enrollment',
+        entityId: req.params.enrollmentId,
+        summary: `Matrícula ${req.params.enrollmentId} revogada`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    const now = nowIso();
-    const nextStatus = parsed.data.status ?? String(existing.status);
-    const nextGranted =
-      parsed.data.individualMentorshipsGranted ?? Number(existing.individual_mentorships_granted);
+  router.post('/clients/:id/overrides', async (req, res, next) => {
+    try {
+      const parsed = overrideSchema.safeParse(req.body);
+      if (!parsed.success || (!parsed.data.moduleId && !parsed.data.lessonId)) {
+        res.status(400).json({ error: 'Selecione um módulo ou aula e o modo de acesso.' });
+        return;
+      }
 
-    let nextExpires = existing.expires_at ? String(existing.expires_at) : null;
-    if (parsed.data.extendDays) {
-      const base =
-        nextExpires && new Date(nextExpires).getTime() > Date.now() ? nextExpires : now;
-      nextExpires = addDaysIso(base, parsed.data.extendDays);
+      const db = getDb();
+      const id = newId();
+      await db.run(
+        `INSERT INTO user_content_overrides (id, user_id, module_id, lesson_id, access_mode, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        req.params.id,
+        parsed.data.moduleId ?? null,
+        parsed.data.lessonId ?? null,
+        parsed.data.accessMode,
+        parsed.data.reason,
+        nowIso(),
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: `content_override.${parsed.data.accessMode}`,
+        entityType: 'user',
+        entityId: req.params.id,
+        summary: `Regra individual (${parsed.data.accessMode}) aplicada ao cliente`,
+        ipAddress: req.ip,
+      });
+
+      res.status(201).json({ id });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    db.prepare(
-      `UPDATE enrollments
-       SET status = ?, individual_mentorships_granted = ?, expires_at = ?, updated_at = ?
-       WHERE id = ?`,
-    ).run(nextStatus, nextGranted, nextExpires, now, req.params.id);
+  router.delete('/clients/:id/overrides/:overrideId', async (req, res, next) => {
+    try {
+      const db = getDb();
+      await db.run(
+        'DELETE FROM user_content_overrides WHERE id = ? AND user_id = ?',
+        req.params.overrideId,
+        req.params.id,
+      );
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
 
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'subscription.updated',
-      entityType: 'enrollment',
-      entityId: req.params.id,
-      summary: `Assinatura atualizada (${nextStatus}, ${nextGranted} sessões).`,
-      ipAddress: req.ip,
-    });
+  // --- SUBSCRIPTIONS / ASSINATURAS ---
+  router.get('/subscriptions', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const status = typeof req.query.status === 'string' ? req.query.status : '';
+      const cycle = typeof req.query.cycle === 'string' ? req.query.cycle : '';
+      const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
 
-    res.json({ ok: true });
+      let sql = `
+        SELECT e.*,
+               u.full_name AS client_name, u.email AS client_email, u.phone AS client_phone, u.cpf AS client_cpf, u.status AS client_status,
+               p.name AS product_name, p.billing_cycle, p.price_cents, p.access_duration_days,
+               p.individual_mentorships_count AS product_sessions_count,
+               (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'completed') AS completed_sessions,
+               (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'scheduled') AS scheduled_sessions
+        FROM enrollments e
+        JOIN users u ON u.id = e.user_id
+        JOIN products p ON p.id = e.product_id
+        WHERE u.role = 'member'
+      `;
+      const params: string[] = [];
+
+      if (status && ['active', 'expired', 'revoked'].includes(status)) {
+        sql += ' AND e.status = ?';
+        params.push(status);
+      }
+      if (cycle) {
+        sql += ' AND p.billing_cycle = ?';
+        params.push(cycle);
+      }
+      if (search) {
+        const like = `%${search}%`;
+        const digits = search.replace(/\D/g, '');
+        if (digits.length >= 2) {
+          const dLike = `%${digits}%`;
+          sql += ` AND (
+            LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(p.name) LIKE ?
+            OR LOWER(COALESCE(u.phone, '')) LIKE ? OR LOWER(COALESCE(u.cpf, '')) LIKE ?
+            OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(u.phone, ''), '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
+            OR REPLACE(REPLACE(REPLACE(COALESCE(u.cpf, ''), '.', ''), '-', ''), ' ', '') LIKE ?
+          )`;
+          params.push(like, like, like, like, like, dLike, dLike);
+        } else {
+          sql +=
+            " AND (LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(p.name) LIKE ? OR LOWER(COALESCE(u.phone, '')) LIKE ? OR LOWER(COALESCE(u.cpf, '')) LIKE ?)";
+          params.push(like, like, like, like, like);
+        }
+      }
+      sql += " ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END, e.created_at DESC";
+
+      const rows = await db.all<Record<string, unknown>>(sql, ...params);
+      const subscriptions = rows.map((r) => {
+        const granted = Number(r.individual_mentorships_granted ?? 0);
+        const completed = Number(r.completed_sessions ?? 0);
+        return {
+          ...r,
+          granted_sessions: granted,
+          completed_sessions: completed,
+          scheduled_sessions: Number(r.scheduled_sessions ?? 0),
+          remaining_sessions: Math.max(0, granted - completed),
+          certificate_eligible: completed >= 6,
+        };
+      });
+
+      res.json({ subscriptions });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/subscriptions/:id', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        status: z.enum(['active', 'expired', 'revoked']).optional(),
+        individualMentorshipsGranted: z.number().int().min(0).max(500).optional(),
+        extendDays: z.number().int().min(1).max(730).optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const existing = await db.get<Record<string, unknown>>(
+        'SELECT * FROM enrollments WHERE id = ?',
+        req.params.id,
+      );
+
+      if (!existing) {
+        res.status(404).json({ error: 'Assinatura não encontrada.' });
+        return;
+      }
+
+      const now = nowIso();
+      const nextStatus = parsed.data.status ?? String(existing.status);
+      const nextGranted =
+        parsed.data.individualMentorshipsGranted ?? Number(existing.individual_mentorships_granted);
+
+      let nextExpires = existing.expires_at ? String(existing.expires_at) : null;
+      if (parsed.data.extendDays) {
+        const base =
+          nextExpires && new Date(nextExpires).getTime() > Date.now() ? nextExpires : now;
+        nextExpires = addDaysIso(base, parsed.data.extendDays);
+      }
+
+      await db.run(
+        `UPDATE enrollments
+         SET status = ?, individual_mentorships_granted = ?, expires_at = ?, updated_at = ?
+         WHERE id = ?`,
+        nextStatus,
+        nextGranted,
+        nextExpires,
+        now,
+        req.params.id,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'subscription.updated',
+        entityType: 'enrollment',
+        entityId: req.params.id,
+        summary: `Assinatura atualizada (${nextStatus}, ${nextGranted} sessões).`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
   });
 
   return router;

@@ -8,6 +8,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  LockKeyhole,
   Palette,
   Save,
   Unlink,
@@ -18,12 +19,13 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
+import { GoogleMeetIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 import { useConfig } from '../../context/ConfigContext';
 
-type SettingsTab = 'geral' | 'video' | 'mentorias' | 'google' | 'backups';
+type SettingsTab = 'geral' | 'video' | 'mentorias' | 'google' | 'seguranca' | 'backups';
 
 const TABS: Array<{
   id: SettingsTab;
@@ -34,6 +36,7 @@ const TABS: Array<{
   { id: 'video', label: 'Vídeo na Home', icon: Video },
   { id: 'mentorias', label: 'Mentorias & Pagamentos', icon: CreditCard },
   { id: 'google', label: 'Google Meet / Agenda', icon: Calendar },
+  { id: 'seguranca', label: 'Segurança & Senha', icon: LockKeyhole },
   { id: 'backups', label: 'Backups', icon: Database },
 ];
 
@@ -42,9 +45,21 @@ export function AdminSettingsPage() {
   const { refreshConfig } = useConfig();
   const [searchParams] = useSearchParams();
 
-  const [tab, setTab] = useState<SettingsTab>(() =>
-    searchParams.get('google') ? 'google' : 'geral',
-  );
+  const [tab, setTab] = useState<SettingsTab>(() => {
+    if (searchParams.get('google') || searchParams.get('integracao') === 'google') return 'google';
+    const qTab = searchParams.get('tab');
+    if (
+      qTab === 'geral' ||
+      qTab === 'video' ||
+      qTab === 'mentorias' ||
+      qTab === 'google' ||
+      qTab === 'seguranca' ||
+      qTab === 'backups'
+    ) {
+      return qTab;
+    }
+    return 'geral';
+  });
 
   const [platformName, setPlatformName] = useState('');
   const [platformTagline, setPlatformTagline] = useState('');
@@ -80,6 +95,38 @@ export function AdminSettingsPage() {
     Array<{ filename: string; sizeBytes: number; createdAt: string }>
   >([]);
   const [saving, setSaving] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  async function handleChangeAdminPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      showToast('A nova senha deve ter no mínimo 8 caracteres.', 'error');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast('A confirmação da nova senha não confere.', 'error');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await apiFetch('/api/admin/settings/password', {
+        method: 'PUT',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      showToast('Senha da administradora alterada com sucesso!', 'success');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao alterar senha.', 'error');
+    } finally {
+      setSavingPassword(false);
+    }
+  }
 
   async function loadAll() {
     const [sRes, bRes] = await Promise.all([
@@ -497,13 +544,18 @@ export function AdminSettingsPage() {
       {tab === 'google' && (
         <Card className="space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
-                Integração Google Calendar & Google Meet
-              </h2>
-              <p className="mt-0.5 text-xs text-[#665B69]">
-                OAuth 2.0 oficial para geração automática de links Google Meet em mentorias.
-              </p>
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#E8E1D9] bg-white shadow-xs">
+                <GoogleMeetIcon size={26} />
+              </div>
+              <div>
+                <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                  Integração Google Calendar & Google Meet
+                </h2>
+                <p className="mt-0.5 text-xs text-[#665B69]">
+                  OAuth 2.0 oficial para geração automática de links Google Meet em mentorias.
+                </p>
+              </div>
             </div>
             {googleStatus?.connected ? (
               <Badge tone="success">
@@ -552,7 +604,54 @@ export function AdminSettingsPage() {
         </Card>
       )}
 
-      {/* Tab 4: Backups */}
+      {/* Tab 5: Admin Security & Password */}
+      {tab === 'seguranca' && (
+        <Card className="max-w-xl space-y-4">
+          <div>
+            <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+              Alterar Senha da Administradora
+            </h2>
+            <p className="mt-0.5 text-xs text-[#665B69]">
+              Substitua a senha inicial da conta administrativa com segurança. Sessões antigas em
+              outros dispositivos serão encerradas automaticamente.
+            </p>
+          </div>
+          <form onSubmit={handleChangeAdminPassword} className="space-y-3.5">
+            <Input
+              label="Senha atual"
+              type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              required
+            />
+            <Input
+              label="Nova senha (mínimo 8 caracteres)"
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              required
+            />
+            <Input
+              label="Confirmar nova senha"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              required
+            />
+            <div className="flex justify-end pt-1">
+              <Button type="submit" loading={savingPassword}>
+                <LockKeyhole className="h-4 w-4" />
+                Atualizar senha administrativa
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Tab 6: Backups */}
       {tab === 'backups' && (
         <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

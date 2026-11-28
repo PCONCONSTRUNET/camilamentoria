@@ -20,11 +20,11 @@ import {
 import { BrandLogo } from '../../components/brand/BrandLogo';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
-import { openCookieSettings } from '../../lib/cookieConsent';
 import { Badge } from '../../components/ui/Badge';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
 import { useConfig } from '../../context/ConfigContext';
-import seloGarantia from '../../assets/selo-garantia.png';
+import { useBodyScrollLock } from '../../lib/scrollLock';
+import seloGarantia from '../../assets/selo-garantia.webp';
 import {
   apiFetch,
   BILLING_CYCLE_LABELS,
@@ -51,8 +51,8 @@ interface PublicProduct {
 
 const FAQ_ITEMS = [
   {
-    q: 'Como funcionam as mentorias ao vivo?',
-    a: 'As sessões individuais acontecem ao vivo pelo Google Meet em horários definidos no fuso de Brasília. Você acompanha a contagem regressiva e entra com um clique pela própria área de membros.',
+    q: 'Como funcionam e quanto tempo duram as mentorias ao vivo?',
+    a: 'As sessões individuais têm duração mínima de 2 horas cada e acontecem ao vivo pelo Google Meet ou WhatsApp, em horários definidos no fuso de Brasília. Você acompanha a contagem regressiva e entra com um clique pela própria área de membros.',
   },
   {
     q: 'Consigo acessar tudo pelo celular?',
@@ -76,6 +76,7 @@ export function LandingPage() {
   const [activeProgramIdx, setActiveProgramIdx] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const programsRailRef = useRef<HTMLDivElement | null>(null);
+  useBodyScrollLock(menuOpen);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -323,6 +324,14 @@ export function LandingPage() {
                     <span>Política de Reembolso (7 dias)</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
+                  <Link
+                    to="/cookies"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049] hover:bg-[#FAF6FB]"
+                  >
+                    <span>Preferências de Cookies</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
                 </div>
               </div>
             </div>
@@ -430,7 +439,7 @@ export function LandingPage() {
                 Mentorias ao Vivo
               </h3>
               <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Sessões individuais 1:1 via Google Meet com lembretes automáticos.
+                Sessões individuais 1:1 com duração mínima de 2 horas via Google Meet ou WhatsApp e lembretes automáticos.
               </p>
             </Card>
 
@@ -762,13 +771,12 @@ export function LandingPage() {
               >
                 Privacidade (LGPD)
               </Link>
-              <button
-                type="button"
-                onClick={openCookieSettings}
+              <Link
+                to="/cookies"
                 className="inline-flex min-h-[36px] items-center rounded-full border border-[#D4C4D8] bg-white px-3.5 py-1.5 font-semibold text-[#3E0049] shadow-xs transition hover:border-[#3E0049] hover:bg-[#F7F1FA]"
               >
                 Cookies
-              </button>
+              </Link>
             </div>
           </div>
         </div>

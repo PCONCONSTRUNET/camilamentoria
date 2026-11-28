@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../../db/connection.js';
 import { env } from '../../config/env.js';
 import { decryptSecret, encryptSecret, newId, safeCompareHex } from '../../utils/crypto.js';
 import { formatIsoWithOffset, nowIso, SAO_PAULO_TZ } from '../../utils/timezone.js';
@@ -43,10 +43,10 @@ interface GoogleEventPayload {
 
 export class GoogleCalendarMeetProvider implements ConferenceProvider {
   readonly kind = 'google_meet' as const;
-  private readonly db: DatabaseSync;
+  private readonly db: DbExecutor;
   private readonly fetchFn: FetchLike;
 
-  constructor(db: DatabaseSync, fetchFn: FetchLike = fetch) {
+  constructor(db: DbExecutor, fetchFn: FetchLike = fetch) {
     this.db = db;
     this.fetchFn = fetchFn;
   }
@@ -100,19 +100,19 @@ export class GoogleCalendarMeetProvider implements ConferenceProvider {
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }
 
-  getConnectionStatus(): {
+  async getConnectionStatus(): Promise<{
     oauthAppConfigured: boolean;
     connected: boolean;
     googleEmail: string | null;
     connectedAt: string | null;
     lastError: string | null;
-  } {
+  }> {
     const oauthAppConfigured = GoogleCalendarMeetProvider.isOAuthAppConfigured();
-    const row = this.db
-      .prepare('SELECT google_email, connected_at, last_error FROM google_oauth_tokens LIMIT 1')
-      .get() as
-      | { google_email: string | null; connected_at: string; last_error: string | null }
-      | undefined;
+    const row = await this.db.get<{
+      google_email: string | null;
+      connected_at: string;
+      last_error: string | null;
+    }>('SELECT google_email, connected_at, last_error FROM google_oauth_tokens LIMIT 1');
 
     return {
       oauthAppConfigured,
@@ -172,9 +172,10 @@ export class GoogleCalendarMeetProvider implements ConferenceProvider {
       ? new Date(Date.now() + tokenData.expires_in * 1000).toISOString()
       : null;
 
-    const existing = this.db
-      .prepare('SELECT id, refresh_token_enc FROM google_oauth_tokens WHERE user_id = ?')
-      .get(adminUserId) as { id: string; refresh_token_enc: string | null } | undefined;
+    const existing = await this.db.get<{ id: string; refresh_token_enc: string | null }>(
+      'SELECT id, refresh_token_enc FROM google_oauth_tokens WHERE user_id = ?',
+      adminUserId,
+    );
 
     const accessEnc = encryptSecret(tokenData.access_token);
     const refreshEnc = tokenData.refresh_token
@@ -182,46 +183,46 @@ export class GoogleCalendarMeetProvider implements ConferenceProvider {
       : existing?.refresh_token_enc ?? null;
 
     if (existing) {
-      this.db
-        .prepare(
-          `UPDATE google_oauth_tokens
-           SET google_email = ?, access_token_enc = ?, refresh_token_enc = ?, scope = ?,
-               expires_at = ?, last_error = NULL, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(googleEmail, accessEnc, refreshEnc, tokenData.scope ?? null, expiresAt, now, existing.id);
+      await this.db.run(
+        `UPDATE google_oauth_tokens
+         SET google_email = ?, access_token_enc = ?, refresh_token_enc = ?, scope = ?,
+             expires_at = ?, last_error = NULL, updated_at = ?
+         WHERE id = ?`,
+        googleEmail,
+        accessEnc,
+        refreshEnc,
+        tokenData.scope ?? null,
+        expiresAt,
+        now,
+        existing.id,
+      );
     } else {
-      this.db
-        .prepare(
-          `INSERT INTO google_oauth_tokens (
-            id, user_id, google_email, access_token_enc, refresh_token_enc, scope,
-            expires_at, last_error, connected_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-        )
-        .run(
-          newId(),
-          adminUserId,
-          googleEmail,
-          accessEnc,
-          refreshEnc,
-          tokenData.scope ?? null,
-          expiresAt,
-          now,
-          now,
-        );
+      await this.db.run(
+        `INSERT INTO google_oauth_tokens (
+          id, user_id, google_email, access_token_enc, refresh_token_enc, scope,
+          expires_at, last_error, connected_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+        newId(),
+        adminUserId,
+        googleEmail,
+        accessEnc,
+        refreshEnc,
+        tokenData.scope ?? null,
+        expiresAt,
+        now,
+        now,
+      );
     }
 
     return { googleEmail };
   }
 
-  disconnect(): void {
-    this.db.prepare('DELETE FROM google_oauth_tokens').run();
+  async disconnect(): Promise<void> {
+    await this.db.run('DELETE FROM google_oauth_tokens');
   }
 
   private async getValidAccessToken(forceRefresh = false): Promise<string | null> {
-    const row = this.db
-      .prepare('SELECT * FROM google_oauth_tokens LIMIT 1')
-      .get() as GoogleTokenRow | undefined;
+    const row = await this.db.get<GoogleTokenRow>('SELECT * FROM google_oauth_tokens LIMIT 1');
 
     if (!row) return null;
 
@@ -252,9 +253,12 @@ export class GoogleCalendarMeetProvider implements ConferenceProvider {
 
     if (!res.ok) {
       const msg = `Token Google expirado ou revogado (${res.status}). Reconecte a conta Google nas configurações.`;
-      this.db
-        .prepare('UPDATE google_oauth_tokens SET last_error = ?, updated_at = ? WHERE id = ?')
-        .run(msg, nowIso(), row.id);
+      await this.db.run(
+        'UPDATE google_oauth_tokens SET last_error = ?, updated_at = ? WHERE id = ?',
+        msg,
+        nowIso(),
+        row.id,
+      );
       throw new Error(msg);
     }
 
@@ -263,13 +267,15 @@ export class GoogleCalendarMeetProvider implements ConferenceProvider {
       ? new Date(Date.now() + data.expires_in * 1000).toISOString()
       : null;
 
-    this.db
-      .prepare(
-        `UPDATE google_oauth_tokens
-         SET access_token_enc = ?, expires_at = ?, last_error = NULL, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(encryptSecret(data.access_token), expiresAt, nowIso(), row.id);
+    await this.db.run(
+      `UPDATE google_oauth_tokens
+       SET access_token_enc = ?, expires_at = ?, last_error = NULL, updated_at = ?
+       WHERE id = ?`,
+      encryptSecret(data.access_token),
+      expiresAt,
+      nowIso(),
+      row.id,
+    );
 
     return data.access_token;
   }

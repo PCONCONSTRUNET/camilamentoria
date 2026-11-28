@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../../db/connection.js';
 import { newId } from '../../utils/crypto.js';
 import { nowIso, formatDateTimeBr } from '../../utils/timezone.js';
 import { dispatchPushToUser } from './WebPushService.js';
@@ -24,13 +24,15 @@ export interface CreateNotificationInput {
   metadata?: Record<string, unknown>;
 }
 
-export function createNotification(db: DatabaseSync, input: CreateNotificationInput): string {
+export async function createNotification(
+  db: DbExecutor,
+  input: CreateNotificationInput,
+): Promise<string> {
   const id = newId();
   const now = nowIso();
-  db.prepare(
+  await db.run(
     `INSERT INTO notifications (id, user_id, type, title, body, link_url, metadata_json, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
     id,
     input.userId,
     input.type,
@@ -52,14 +54,14 @@ export function createNotification(db: DatabaseSync, input: CreateNotificationIn
   return id;
 }
 
-export function notifyUsers(
-  db: DatabaseSync,
+export async function notifyUsers(
+  db: DbExecutor,
   userIds: string[],
   payload: Omit<CreateNotificationInput, 'userId'>,
-): number {
+): Promise<number> {
   const uniqueIds = Array.from(new Set(userIds));
   for (const userId of uniqueIds) {
-    createNotification(db, { ...payload, userId });
+    await createNotification(db, { ...payload, userId });
   }
   return uniqueIds.length;
 }
@@ -68,10 +70,10 @@ export function notifyUsers(
  * Checks upcoming individual and group mentorships against configured reminder offsets
  * (e.g. 1440 = 24h, 60 = 1h, 15 = 15min) and sends one-time reminders without duplicates.
  */
-export function runReminderSweep(db: DatabaseSync, referenceNow = new Date()): number {
-  const settings = db
-    .prepare('SELECT reminder_offsets_json FROM platform_settings WHERE id = 1')
-    .get() as { reminder_offsets_json: string } | undefined;
+export async function runReminderSweep(db: DbExecutor, referenceNow = new Date()): Promise<number> {
+  const settings = await db.get<{ reminder_offsets_json: string }>(
+    'SELECT reminder_offsets_json FROM platform_settings WHERE id = 1',
+  );
 
   let offsets: number[] = [1440, 60, 15];
   if (settings?.reminder_offsets_json) {
@@ -91,36 +93,34 @@ export function runReminderSweep(db: DatabaseSync, referenceNow = new Date()): n
   const nowStr = referenceNow.toISOString();
   let sentCount = 0;
 
-  // Individual mentorships
-  const individual = db
-    .prepare(
-      `SELECT id, user_id, title, starts_at
-       FROM mentorships
-       WHERE status = 'scheduled' AND starts_at > ? AND starts_at <= ?`,
-    )
-    .all(nowStr, horizonIso) as Array<{
+  const individual = await db.all<{
     id: string;
     user_id: string;
     title: string;
     starts_at: string;
-  }>;
+  }>(
+    `SELECT id, user_id, title, starts_at
+     FROM mentorships
+     WHERE status = 'scheduled' AND starts_at > ? AND starts_at <= ?`,
+    nowStr,
+    horizonIso,
+  );
 
   for (const m of individual) {
     const diffMinutes = (new Date(m.starts_at).getTime() - nowMs) / 60_000;
     for (const offset of offsets) {
-      // Trigger within [offset - 10, offset] or any time inside window if missed before start
       if (diffMinutes <= offset && diffMinutes > Math.max(0, offset - 30)) {
-        const already = db
-          .prepare(
-            `SELECT 1 FROM mentorship_reminders_sent
-             WHERE kind = 'individual' AND mentorship_id = ? AND user_id = ? AND offset_minutes = ?`,
-          )
-          .get(m.id, m.user_id, offset);
+        const already = await db.get(
+          `SELECT 1 FROM mentorship_reminders_sent
+           WHERE kind = 'individual' AND mentorship_id = ? AND user_id = ? AND offset_minutes = ?`,
+          m.id,
+          m.user_id,
+          offset,
+        );
         if (!already) {
           const when = formatDateTimeBr(m.starts_at);
-          const label =
-            offset >= 60 ? `${Math.round(offset / 60)}h` : `${offset} minutos`;
-          createNotification(db, {
+          const label = offset >= 60 ? `${Math.round(offset / 60)}h` : `${offset} minutos`;
+          await createNotification(db, {
             userId: m.user_id,
             type: 'mentorship_reminder',
             title: `Lembrete de mentoria (${label})`,
@@ -128,46 +128,46 @@ export function runReminderSweep(db: DatabaseSync, referenceNow = new Date()): n
             linkUrl: '/app/mentorias',
             metadata: { mentorshipId: m.id, offsetMinutes: offset },
           });
-          db.prepare(
+          await db.run(
             `INSERT INTO mentorship_reminders_sent (id, kind, mentorship_id, user_id, offset_minutes, sent_at)
              VALUES (?, 'individual', ?, ?, ?, ?)`,
-          ).run(newId(), m.id, m.user_id, offset, nowStr);
+            newId(),
+            m.id,
+            m.user_id,
+            offset,
+            nowStr,
+          );
           sentCount += 1;
         }
       }
     }
   }
 
-  // Group mentorships
-  const groupList = db
-    .prepare(
-      `SELECT id, title, starts_at
-       FROM group_mentorships
-       WHERE status = 'published' AND starts_at > ? AND starts_at <= ?`,
-    )
-    .all(nowStr, horizonIso) as Array<{
-    id: string;
-    title: string;
-    starts_at: string;
-  }>;
+  const groupList = await db.all<{ id: string; title: string; starts_at: string }>(
+    `SELECT id, title, starts_at
+     FROM group_mentorships
+     WHERE status = 'published' AND starts_at > ? AND starts_at <= ?`,
+    nowStr,
+    horizonIso,
+  );
 
   for (const gm of groupList) {
     const diffMinutes = (new Date(gm.starts_at).getTime() - nowMs) / 60_000;
-    const members = getAuthorizedGroupMentorshipMemberIds(db, gm.id);
+    const members = await getAuthorizedGroupMentorshipMemberIds(db, gm.id);
     for (const offset of offsets) {
       if (diffMinutes <= offset && diffMinutes > Math.max(0, offset - 30)) {
         for (const userId of members) {
-          const already = db
-            .prepare(
-              `SELECT 1 FROM mentorship_reminders_sent
-               WHERE kind = 'group' AND mentorship_id = ? AND user_id = ? AND offset_minutes = ?`,
-            )
-            .get(gm.id, userId, offset);
+          const already = await db.get(
+            `SELECT 1 FROM mentorship_reminders_sent
+             WHERE kind = 'group' AND mentorship_id = ? AND user_id = ? AND offset_minutes = ?`,
+            gm.id,
+            userId,
+            offset,
+          );
           if (!already) {
             const when = formatDateTimeBr(gm.starts_at);
-            const label =
-              offset >= 60 ? `${Math.round(offset / 60)}h` : `${offset} minutos`;
-            createNotification(db, {
+            const label = offset >= 60 ? `${Math.round(offset / 60)}h` : `${offset} minutos`;
+            await createNotification(db, {
               userId,
               type: 'mentorship_reminder',
               title: `Mentoria em grupo em ${label}`,
@@ -175,10 +175,15 @@ export function runReminderSweep(db: DatabaseSync, referenceNow = new Date()): n
               linkUrl: '/app/mentorias',
               metadata: { groupMentorshipId: gm.id, offsetMinutes: offset },
             });
-            db.prepare(
+            await db.run(
               `INSERT INTO mentorship_reminders_sent (id, kind, mentorship_id, user_id, offset_minutes, sent_at)
                VALUES (?, 'group', ?, ?, ?, ?)`,
-            ).run(newId(), gm.id, userId, offset, nowStr);
+              newId(),
+              gm.id,
+              userId,
+              offset,
+              nowStr,
+            );
             sentCount += 1;
           }
         }

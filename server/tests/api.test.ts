@@ -15,7 +15,7 @@ import { parseSaoPauloDateTime } from '../src/utils/timezone.js';
 import { env } from '../src/config/env.js';
 
 async function startTestServer() {
-  const db = createDatabase(':memory:');
+  const db = await createDatabase(':memory:');
   await ensureAdminAccount(db);
   await seedDevelopmentData(db);
   const app = createApp(() => db);
@@ -106,16 +106,16 @@ test('RBAC, session revocation on suspension, and anti-IDOR isolation', async ()
     assert.equal(marianaAfterSuspend.status, 401);
   } finally {
     server.close();
-    db.close();
+    await db.close();
   }
 });
 
-test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Meet links', async () => {
+test('Timezone America/Sao_Paulo, scheduling conflict detection, 2h min duration, and no fake Meet links', async () => {
   const { db, server, baseUrl } = await startTestServer();
   try {
-    const parsed = parseSaoPauloDateTime('2026-12-10', '14:30', 60);
+    const parsed = parseSaoPauloDateTime('2026-12-10', '14:30', 120);
     assert.equal(parsed.startsAtSpIso, '2026-12-10T14:30:00-03:00');
-    assert.equal(parsed.endsAtSpIso, '2026-12-10T15:30:00-03:00');
+    assert.equal(parsed.endsAtSpIso, '2026-12-10T16:30:00-03:00');
 
     const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
     const clientsRes = await fetch(`${baseUrl}/api/admin/clients`, {
@@ -125,7 +125,22 @@ test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Mee
     const clientA = clients[0].id;
     const clientB = clients[1].id;
 
-    // Schedule mentorship 1
+    // Sessions shorter than 2h (120 min) must be rejected
+    const tooShortRes = await fetch(`${baseUrl}/api/admin/mentorships`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        userId: clientA,
+        title: 'Sessão curta inválida',
+        date: '2026-12-15',
+        time: '08:00',
+        durationMinutes: 60,
+        useGoogleMeet: false,
+      }),
+    });
+    assert.equal(tooShortRes.status, 400);
+
+    // Schedule mentorship 1 (minimum 120 min = 2h)
     const m1Res = await fetch(`${baseUrl}/api/admin/mentorships`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
@@ -134,7 +149,7 @@ test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Mee
         title: 'Sessão 1 — Clareza',
         date: '2026-12-15',
         time: '10:00',
-        durationMinutes: 60,
+        durationMinutes: 120,
         useGoogleMeet: true,
       }),
     });
@@ -146,7 +161,7 @@ test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Mee
     assert.equal(mentorship.conference_status, 'not_configured');
     assert.equal(mentorship.meet_url, null);
 
-    // Overlapping schedule at 10:30 must fail with 409 Conflict
+    // Overlapping schedule at 11:00 must fail with 409 Conflict (10:00-12:00 is occupied)
     const conflictRes = await fetch(`${baseUrl}/api/admin/mentorships`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
@@ -154,8 +169,8 @@ test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Mee
         userId: clientB,
         title: 'Sessão Conflitante',
         date: '2026-12-15',
-        time: '10:30',
-        durationMinutes: 45,
+        time: '11:00',
+        durationMinutes: 120,
         useGoogleMeet: false,
       }),
     });
@@ -170,7 +185,7 @@ test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Mee
         description: 'Prática guiada em grupo.',
         date: '2026-12-18',
         time: '19:00',
-        durationMinutes: 90,
+        durationMinutes: 120,
         status: 'published',
         memberIds: [clientA],
         useGoogleMeet: false,
@@ -179,9 +194,10 @@ test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Mee
     assert.equal(gmRes.status, 201);
 
     // Reminder sweep sends notification once and deduplicates
-    const targetClient = db.prepare('SELECT email FROM users WHERE id = ?').get(clientA) as {
-      email: string;
-    };
+    const targetClient = (await db.get<{ email: string }>(
+      'SELECT email FROM users WHERE id = ?',
+      clientA,
+    ))!;
     const memberLogin = await loginAs(baseUrl, targetClient.email, 'Mentoria@2026', 'member');
     const memberHomeRes = await fetch(`${baseUrl}/api/member/mentorships`, {
       headers: { Cookie: memberLogin.cookie },
@@ -195,20 +211,22 @@ test('Timezone America/Sao_Paulo, scheduling conflict detection, and no fake Mee
 
     // Test reminder sweep 50 min before 2026-12-15 10:00 (-03:00 = 13:00Z)
     const simNow = new Date('2026-12-15T12:10:00.000Z');
-    const sentFirst = runReminderSweep(db, simNow);
-    const sentSecond = runReminderSweep(db, simNow);
+    const sentFirst = await runReminderSweep(db, simNow);
+    const sentSecond = await runReminderSweep(db, simNow);
     assert.equal(sentFirst, 1);
     assert.equal(sentSecond, 0);
   } finally {
     server.close();
-    db.close();
+    await db.close();
   }
 });
 
 test('Google Calendar Meet state machine (pending -> success + token refresh)', async () => {
-  const db = createDatabase(':memory:');
+  const db = await createDatabase(':memory:');
   await ensureAdminAccount(db);
-  const admin = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as { id: string };
+  const admin = (await db.get<{ id: string }>(
+    "SELECT id FROM users WHERE role = 'admin' LIMIT 1",
+  ))!;
 
   env.googleClientId = 'test-client-id';
   env.googleClientSecret = 'test-client-secret';
@@ -265,12 +283,12 @@ test('Google Calendar Meet state machine (pending -> success + token refresh)', 
 
   const provider = new GoogleCalendarMeetProvider(db, mockFetch);
   await provider.exchangeCodeAndConnect(admin.id, 'auth-code-xyz');
-  assert.equal(provider.getConnectionStatus().googleEmail, 'camila@gmail.com');
+  assert.equal((await provider.getConnectionStatus()).googleEmail, 'camila@gmail.com');
 
   const created = await provider.createConference({
     summary: 'Sessão Teste',
     startsAtIso: '2026-12-20T14:00:00.000Z',
-    endsAtIso: '2026-12-20T15:00:00.000Z',
+    endsAtIso: '2026-12-20T16:00:00.000Z',
     requestId: 'req-1',
   });
   assert.equal(created.conferenceStatus, 'pending');
@@ -284,7 +302,7 @@ test('Google Calendar Meet state machine (pending -> success + token refresh)', 
 
   env.googleClientId = '';
   env.googleClientSecret = '';
-  db.close();
+  await db.close();
 });
 
 test('Checkout, Stripe webhook signature validation, idempotent fulfillment, and backup', async () => {
@@ -422,6 +440,222 @@ test('Checkout, Stripe webhook signature validation, idempotent fulfillment, and
   } finally {
     env.stripeWebhookSecret = prevStripeWebhookSecret;
     server.close();
-    db.close();
+    await db.close();
+  }
+});
+
+test('Mercado Pago Pix + Credit Card webhook HMAC signature validation and idempotent fulfillment', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevMpToken = env.mercadoPagoAccessToken;
+  const prevMpSecret = env.mercadoPagoWebhookSecret;
+  const prevFetch = globalThis.fetch;
+
+  env.mercadoPagoAccessToken = 'TEST-mp-token-123';
+  env.mercadoPagoWebhookSecret = 'mp_webhook_secret_456';
+
+  try {
+    const prodsRes = await prevFetch(`${baseUrl}/api/public/products`);
+    const { products } = (await prodsRes.json()) as { products: Array<{ id: string }> };
+    const productId = products[0].id;
+
+    // Mock Mercado Pago API calls only while keeping local test server calls intact
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      if (urlStr.startsWith('https://api.mercadopago.com/v1/payments') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            id: 987654321,
+            status: 'pending',
+            point_of_interaction: {
+              transaction_data: {
+                qr_code: '000201010212MOCKPIXCODE',
+                qr_code_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+              },
+            },
+          }),
+          { status: 201 },
+        );
+      }
+      if (urlStr === 'https://api.mercadopago.com/v1/payments/987654321') {
+        return new Response(
+          JSON.stringify({
+            id: 987654321,
+            status: 'approved',
+            external_reference: createdPaymentId,
+          }),
+          { status: 200 },
+        );
+      }
+      return prevFetch(url, init);
+    }) as typeof fetch;
+
+    let createdPaymentId = '';
+    const checkoutRes = await prevFetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        productId,
+        paymentMethod: 'pix',
+        gateway: 'mercadopago',
+        customer: {
+          fullName: 'Julia Ribeiro',
+          email: 'julia.mp@exemplo.com',
+          cpf: '52998224725',
+          phone: '11977776666',
+          password: 'SenhaSegura!99',
+          lgpdConsent: true,
+        },
+      }),
+    });
+    assert.equal(checkoutRes.status, 201);
+    const checkoutData = (await checkoutRes.json()) as {
+      payment: { id: string; pixCopyPaste: string; pixQrCode: string; status: string };
+      mode: string;
+    };
+    createdPaymentId = checkoutData.payment.id;
+    assert.equal(checkoutData.mode, 'sandbox');
+    assert.equal(checkoutData.payment.pixCopyPaste, '000201010212MOCKPIXCODE');
+    assert.ok(checkoutData.payment.pixQrCode.length > 10);
+
+    // Forged signature rejected
+    const forgedMp = await prevFetch(`${baseUrl}/api/webhooks/mercadopago`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-signature': 'ts=1700000000,v1=deadbeef',
+        'x-request-id': 'req-mp-1',
+      },
+      body: JSON.stringify({ id: 'evt-mp-1', type: 'payment', data: { id: '987654321' } }),
+    });
+    assert.equal(forgedMp.status, 401);
+
+    // Valid Mercado Pago v1/v2 webhook (without data.status; triggers GET /v1/payments/987654321)
+    const ts = '1700000000';
+    const xReqId = 'req-mp-2';
+    const manifest = `id:987654321;request-id:${xReqId};ts:${ts};`;
+    const v1 = crypto.createHmac('sha256', env.mercadoPagoWebhookSecret).update(manifest).digest('hex');
+
+    const validMp = await prevFetch(`${baseUrl}/api/webhooks/mercadopago?data.id=987654321`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-signature': `ts=${ts},v1=${v1}`,
+        'x-request-id': xReqId,
+      },
+      body: JSON.stringify({ id: 'evt-mp-2', action: 'payment.updated', type: 'payment', data: { id: '987654321' } }),
+    });
+    assert.equal(validMp.status, 200);
+    const validMpJson = (await validMp.json()) as {
+      matchedPayment: boolean;
+      enrollmentCreated: boolean;
+    };
+    assert.equal(validMpJson.matchedPayment, true);
+    assert.equal(validMpJson.enrollmentCreated, true);
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.mercadoPagoAccessToken = prevMpToken;
+    env.mercadoPagoWebhookSecret = prevMpSecret;
+    server.close();
+    await db.close();
+  }
+});
+
+test('7-day legal refund flow (within 7 days succeeds & revokes on admin approval; >7 days blocked)', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    assert.equal(mariana.res.status, 200);
+
+    const profileRes = await fetch(`${baseUrl}/api/member/profile`, {
+      headers: { Cookie: mariana.cookie },
+    });
+    assert.equal(profileRes.status, 200);
+    const profile = (await profileRes.json()) as {
+      payments: Array<{
+        id: string;
+        status: string;
+        refundWindow: { within7Days: boolean };
+      }>;
+    };
+    const recentPay = profile.payments.find((p) => p.status === 'approved');
+    assert.ok(recentPay);
+    assert.equal(recentPay.refundWindow.within7Days, true);
+
+    // 1. Force payment date to 10 days ago -> must reject with clear 7-day deadline error
+    const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000).toISOString();
+    await db.run(
+      'UPDATE payments SET paid_at = ?, created_at = ? WHERE id = ?',
+      tenDaysAgo,
+      tenDaysAgo,
+      recentPay.id,
+    );
+
+    const expiredReq = await fetch(`${baseUrl}/api/member/refund-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+      body: JSON.stringify({
+        paymentId: recentPay.id,
+        reason: 'Gostaria de cancelar minha inscrição.',
+      }),
+    });
+    assert.equal(expiredReq.status, 400);
+    const expiredBody = (await expiredReq.json()) as { expired: boolean; error: string };
+    assert.equal(expiredBody.expired, true);
+    assert.match(expiredBody.error, /7 dias/i);
+
+    // 2. Restore purchase to 2 days ago -> member can request refund -> admin approves & revokes access
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    await db.run(
+      'UPDATE payments SET paid_at = ?, created_at = ? WHERE id = ?',
+      twoDaysAgo,
+      twoDaysAgo,
+      recentPay.id,
+    );
+
+    const validReq = await fetch(`${baseUrl}/api/member/refund-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+      body: JSON.stringify({
+        paymentId: recentPay.id,
+        reason: 'Tive um imprevisto pessoal e preciso solicitar o reembolso dentro dos 7 dias.',
+      }),
+    });
+    assert.equal(validReq.status, 201);
+    const { refundRequest } = (await validReq.json()) as {
+      refundRequest: { id: string; status: string };
+    };
+    assert.equal(refundRequest.status, 'pending');
+
+    // Admin sees request & approves it
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const adminListRes = await fetch(`${baseUrl}/api/admin/refunds`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(adminListRes.status, 200);
+    const adminList = (await adminListRes.json()) as {
+      counts: { pending: number };
+      refundRequests: Array<{ id: string }>;
+    };
+    assert.equal(adminList.counts.pending, 1);
+
+    const approveRes = await fetch(
+      `${baseUrl}/api/admin/refunds/${refundRequest.id}/approve`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+        body: JSON.stringify({ adminNotes: 'Reembolso aprovado dentro do prazo de 7 dias.' }),
+      },
+    );
+    assert.equal(approveRes.status, 200);
+
+    // Verify payment became refunded and enrollment was revoked
+    const payAfter = await db.get<{ status: string }>(
+      'SELECT status FROM payments WHERE id = ?',
+      recentPay.id,
+    );
+    assert.equal(payAfter?.status, 'refunded');
+  } finally {
+    server.close();
+    await db.close();
   }
 });

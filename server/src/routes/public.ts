@@ -1,175 +1,186 @@
 import { Router } from 'express';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../db/connection.js';
 import { getPublicVapidKey } from '../services/notifications/WebPushService.js';
 import { listGatewayStatuses } from '../services/payments/PaymentService.js';
+import { createRateLimiter } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 
-export function createPublicRouter(getDb: () => DatabaseSync): Router {
+export function createPublicRouter(getDb: () => DbClient): Router {
   const router = Router();
+  const certVerifyLimiter = createRateLimiter(30, 5 * 60_000);
 
   router.get('/health', (_req, res) => {
-    res.json({ status: 'ok', timezone: env.timezone, environment: env.nodeEnv });
+    res.json({ status: 'ok', timezone: env.timezone, environment: env.nodeEnv, db: getDb().kind });
   });
 
-  router.get('/config', (_req, res) => {
-    const db = getDb();
-    const settings = db.prepare('SELECT * FROM platform_settings WHERE id = 1').get() as Record<
-      string,
-      unknown
-    >;
+  router.get('/config', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const settings = (await db.get<Record<string, unknown>>(
+        'SELECT * FROM platform_settings WHERE id = 1',
+      )) as Record<string, unknown>;
 
-    const gateways = listGatewayStatuses().map((g) => ({
-      name: g.name,
-      label: g.label,
-      configured: g.configured,
-      supportedMethods: g.supportedMethods,
-    }));
+      const gateways = listGatewayStatuses().map((g) => ({
+        name: g.name,
+        label: g.label,
+        configured: g.configured,
+        supportedMethods: g.supportedMethods,
+      }));
 
-    const vapid = getPublicVapidKey();
+      const vapid = getPublicVapidKey();
 
-    res.json({
-      platformName: settings.platform_name,
-      platformTagline: settings.platform_tagline,
-      logoVariant: settings.logo_variant,
-      primaryColor: settings.primary_color,
-      accentColor: settings.accent_color,
-      contact: {
-        whatsappNumber: settings.whatsapp_number,
-        contactEmail: settings.contact_email,
-        instagramUrl: settings.instagram_url,
-        youtubeUrl: settings.youtube_url,
-        otherSocialUrl: settings.other_social_url,
-        attendanceHours: settings.attendance_hours,
-        supportMessage: settings.support_message,
-      },
-      mentorshipJoinLeadMinutes: settings.mentorship_join_lead_minutes,
-      activePaymentGateway: settings.active_payment_gateway,
-      availableGateways: gateways,
-      termsOfUse: settings.terms_of_use,
-      privacyPolicy: settings.privacy_policy,
-      refundPolicy: settings.refund_policy,
-      introVideo: {
-        title: String(settings.intro_video_title ?? ''),
-        description: String(settings.intro_video_description ?? ''),
-        url: String(settings.intro_video_url ?? ''),
-      },
-      vapidPublicKey: vapid.publicKey,
-      isDevelopment: !env.isProd,
-    });
+      res.json({
+        platformName: settings.platform_name,
+        platformTagline: settings.platform_tagline,
+        logoVariant: settings.logo_variant,
+        primaryColor: settings.primary_color,
+        accentColor: settings.accent_color,
+        contact: {
+          whatsappNumber: settings.whatsapp_number,
+          contactEmail: settings.contact_email,
+          instagramUrl: settings.instagram_url,
+          youtubeUrl: settings.youtube_url,
+          otherSocialUrl: settings.other_social_url,
+          attendanceHours: settings.attendance_hours,
+          supportMessage: settings.support_message,
+        },
+        mentorshipJoinLeadMinutes: settings.mentorship_join_lead_minutes,
+        activePaymentGateway: settings.active_payment_gateway,
+        availableGateways: gateways,
+        termsOfUse: settings.terms_of_use,
+        privacyPolicy: settings.privacy_policy,
+        refundPolicy: settings.refund_policy,
+        introVideo: {
+          title: String(settings.intro_video_title ?? ''),
+          description: String(settings.intro_video_description ?? ''),
+          url: String(settings.intro_video_url ?? ''),
+        },
+        vapidPublicKey: vapid.publicKey,
+        isDevelopment: !env.isProd,
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.get('/products', (_req, res) => {
-    const db = getDb();
-    const products = db
-      .prepare(
+  router.get('/products', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const products = await db.all<Record<string, unknown>>(
         `SELECT id, slug, name, description, cover_image_url, price_cents, currency,
                 billing_cycle, mentorship_format,
                 individual_mentorships_count, group_mentorships_access, access_duration_days, featured, show_on_landing
          FROM products
          WHERE status = 'active' AND show_on_landing = 1
          ORDER BY featured DESC, sort_order ASC, created_at DESC`,
-      )
-      .all() as Array<Record<string, unknown>>;
+      );
 
-    res.json({
-      products: products.map((p) => ({
-        ...p,
-        group_mentorships_access: p.group_mentorships_access === 1,
-        featured: p.featured === 1,
-        show_on_landing: p.show_on_landing !== 0,
-      })),
-    });
+      res.json({
+        products: products.map((p) => ({
+          ...p,
+          group_mentorships_access: p.group_mentorships_access === 1,
+          featured: p.featured === 1,
+          show_on_landing: p.show_on_landing !== 0,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.get('/products/:slug', (req, res) => {
-    const db = getDb();
-    const rawSlug = String(req.params.slug || '')
-      .trim()
-      .replace(/^checkout-/i, '');
-    const product = db
-      .prepare(
+  router.get('/products/:slug', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const rawSlug = String(req.params.slug || '')
+        .trim()
+        .replace(/^checkout-/i, '');
+      const product = await db.get<Record<string, unknown>>(
         `SELECT id, slug, name, description, cover_image_url, price_cents, currency,
                 billing_cycle, mentorship_format,
                 individual_mentorships_count, group_mentorships_access, access_duration_days, featured, show_on_landing
          FROM products
          WHERE (LOWER(slug) = LOWER(?) OR id = ?) AND status = 'active'
          LIMIT 1`,
-      )
-      .get(rawSlug, rawSlug) as Record<string, unknown> | undefined;
+        rawSlug,
+        rawSlug,
+      );
 
-    if (!product) {
-      res.status(404).json({ error: 'Produto não encontrado ou indisponível.' });
-      return;
-    }
+      if (!product) {
+        res.status(404).json({ error: 'Produto não encontrado ou indisponível.' });
+        return;
+      }
 
-    const modules = db
-      .prepare(
+      const modules = await db.all(
         `SELECT m.id, m.title, m.description
          FROM modules m
          JOIN product_modules pm ON pm.module_id = m.id
          WHERE pm.product_id = ? AND m.status = 'published'
          ORDER BY m.sort_order ASC`,
-      )
-      .all(String(product.id));
+        String(product.id),
+      );
 
-    res.json({
-      product: {
-        ...product,
-        group_mentorships_access: product.group_mentorships_access === 1,
-        featured: product.featured === 1,
-        modules,
-      },
-    });
+      res.json({
+        product: {
+          ...product,
+          group_mentorships_access: product.group_mentorships_access === 1,
+          featured: product.featured === 1,
+          modules,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.get('/certificates/verify/:code', (req, res) => {
-    const code = String(req.params.code || '').trim().toUpperCase();
-    if (!code) {
-      res.status(400).json({ valid: false, error: 'Informe o código de autenticidade.' });
-      return;
-    }
+  router.get('/certificates/verify/:code', certVerifyLimiter, async (req, res, next) => {
+    try {
+      const code = String(req.params.code || '').trim().toUpperCase();
+      if (!code) {
+        res.status(400).json({ valid: false, error: 'Informe o código de autenticidade.' });
+        return;
+      }
 
-    const db = getDb();
-    const row = db
-      .prepare(
+      const db = getDb();
+      const row = await db.get<{
+        certificate_code: string;
+        participant_name: string;
+        program_name: string;
+        workload_hours: number;
+        completion_date: string;
+        sessions_completed: number;
+        issued_at: string;
+      }>(
         `SELECT c.certificate_code, c.participant_name, c.program_name,
                 c.workload_hours, c.completion_date, c.sessions_completed, c.issued_at
          FROM certificates c
          WHERE UPPER(c.certificate_code) = ?
          LIMIT 1`,
-      )
-      .get(code) as
-      | {
-          certificate_code: string;
-          participant_name: string;
-          program_name: string;
-          workload_hours: number;
-          completion_date: string;
-          sessions_completed: number;
-          issued_at: string;
-        }
-      | undefined;
+        code,
+      );
 
-    if (!row) {
-      res.status(404).json({
-        valid: false,
-        error: 'Certificado não encontrado ou revogado. Confira o código digitado.',
+      if (!row) {
+        res.status(404).json({
+          valid: false,
+          error: 'Certificado não encontrado ou revogado. Confira o código digitado.',
+        });
+        return;
+      }
+
+      res.json({
+        valid: true,
+        certificate: {
+          certificateCode: row.certificate_code,
+          participantName: row.participant_name,
+          programName: row.program_name,
+          workloadHours: row.workload_hours,
+          completionDate: row.completion_date,
+          sessionsCompleted: row.sessions_completed,
+          issuedAt: row.issued_at,
+        },
       });
-      return;
+    } catch (err) {
+      next(err);
     }
-
-    res.json({
-      valid: true,
-      certificate: {
-        certificateCode: row.certificate_code,
-        participantName: row.participant_name,
-        programName: row.program_name,
-        workloadHours: row.workload_hours,
-        completionDate: row.completion_date,
-        sessionsCompleted: row.sessions_completed,
-        issuedAt: row.issued_at,
-      },
-    });
   });
 
   return router;

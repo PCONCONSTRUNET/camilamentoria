@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../../db/connection.js';
 
 export interface ScheduleConflict {
   kind: 'individual' | 'group';
@@ -12,28 +12,25 @@ export interface ScheduleConflict {
  * Ensures Camila never gets double-booked across individual and group mentorships
  * using half-open interval overlap [starts_at, ends_at).
  */
-export function findScheduleConflict(
-  db: DatabaseSync,
+export async function findScheduleConflict(
+  db: DbExecutor,
   startsAtIso: string,
   endsAtIso: string,
   exclude?: { kind: 'individual' | 'group'; id: string },
-): ScheduleConflict | null {
-  const ind = db
-    .prepare(
-      `SELECT id, title, starts_at, ends_at
-       FROM mentorships
-       WHERE status = 'scheduled'
-         AND starts_at < ?
-         AND ends_at > ?
-         AND (? != 'individual' OR id != ?)
-       LIMIT 1`,
-    )
-    .get(
-      endsAtIso,
-      startsAtIso,
-      exclude?.kind ?? '',
-      exclude?.id ?? '',
-    ) as { id: string; title: string; starts_at: string; ends_at: string } | undefined;
+): Promise<ScheduleConflict | null> {
+  const ind = await db.get<{ id: string; title: string; starts_at: string; ends_at: string }>(
+    `SELECT id, title, starts_at, ends_at
+     FROM mentorships
+     WHERE status = 'scheduled'
+       AND starts_at < ?
+       AND ends_at > ?
+       AND (? != 'individual' OR id != ?)
+     LIMIT 1`,
+    endsAtIso,
+    startsAtIso,
+    exclude?.kind ?? '',
+    exclude?.id ?? '',
+  );
 
   if (ind) {
     return {
@@ -45,22 +42,19 @@ export function findScheduleConflict(
     };
   }
 
-  const grp = db
-    .prepare(
-      `SELECT id, title, starts_at, ends_at
-       FROM group_mentorships
-       WHERE status IN ('draft', 'published')
-         AND starts_at < ?
-         AND ends_at > ?
-         AND (? != 'group' OR id != ?)
-       LIMIT 1`,
-    )
-    .get(
-      endsAtIso,
-      startsAtIso,
-      exclude?.kind ?? '',
-      exclude?.id ?? '',
-    ) as { id: string; title: string; starts_at: string; ends_at: string } | undefined;
+  const grp = await db.get<{ id: string; title: string; starts_at: string; ends_at: string }>(
+    `SELECT id, title, starts_at, ends_at
+     FROM group_mentorships
+     WHERE status IN ('draft', 'published')
+       AND starts_at < ?
+       AND ends_at > ?
+       AND (? != 'group' OR id != ?)
+     LIMIT 1`,
+    endsAtIso,
+    startsAtIso,
+    exclude?.kind ?? '',
+    exclude?.id ?? '',
+  );
 
   if (grp) {
     return {

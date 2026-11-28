@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import { withTransaction, type DbClient } from '../../db/connection.js';
 import { newId } from '../../utils/crypto.js';
 import {
   formatDateTimeBr,
@@ -8,7 +8,6 @@ import {
   parseSaoPauloDateTime,
   SAO_PAULO_TZ,
 } from '../../utils/timezone.js';
-import { withTransaction } from '../../db/connection.js';
 import { GoogleCalendarMeetProvider } from '../../services/conference/GoogleCalendarMeetProvider.js';
 import { findScheduleConflict } from '../../services/conference/conflictCheck.js';
 import { createNotification, notifyUsers } from '../../services/notifications/NotificationService.js';
@@ -20,7 +19,12 @@ const createIndividualSchema = z.object({
   title: z.string().min(2, 'Informe o título da mentoria.'),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida (YYYY-MM-DD).'),
   time: z.string().regex(/^\d{2}:\d{2}$/, 'Horário inválido (HH:mm).'),
-  durationMinutes: z.number().int().min(15).max(360).default(60),
+  durationMinutes: z
+    .number()
+    .int()
+    .min(120, 'A duração mínima de cada sessão é de 2 horas (120 minutos).')
+    .max(480)
+    .default(120),
   notes: z.string().optional().default(''),
   meetingChannel: z.enum(['meet', 'whatsapp']).default('meet'),
   manualMeetUrl: z.string().url('Link manual inválido.').nullable().optional().or(z.literal('')),
@@ -31,7 +35,12 @@ const updateIndividualSchema = z.object({
   title: z.string().min(2).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
-  durationMinutes: z.number().int().min(15).max(360).optional(),
+  durationMinutes: z
+    .number()
+    .int()
+    .min(120, 'A duração mínima de cada sessão é de 2 horas (120 minutos).')
+    .max(480)
+    .optional(),
   notes: z.string().optional(),
   status: z.enum(['scheduled', 'completed', 'canceled']).optional(),
   meetingChannel: z.enum(['meet', 'whatsapp']).optional(),
@@ -44,7 +53,12 @@ const groupMentorshipSchema = z.object({
   coverImageUrl: z.string().nullable().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   time: z.string().regex(/^\d{2}:\d{2}$/),
-  durationMinutes: z.number().int().min(15).max(480).default(90),
+  durationMinutes: z
+    .number()
+    .int()
+    .min(120, 'A duração mínima de cada sessão é de 2 horas (120 minutos).')
+    .max(480)
+    .default(120),
   status: z.enum(['draft', 'published', 'completed', 'canceled']).default('published'),
   productIds: z.array(z.string()).default([]),
   memberIds: z.array(z.string()).default([]),
@@ -52,7 +66,7 @@ const groupMentorshipSchema = z.object({
   useGoogleMeet: z.boolean().default(true),
 });
 
-export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router {
+export function createAdminMentorshipsRouter(getDb: () => DbClient): Router {
   const router = Router();
 
   function schedulePendingPoll(kind: 'individual' | 'group', id: string, googleEventId: string) {
@@ -63,17 +77,23 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         const result = await provider.refreshConference(googleEventId);
         const table = kind === 'individual' ? 'mentorships' : 'group_mentorships';
         if (result.conferenceStatus === 'success' && result.meetUrl) {
-          db.prepare(
+          await db.run(
             `UPDATE ${table}
              SET conference_status = 'success', meet_url = ?, integration_error = NULL, updated_at = ?
              WHERE id = ?`,
-          ).run(result.meetUrl, nowIso(), id);
+            result.meetUrl,
+            nowIso(),
+            id,
+          );
         } else if (result.conferenceStatus === 'failure') {
-          db.prepare(
+          await db.run(
             `UPDATE ${table}
              SET conference_status = 'failure', integration_error = ?, updated_at = ?
              WHERE id = ?`,
-          ).run(result.errorMessage, nowIso(), id);
+            result.errorMessage,
+            nowIso(),
+            id,
+          );
         }
       } catch {
         // Background retry failed silently; admin can refresh manually
@@ -83,38 +103,42 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
   }
 
   // --- INDIVIDUAL MENTORSHIPS ---
-  router.get('/mentorships', (req, res) => {
-    const db = getDb();
-    const status = typeof req.query.status === 'string' ? req.query.status : '';
-    let sql = `
-      SELECT m.*, u.full_name AS client_name, u.email AS client_email, u.phone AS client_phone,
-             (
-               SELECT p.name
-               FROM enrollments e
-               JOIN products p ON p.id = e.product_id
-               WHERE e.user_id = u.id
-               ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END, e.created_at DESC
-               LIMIT 1
-             ) AS product_name,
-             (
-               SELECT p.billing_cycle
-               FROM enrollments e
-               JOIN products p ON p.id = e.product_id
-               WHERE e.user_id = u.id
-               ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END, e.created_at DESC
-               LIMIT 1
-             ) AS billing_cycle
-      FROM mentorships m
-      JOIN users u ON u.id = m.user_id
-    `;
-    const params: string[] = [];
-    if (status && ['scheduled', 'completed', 'canceled'].includes(status)) {
-      sql += ' WHERE m.status = ?';
-      params.push(status);
+  router.get('/mentorships', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const status = typeof req.query.status === 'string' ? req.query.status : '';
+      let sql = `
+        SELECT m.*, u.full_name AS client_name, u.email AS client_email, u.phone AS client_phone,
+               (
+                 SELECT p.name
+                 FROM enrollments e
+                 JOIN products p ON p.id = e.product_id
+                 WHERE e.user_id = u.id
+                 ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END, e.created_at DESC
+                 LIMIT 1
+               ) AS product_name,
+               (
+                 SELECT p.billing_cycle
+                 FROM enrollments e
+                 JOIN products p ON p.id = e.product_id
+                 WHERE e.user_id = u.id
+                 ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END, e.created_at DESC
+                 LIMIT 1
+               ) AS billing_cycle
+        FROM mentorships m
+        JOIN users u ON u.id = m.user_id
+      `;
+      const params: string[] = [];
+      if (status && ['scheduled', 'completed', 'canceled'].includes(status)) {
+        sql += ' WHERE m.status = ?';
+        params.push(status);
+      }
+      sql += ' ORDER BY m.starts_at ASC';
+      const mentorships = await db.all(sql, ...params);
+      res.json({ mentorships });
+    } catch (err) {
+      next(err);
     }
-    sql += ' ORDER BY m.starts_at ASC';
-    const mentorships = db.prepare(sql).all(...params);
-    res.json({ mentorships });
   });
 
   router.post('/mentorships', async (req, res, next) => {
@@ -126,9 +150,10 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       const db = getDb();
-      const client = db
-        .prepare("SELECT id, full_name, email FROM users WHERE id = ? AND role = 'member' LIMIT 1")
-        .get(parsed.data.userId) as { id: string; full_name: string; email: string } | undefined;
+      const client = await db.get<{ id: string; full_name: string; email: string }>(
+        "SELECT id, full_name, email FROM users WHERE id = ? AND role = 'member' LIMIT 1",
+        parsed.data.userId,
+      );
 
       if (!client) {
         res.status(404).json({ error: 'Cliente selecionada não encontrada.' });
@@ -150,7 +175,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         return;
       }
 
-      const conflict = findScheduleConflict(db, startsAt, endsAt);
+      const conflict = await findScheduleConflict(db, startsAt, endsAt);
       if (conflict) {
         const fmt = formatDateTimeBr(conflict.startsAt);
         res.status(409).json({
@@ -192,13 +217,12 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       const now = nowIso();
-      db.prepare(
+      await db.run(
         `INSERT INTO mentorships (
           id, user_id, title, notes, starts_at, ends_at, duration_minutes, timezone, status,
           meeting_channel, conference_provider, google_event_id, google_request_id, conference_status,
           meet_url, manual_meet_url, integration_error, created_by, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
         id,
         client.id,
         parsed.data.title.trim(),
@@ -226,7 +250,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
 
       const fmt = formatDateTimeBr(startsAt);
       const channelLabel = channel === 'whatsapp' ? 'via WhatsApp' : 'via Google Meet';
-      createNotification(db, {
+      await createNotification(db, {
         userId: client.id,
         type: 'mentorship_scheduled',
         title: `Nova mentoria agendada (${channelLabel})`,
@@ -235,7 +259,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         metadata: { mentorshipId: id, meetingChannel: channel },
       });
 
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
         action: 'mentorship.scheduled',
@@ -245,7 +269,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         ipAddress: req.ip,
       });
 
-      const created = db.prepare('SELECT * FROM mentorships WHERE id = ?').get(id);
+      const created = await db.get('SELECT * FROM mentorships WHERE id = ?', id);
       res.status(201).json({ mentorship: created });
     } catch (err) {
       next(err);
@@ -261,9 +285,10 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       const db = getDb();
-      const existing = db
-        .prepare('SELECT * FROM mentorships WHERE id = ?')
-        .get(req.params.id) as Record<string, unknown> | undefined;
+      const existing = await db.get<Record<string, unknown>>(
+        'SELECT * FROM mentorships WHERE id = ?',
+        req.params.id,
+      );
 
       if (!existing) {
         res.status(404).json({ error: 'Mentoria não encontrada.' });
@@ -285,7 +310,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
 
       const nextStatus = parsed.data.status ?? String(existing.status);
       if (nextStatus === 'scheduled' && timeChanged) {
-        const conflict = findScheduleConflict(db, startsAt, endsAt, {
+        const conflict = await findScheduleConflict(db, startsAt, endsAt, {
           kind: 'individual',
           id: req.params.id,
         });
@@ -332,13 +357,12 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
       const nextChannel = parsed.data.meetingChannel ?? String(existing.meeting_channel ?? 'meet');
 
-      db.prepare(
+      await db.run(
         `UPDATE mentorships
          SET title = ?, notes = ?, starts_at = ?, ends_at = ?, duration_minutes = ?,
              status = ?, meeting_channel = ?, conference_status = ?, meet_url = ?, manual_meet_url = ?,
              integration_error = ?, updated_at = ?
          WHERE id = ?`,
-      ).run(
         parsed.data.title?.trim() ?? String(existing.title),
         parsed.data.notes ?? String(existing.notes ?? ''),
         startsAt,
@@ -356,7 +380,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
 
       const fmt = formatDateTimeBr(startsAt);
       if (nextStatus === 'canceled' && existing.status !== 'canceled') {
-        createNotification(db, {
+        await createNotification(db, {
           userId: String(existing.user_id),
           type: 'mentorship_canceled',
           title: 'Mentoria individual cancelada',
@@ -364,14 +388,16 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
           linkUrl: '/app/mentorias',
         });
       } else if (nextStatus === 'completed' && existing.status !== 'completed') {
-        const doneRow = db
-          .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'")
-          .get(String(existing.user_id)) as { cnt: number };
+        const doneRow = await db.get<{ cnt: number }>(
+          "SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'",
+          String(existing.user_id),
+        );
+        const doneCount = Number(doneRow?.cnt ?? 0);
         const eligibleMsg =
-          doneRow.cnt >= 6
+          doneCount >= 6
             ? ' Você completou 6 sessões e já pode solicitar seu Certificado de Conclusão!'
-            : ` Progresso para o certificado: ${doneRow.cnt}/6 sessões.`;
-        createNotification(db, {
+            : ` Progresso para o certificado: ${doneCount}/6 sessões.`;
+        await createNotification(db, {
           userId: String(existing.user_id),
           type: 'mentorship_scheduled',
           title: 'Sessão contabilizada como realizada!',
@@ -379,7 +405,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
           linkUrl: '/app/mentorias',
         });
       } else if (timeChanged && nextStatus === 'scheduled') {
-        createNotification(db, {
+        await createNotification(db, {
           userId: String(existing.user_id),
           type: 'mentorship_rescheduled',
           title: 'Mentoria individual reagendada',
@@ -388,7 +414,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         });
       }
 
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
         action: `mentorship.${nextStatus}`,
@@ -398,178 +424,198 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         ipAddress: req.ip,
       });
 
-      res.json({ mentorship: db.prepare('SELECT * FROM mentorships WHERE id = ?').get(req.params.id) });
+      res.json({ mentorship: await db.get('SELECT * FROM mentorships WHERE id = ?', req.params.id) });
     } catch (err) {
       next(err);
     }
   });
 
-  // 1-click mark session as completed (updates both Admin & Member session counters)
-  router.post('/mentorships/:id/complete', (req, res) => {
-    const db = getDb();
-    const row = db.prepare('SELECT * FROM mentorships WHERE id = ?').get(req.params.id) as
-      | { id: string; user_id: string; title: string; status: string; starts_at: string }
-      | undefined;
+  // 1-click mark session as completed
+  router.post('/mentorships/:id/complete', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const row = await db.get<{
+        id: string;
+        user_id: string;
+        title: string;
+        status: string;
+        starts_at: string;
+      }>('SELECT * FROM mentorships WHERE id = ?', req.params.id);
 
-    if (!row) {
-      res.status(404).json({ error: 'Mentoria não encontrada.' });
-      return;
+      if (!row) {
+        res.status(404).json({ error: 'Mentoria não encontrada.' });
+        return;
+      }
+
+      if (row.status !== 'completed') {
+        await db.run(
+          "UPDATE mentorships SET status = 'completed', updated_at = ? WHERE id = ?",
+          nowIso(),
+          row.id,
+        );
+
+        const doneRow = await db.get<{ cnt: number }>(
+          "SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'",
+          row.user_id,
+        );
+        const doneCount = Number(doneRow?.cnt ?? 0);
+
+        const eligibleMsg =
+          doneCount >= 6
+            ? ' Você completou 6 sessões e já está elegível ao Certificado de Conclusão!'
+            : ` Progresso para o certificado: ${doneCount}/6 sessões.`;
+
+        await createNotification(db, {
+          userId: row.user_id,
+          type: 'mentorship_scheduled',
+          title: 'Sessão contabilizada como realizada!',
+          body: `Sua sessão "${row.title}" foi registrada como concluída.${eligibleMsg}`,
+          linkUrl: '/app/mentorias',
+          metadata: { mentorshipId: row.id, completedSessions: doneCount },
+        });
+
+        await recordAuditLog(db, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'mentorship.completed',
+          entityType: 'mentorship',
+          entityId: row.id,
+          summary: `Sessão "${row.title}" contabilizada como realizada (total cliente: ${doneCount}).`,
+          ipAddress: req.ip,
+        });
+      }
+
+      res.json({
+        ok: true,
+        mentorship: await db.get('SELECT * FROM mentorships WHERE id = ?', row.id),
+      });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    if (row.status !== 'completed') {
-      db.prepare("UPDATE mentorships SET status = 'completed', updated_at = ? WHERE id = ?").run(
-        nowIso(),
-        row.id,
-      );
+  // Announce / send reminder notification in Member App for a scheduled session
+  router.post('/mentorships/:id/announce', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const row = await db.get<{
+        id: string;
+        user_id: string;
+        title: string;
+        starts_at: string;
+        meet_url: string | null;
+        manual_meet_url: string | null;
+      }>('SELECT * FROM mentorships WHERE id = ?', req.params.id);
 
-      const doneRow = db
-        .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'")
-        .get(row.user_id) as { cnt: number };
+      if (!row) {
+        res.status(404).json({ error: 'Mentoria não encontrada.' });
+        return;
+      }
 
-      const eligibleMsg =
-        doneRow.cnt >= 6
-          ? ' Você completou 6 sessões e já está elegível ao Certificado de Conclusão!'
-          : ` Progresso para o certificado: ${doneRow.cnt}/6 sessões.`;
-
-      createNotification(db, {
+      const fmt = formatDateTimeBr(row.starts_at);
+      const link = row.manual_meet_url || row.meet_url;
+      await createNotification(db, {
         userId: row.user_id,
         type: 'mentorship_scheduled',
-        title: 'Sessão contabilizada como realizada!',
-        body: `Sua sessão "${row.title}" foi registrada como concluída.${eligibleMsg}`,
+        title: `Sessão confirmada: ${fmt.full}`,
+        body: link
+          ? `Camila confirmou sua mentoria "${row.title}" para ${fmt.full}. Acesse sua sala Google Meet na aba Mentorias.`
+          : `Camila confirmou sua mentoria "${row.title}" para ${fmt.full}. O link da sala estará disponível em Mentorias.`,
         linkUrl: '/app/mentorias',
-        metadata: { mentorshipId: row.id, completedSessions: doneRow.cnt },
+        metadata: { mentorshipId: row.id },
       });
 
-      recordAuditLog(db, {
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Record an ad-hoc completed session directly (minimum 2h = 120m)
+  router.post('/mentorships/record-completed', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        userId: z.string().min(1),
+        title: z.string().min(2).default('Sessão Individual Realizada'),
+        notes: z.string().optional().default(''),
+        durationMinutes: z.number().int().min(120).max(480).default(120),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Dados inválidos. Duração mínima de 2 horas (120 minutos).' });
+        return;
+      }
+
+      const db = getDb();
+      const client = await db.get<{ id: string; full_name: string }>(
+        "SELECT id, full_name FROM users WHERE id = ? AND role = 'member' LIMIT 1",
+        parsed.data.userId,
+      );
+
+      if (!client) {
+        res.status(404).json({ error: 'Cliente não encontrado.' });
+        return;
+      }
+
+      const now = nowIso();
+      const endIso = new Date(Date.now() + parsed.data.durationMinutes * 60_000).toISOString();
+      const id = newId();
+
+      await db.run(
+        `INSERT INTO mentorships (
+          id, user_id, title, notes, starts_at, ends_at, duration_minutes, timezone, status,
+          conference_provider, conference_status, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'manual', 'manual', ?, ?, ?)`,
+        id,
+        client.id,
+        parsed.data.title.trim(),
+        parsed.data.notes,
+        now,
+        endIso,
+        parsed.data.durationMinutes,
+        SAO_PAULO_TZ,
+        req.user!.id,
+        now,
+        now,
+      );
+
+      const doneRow = await db.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'",
+        client.id,
+      );
+      const doneCount = Number(doneRow?.cnt ?? 0);
+
+      await createNotification(db, {
+        userId: client.id,
+        type: 'mentorship_scheduled',
+        title: 'Sessão contabilizada no seu módulo!',
+        body: `Sua sessão "${parsed.data.title.trim()}" foi contabilizada (${doneCount}/6 para o certificado).`,
+        linkUrl: '/app/mentorias',
+      });
+
+      await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
         action: 'mentorship.completed',
         entityType: 'mentorship',
-        entityId: row.id,
-        summary: `Sessão "${row.title}" contabilizada como realizada (total cliente: ${doneRow.cnt}).`,
+        entityId: id,
+        summary: `Sessão avulsa contabilizada para ${client.full_name} (total: ${doneCount}).`,
         ipAddress: req.ip,
       });
+
+      res.status(201).json({ ok: true, id, completedSessions: doneCount });
+    } catch (err) {
+      next(err);
     }
-
-    res.json({
-      ok: true,
-      mentorship: db.prepare('SELECT * FROM mentorships WHERE id = ?').get(row.id),
-    });
-  });
-
-  // Announce / send reminder notification in Member App for a scheduled session
-  router.post('/mentorships/:id/announce', (req, res) => {
-    const db = getDb();
-    const row = db.prepare('SELECT * FROM mentorships WHERE id = ?').get(req.params.id) as
-      | {
-          id: string;
-          user_id: string;
-          title: string;
-          starts_at: string;
-          meet_url: string | null;
-          manual_meet_url: string | null;
-        }
-      | undefined;
-
-    if (!row) {
-      res.status(404).json({ error: 'Mentoria não encontrada.' });
-      return;
-    }
-
-    const fmt = formatDateTimeBr(row.starts_at);
-    const link = row.manual_meet_url || row.meet_url;
-    createNotification(db, {
-      userId: row.user_id,
-      type: 'mentorship_scheduled',
-      title: `Sessão confirmada: ${fmt.full}`,
-      body: link
-        ? `Camila confirmou sua mentoria "${row.title}" para ${fmt.full}. Acesse sua sala Google Meet na aba Mentorias.`
-        : `Camila confirmou sua mentoria "${row.title}" para ${fmt.full}. O link da sala estará disponível em Mentorias.`,
-      linkUrl: '/app/mentorias',
-      metadata: { mentorshipId: row.id },
-    });
-
-    res.json({ ok: true });
-  });
-
-  // Record an ad-hoc completed session directly (without prior scheduling)
-  router.post('/mentorships/record-completed', (req, res) => {
-    const schema = z.object({
-      userId: z.string().min(1),
-      title: z.string().min(2).default('Sessão Individual Realizada'),
-      notes: z.string().optional().default(''),
-      durationMinutes: z.number().int().min(15).max(360).default(60),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Dados inválidos.' });
-      return;
-    }
-
-    const db = getDb();
-    const client = db
-      .prepare("SELECT id, full_name FROM users WHERE id = ? AND role = 'member' LIMIT 1")
-      .get(parsed.data.userId) as { id: string; full_name: string } | undefined;
-
-    if (!client) {
-      res.status(404).json({ error: 'Cliente não encontrado.' });
-      return;
-    }
-
-    const now = nowIso();
-    const endIso = new Date(Date.now() + parsed.data.durationMinutes * 60_000).toISOString();
-    const id = newId();
-
-    db.prepare(
-      `INSERT INTO mentorships (
-        id, user_id, title, notes, starts_at, ends_at, duration_minutes, timezone, status,
-        conference_provider, conference_status, created_by, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'manual', 'manual', ?, ?, ?)`,
-    ).run(
-      id,
-      client.id,
-      parsed.data.title.trim(),
-      parsed.data.notes,
-      now,
-      endIso,
-      parsed.data.durationMinutes,
-      SAO_PAULO_TZ,
-      req.user!.id,
-      now,
-      now,
-    );
-
-    const doneRow = db
-      .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'")
-      .get(client.id) as { cnt: number };
-
-    createNotification(db, {
-      userId: client.id,
-      type: 'mentorship_scheduled',
-      title: 'Sessão contabilizada no seu módulo!',
-      body: `Sua sessão "${parsed.data.title.trim()}" foi contabilizada (${doneRow.cnt}/6 para o certificado).`,
-      linkUrl: '/app/mentorias',
-    });
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'mentorship.completed',
-      entityType: 'mentorship',
-      entityId: id,
-      summary: `Sessão avulsa contabilizada para ${client.full_name} (total: ${doneRow.cnt}).`,
-      ipAddress: req.ip,
-    });
-
-    res.status(201).json({ ok: true, id, completedSessions: doneRow.cnt });
   });
 
   router.post('/mentorships/:id/refresh-conference', async (req, res, next) => {
     try {
       const db = getDb();
-      const row = db.prepare('SELECT * FROM mentorships WHERE id = ?').get(req.params.id) as
-        | { id: string; google_event_id: string | null }
-        | undefined;
+      const row = await db.get<{ id: string; google_event_id: string | null }>(
+        'SELECT * FROM mentorships WHERE id = ?',
+        req.params.id,
+      );
 
       if (!row || !row.google_event_id) {
         res.status(400).json({ error: 'Esta mentoria não possui evento Google vinculado.' });
@@ -577,11 +623,16 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       const result = await new GoogleCalendarMeetProvider(db).refreshConference(row.google_event_id);
-      db.prepare(
+      await db.run(
         `UPDATE mentorships
          SET conference_status = ?, meet_url = COALESCE(?, meet_url), integration_error = ?, updated_at = ?
          WHERE id = ?`,
-      ).run(result.conferenceStatus, result.meetUrl, result.errorMessage, nowIso(), row.id);
+        result.conferenceStatus,
+        result.meetUrl,
+        result.errorMessage,
+        nowIso(),
+        row.id,
+      );
 
       res.json({ result });
     } catch (err) {
@@ -592,9 +643,12 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
   router.delete('/mentorships/:id', async (req, res, next) => {
     try {
       const db = getDb();
-      const row = db.prepare('SELECT * FROM mentorships WHERE id = ?').get(req.params.id) as
-        | { id: string; user_id: string; title: string; google_event_id: string | null }
-        | undefined;
+      const row = await db.get<{
+        id: string;
+        user_id: string;
+        title: string;
+        google_event_id: string | null;
+      }>('SELECT * FROM mentorships WHERE id = ?', req.params.id);
 
       if (!row) {
         res.status(404).json({ error: 'Mentoria não encontrada.' });
@@ -605,12 +659,13 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         await new GoogleCalendarMeetProvider(db).cancelConference(row.google_event_id);
       }
 
-      db.prepare("UPDATE mentorships SET status = 'canceled', updated_at = ? WHERE id = ?").run(
+      await db.run(
+        "UPDATE mentorships SET status = 'canceled', updated_at = ? WHERE id = ?",
         nowIso(),
         row.id,
       );
 
-      createNotification(db, {
+      await createNotification(db, {
         userId: row.user_id,
         type: 'mentorship_canceled',
         title: 'Mentoria individual cancelada',
@@ -625,27 +680,35 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
   });
 
   // --- GROUP MENTORSHIPS ---
-  router.get('/group-mentorships', (_req, res) => {
-    const db = getDb();
-    const list = db
-      .prepare('SELECT * FROM group_mentorships ORDER BY starts_at ASC')
-      .all() as Array<Record<string, unknown>>;
+  router.get('/group-mentorships', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const list = await db.all<Record<string, unknown>>(
+        'SELECT * FROM group_mentorships ORDER BY starts_at ASC',
+      );
 
-    const prodLinks = db
-      .prepare('SELECT group_mentorship_id, product_id FROM group_mentorship_products')
-      .all() as Array<{ group_mentorship_id: string; product_id: string }>;
+      const prodLinks = await db.all<{ group_mentorship_id: string; product_id: string }>(
+        'SELECT group_mentorship_id, product_id FROM group_mentorship_products',
+      );
 
-    const memLinks = db
-      .prepare('SELECT group_mentorship_id, user_id FROM group_mentorship_members')
-      .all() as Array<{ group_mentorship_id: string; user_id: string }>;
+      const memLinks = await db.all<{ group_mentorship_id: string; user_id: string }>(
+        'SELECT group_mentorship_id, user_id FROM group_mentorship_members',
+      );
 
-    res.json({
-      groupMentorships: list.map((g) => ({
-        ...g,
-        productIds: prodLinks.filter((p) => p.group_mentorship_id === g.id).map((p) => p.product_id),
-        memberIds: memLinks.filter((m) => m.group_mentorship_id === g.id).map((m) => m.user_id),
-      })),
-    });
+      res.json({
+        groupMentorships: list.map((g) => ({
+          ...g,
+          productIds: prodLinks
+            .filter((p) => p.group_mentorship_id === g.id)
+            .map((p) => p.product_id),
+          memberIds: memLinks
+            .filter((m) => m.group_mentorship_id === g.id)
+            .map((m) => m.user_id),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.post('/group-mentorships', async (req, res, next) => {
@@ -663,7 +726,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         parsed.data.durationMinutes,
       );
 
-      const conflict = findScheduleConflict(db, range.startsAt, range.endsAt);
+      const conflict = await findScheduleConflict(db, range.startsAt, range.endsAt);
       if (conflict) {
         const fmt = formatDateTimeBr(conflict.startsAt);
         res.status(409).json({
@@ -698,14 +761,13 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       const now = nowIso();
-      withTransaction(db, () => {
-        db.prepare(
+      await withTransaction(db, async (tx) => {
+        await tx.run(
           `INSERT INTO group_mentorships (
             id, title, description, cover_image_url, starts_at, ends_at, duration_minutes,
             timezone, status, conference_provider, google_event_id, google_request_id,
             conference_status, meet_url, manual_meet_url, integration_error, created_by, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
           id,
           parsed.data.title.trim(),
           parsed.data.description.trim(),
@@ -728,14 +790,18 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         );
 
         for (const pid of parsed.data.productIds) {
-          db.prepare(
-            'INSERT OR IGNORE INTO group_mentorship_products (group_mentorship_id, product_id) VALUES (?, ?)',
-          ).run(id, pid);
+          await tx.run(
+            'INSERT INTO group_mentorship_products (group_mentorship_id, product_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            id,
+            pid,
+          );
         }
         for (const uid of parsed.data.memberIds) {
-          db.prepare(
-            'INSERT OR IGNORE INTO group_mentorship_members (group_mentorship_id, user_id) VALUES (?, ?)',
-          ).run(id, uid);
+          await tx.run(
+            'INSERT INTO group_mentorship_members (group_mentorship_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            id,
+            uid,
+          );
         }
       });
 
@@ -744,9 +810,9 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       if (parsed.data.status === 'published') {
-        const memberIds = getAuthorizedGroupMentorshipMemberIds(db, id);
+        const memberIds = await getAuthorizedGroupMentorshipMemberIds(db, id);
         const fmt = formatDateTimeBr(range.startsAt);
-        notifyUsers(db, memberIds, {
+        await notifyUsers(db, memberIds, {
           type: 'group_mentorship_created',
           title: 'Nova mentoria em grupo disponível',
           body: `"${parsed.data.title.trim()}" agendada para ${fmt.full}.`,
@@ -755,7 +821,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
         });
       }
 
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
         action: 'group_mentorship.created',
@@ -766,7 +832,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       });
 
       res.status(201).json({
-        groupMentorship: db.prepare('SELECT * FROM group_mentorships WHERE id = ?').get(id),
+        groupMentorship: await db.get('SELECT * FROM group_mentorships WHERE id = ?', id),
       });
     } catch (err) {
       next(err);
@@ -782,9 +848,10 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       const db = getDb();
-      const existing = db
-        .prepare('SELECT * FROM group_mentorships WHERE id = ?')
-        .get(req.params.id) as Record<string, unknown> | undefined;
+      const existing = await db.get<Record<string, unknown>>(
+        'SELECT * FROM group_mentorships WHERE id = ?',
+        req.params.id,
+      );
 
       if (!existing) {
         res.status(404).json({ error: 'Mentoria em grupo não encontrada.' });
@@ -798,7 +865,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       );
 
       if (parsed.data.status !== 'canceled' && parsed.data.status !== 'completed') {
-        const conflict = findScheduleConflict(db, range.startsAt, range.endsAt, {
+        const conflict = await findScheduleConflict(db, range.startsAt, range.endsAt, {
           kind: 'group',
           id: req.params.id,
         });
@@ -836,14 +903,13 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
 
       if (manualUrl && !meetUrl) conferenceStatus = 'manual';
 
-      withTransaction(db, () => {
-        db.prepare(
+      await withTransaction(db, async (tx) => {
+        await tx.run(
           `UPDATE group_mentorships
            SET title = ?, description = ?, cover_image_url = ?, starts_at = ?, ends_at = ?,
                duration_minutes = ?, status = ?, conference_status = ?, meet_url = ?,
                manual_meet_url = ?, integration_error = ?, updated_at = ?
            WHERE id = ?`,
-        ).run(
           parsed.data.title.trim(),
           parsed.data.description.trim(),
           parsed.data.coverImageUrl ?? null,
@@ -859,28 +925,34 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
           req.params.id,
         );
 
-        db.prepare('DELETE FROM group_mentorship_products WHERE group_mentorship_id = ?').run(
+        await tx.run(
+          'DELETE FROM group_mentorship_products WHERE group_mentorship_id = ?',
           req.params.id,
         );
-        db.prepare('DELETE FROM group_mentorship_members WHERE group_mentorship_id = ?').run(
+        await tx.run(
+          'DELETE FROM group_mentorship_members WHERE group_mentorship_id = ?',
           req.params.id,
         );
         for (const pid of parsed.data.productIds) {
-          db.prepare(
-            'INSERT OR IGNORE INTO group_mentorship_products (group_mentorship_id, product_id) VALUES (?, ?)',
-          ).run(req.params.id, pid);
+          await tx.run(
+            'INSERT INTO group_mentorship_products (group_mentorship_id, product_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            req.params.id,
+            pid,
+          );
         }
         for (const uid of parsed.data.memberIds) {
-          db.prepare(
-            'INSERT OR IGNORE INTO group_mentorship_members (group_mentorship_id, user_id) VALUES (?, ?)',
-          ).run(req.params.id, uid);
+          await tx.run(
+            'INSERT INTO group_mentorship_members (group_mentorship_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            req.params.id,
+            uid,
+          );
         }
       });
 
       if (parsed.data.status === 'published') {
-        const memberIds = getAuthorizedGroupMentorshipMemberIds(db, req.params.id);
+        const memberIds = await getAuthorizedGroupMentorshipMemberIds(db, req.params.id);
         const fmt = formatDateTimeBr(range.startsAt);
-        notifyUsers(db, memberIds, {
+        await notifyUsers(db, memberIds, {
           type:
             existing.status === 'draft'
               ? 'group_mentorship_created'
@@ -896,9 +968,7 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       res.json({
-        groupMentorship: db
-          .prepare('SELECT * FROM group_mentorships WHERE id = ?')
-          .get(req.params.id),
+        groupMentorship: await db.get('SELECT * FROM group_mentorships WHERE id = ?', req.params.id),
       });
     } catch (err) {
       next(err);
@@ -908,9 +978,10 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
   router.post('/group-mentorships/:id/refresh-conference', async (req, res, next) => {
     try {
       const db = getDb();
-      const row = db
-        .prepare('SELECT id, google_event_id FROM group_mentorships WHERE id = ?')
-        .get(req.params.id) as { id: string; google_event_id: string | null } | undefined;
+      const row = await db.get<{ id: string; google_event_id: string | null }>(
+        'SELECT id, google_event_id FROM group_mentorships WHERE id = ?',
+        req.params.id,
+      );
 
       if (!row || !row.google_event_id) {
         res.status(400).json({ error: 'Mentoria sem evento Google vinculado.' });
@@ -918,11 +989,16 @@ export function createAdminMentorshipsRouter(getDb: () => DatabaseSync): Router 
       }
 
       const result = await new GoogleCalendarMeetProvider(db).refreshConference(row.google_event_id);
-      db.prepare(
+      await db.run(
         `UPDATE group_mentorships
          SET conference_status = ?, meet_url = COALESCE(?, meet_url), integration_error = ?, updated_at = ?
          WHERE id = ?`,
-      ).run(result.conferenceStatus, result.meetUrl, result.errorMessage, nowIso(), row.id);
+        result.conferenceStatus,
+        result.meetUrl,
+        result.errorMessage,
+        nowIso(),
+        row.id,
+      );
 
       res.json({ result });
     } catch (err) {

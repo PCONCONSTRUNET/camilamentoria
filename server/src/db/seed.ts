@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from './connection.js';
 import { env } from '../config/env.js';
 import { ensureAdminAccount } from './connection.js';
 import { hashPassword, newId } from '../utils/crypto.js';
@@ -8,26 +8,26 @@ import { addDaysIso, nowIso } from '../utils/timezone.js';
  * Seeds realistic sample data strictly in non-production environments.
  * In production, only the private admin account is ensured.
  */
-export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: boolean }> {
+export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boolean }> {
   await ensureAdminAccount(db);
 
   if (env.isProd) {
     return { seeded: false };
   }
 
-  const existingMember = db
-    .prepare("SELECT id FROM users WHERE role = 'member' LIMIT 1")
-    .get() as { id: string } | undefined;
+  const existingMember = await db.get<{ id: string }>(
+    "SELECT id FROM users WHERE role = 'member' LIMIT 1",
+  );
 
   if (existingMember) {
     return { seeded: false };
   }
 
   const now = nowIso();
-  const admin = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as { id: string };
+  const admin = await db.get<{ id: string }>("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
+  if (!admin) return { seeded: false };
 
-  // Update contact defaults for local dev preview
-  db.prepare(
+  await db.run(
     `UPDATE platform_settings
      SET whatsapp_number = '5511999990000',
          contact_email = 'contato@camilaintegrativa.com.br',
@@ -35,19 +35,21 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
          attendance_hours = 'Segunda a Sexta, das 09h às 18h (Horário de Brasília)',
          updated_at = ?
      WHERE id = 1`,
-  ).run(now);
+    now,
+  );
 
-  // Sample Categories
   const cat1 = newId();
   const cat2 = newId();
-  db.prepare('INSERT INTO categories (id, name, slug, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').run(
+  await db.run(
+    'INSERT INTO categories (id, name, slug, sort_order, created_at) VALUES (?, ?, ?, ?, ?)',
     cat1,
     'Fundamentos da Hipnose Integrativa',
     'fundamentos-hipnose-integrativa',
     1,
     now,
   );
-  db.prepare('INSERT INTO categories (id, name, slug, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').run(
+  await db.run(
+    'INSERT INTO categories (id, name, slug, sort_order, created_at) VALUES (?, ?, ?, ?, ?)',
     cat2,
     'Práticas Guiadas & Reprogramação',
     'praticas-guiadas',
@@ -55,16 +57,14 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  // Sample Products
   const prodMentoriaId = newId();
   const prodImersaoId = newId();
-  db.prepare(
+  await db.run(
     `INSERT INTO products (
       id, slug, name, description, price_cents, currency, billing_cycle, mentorship_format,
       individual_mentorships_count, group_mentorships_access, access_duration_days,
       status, featured, sort_order, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, 'BRL', 'semestral', 'individual', ?, ?, ?, 'active', ?, ?, ?, ?)`,
-  ).run(
     prodMentoriaId,
     'mentoria-integrativa-essencia',
     'Pacote Mentoria ELO — 6 Sessões',
@@ -79,13 +79,12 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  db.prepare(
+  await db.run(
     `INSERT INTO products (
       id, slug, name, description, price_cents, currency, billing_cycle, mentorship_format,
       individual_mentorships_count, group_mentorships_access, access_duration_days,
       status, featured, sort_order, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, 'BRL', 'mensal', 'individual', ?, ?, ?, 'active', ?, ?, ?, ?)`,
-  ).run(
     prodImersaoId,
     'jornada-clareza-mental',
     'Mentoria ELO — Plano Mensal (2 Sessões)',
@@ -100,13 +99,11 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  // Sample Modules
   const mod1 = newId();
   const mod2 = newId();
-  db.prepare(
+  await db.run(
     `INSERT INTO modules (id, category_id, title, description, status, sort_order, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'published', 1, ?, ?)`,
-  ).run(
     mod1,
     cat1,
     'Módulo 1 — Boas-vindas & Bases da Hipnose Integrativa',
@@ -114,10 +111,9 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
     now,
   );
-  db.prepare(
+  await db.run(
     `INSERT INTO modules (id, category_id, title, description, status, sort_order, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'published', 2, ?, ?)`,
-  ).run(
     mod2,
     cat2,
     'Módulo 2 — Áudios Terapêuticos & Exercícios Práticos',
@@ -126,21 +122,30 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  // Link products to modules
-  db.prepare('INSERT INTO product_modules (product_id, module_id) VALUES (?, ?)').run(prodMentoriaId, mod1);
-  db.prepare('INSERT INTO product_modules (product_id, module_id) VALUES (?, ?)').run(prodMentoriaId, mod2);
-  db.prepare('INSERT INTO product_modules (product_id, module_id) VALUES (?, ?)').run(prodImersaoId, mod1);
+  await db.run(
+    'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?)',
+    prodMentoriaId,
+    mod1,
+  );
+  await db.run(
+    'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?)',
+    prodMentoriaId,
+    mod2,
+  );
+  await db.run(
+    'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?)',
+    prodImersaoId,
+    mod1,
+  );
 
-  // Sample Lessons covering content types cleanly
   const l1 = newId();
   const l2 = newId();
   const l3 = newId();
   const l4 = newId();
 
-  db.prepare(
+  await db.run(
     `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, duration_seconds, status, sort_order, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'text', ?, 300, 'published', 1, ?, ?)`,
-  ).run(
     l1,
     mod1,
     'Boas-vindas e Diretrizes da Mentoria',
@@ -150,10 +155,9 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  db.prepare(
+  await db.run(
     `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, duration_seconds, status, sort_order, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'exercise', ?, 600, 'published', 2, ?, ?)`,
-  ).run(
     l2,
     mod1,
     'Exercício — Mapeamento de Objetivos e Estado Desejado',
@@ -163,10 +167,9 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  db.prepare(
+  await db.run(
     `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, external_url, status, sort_order, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'link', ?, ?, 'published', 3, ?, ?)`,
-  ).run(
     l3,
     mod2,
     'Checklist de Preparação para Sessão ao Vivo',
@@ -177,10 +180,9 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  db.prepare(
+  await db.run(
     `INSERT INTO lessons (id, module_id, title, summary, content_type, body_text, status, sort_order, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'material', ?, 'published', 4, ?, ?)`,
-  ).run(
     l4,
     mod2,
     'Guia de Respiração Coerente (Pré-Indução)',
@@ -190,50 +192,82 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  // Sample Clients
   const member1Id = newId();
   const member2Id = newId();
   const memberPass = await hashPassword('Mentoria@2026');
 
-  db.prepare(
+  await db.run(
     `INSERT INTO users (id, role, full_name, email, phone, password_hash, status, lgpd_consent_at, created_at, updated_at)
      VALUES (?, 'member', ?, ?, ?, ?, 'active', ?, ?, ?)`,
-  ).run(member1Id, 'Mariana Costa', 'mariana@exemplo.com', '11988881111', memberPass, now, now, now);
+    member1Id,
+    'Mariana Costa',
+    'mariana@exemplo.com',
+    '11988881111',
+    memberPass,
+    now,
+    now,
+    now,
+  );
 
-  db.prepare(
+  await db.run(
     `INSERT INTO users (id, role, full_name, email, phone, password_hash, status, lgpd_consent_at, created_at, updated_at)
      VALUES (?, 'member', ?, ?, ?, ?, 'active', ?, ?, ?)`,
-  ).run(member2Id, 'Beatriz Almeida', 'beatriz@exemplo.com', '11977772222', memberPass, now, now, now);
+    member2Id,
+    'Beatriz Almeida',
+    'beatriz@exemplo.com',
+    '11977772222',
+    memberPass,
+    now,
+    now,
+    now,
+  );
 
-  // Sample Payment & Enrollment for Mariana
   const pay1 = newId();
-  db.prepare(
+  await db.run(
     `INSERT INTO payments (
       id, user_id, product_id, amount_cents, currency, gateway, payment_method,
       provider_payment_id, status, paid_at, notes, created_at, updated_at
     ) VALUES (?, ?, ?, 199700, 'BRL', 'manual', 'pix', ?, 'approved', ?, 'Pagamento inicial (dev seed)', ?, ?)`,
-  ).run(pay1, member1Id, prodMentoriaId, `dev-pix-${pay1.slice(0, 8)}`, now, now, now);
+    pay1,
+    member1Id,
+    prodMentoriaId,
+    `dev-pix-${pay1.slice(0, 8)}`,
+    now,
+    now,
+    now,
+  );
 
-  db.prepare(
+  await db.run(
     `INSERT INTO enrollments (
       id, user_id, product_id, payment_id, source, status,
       individual_mentorships_granted, group_mentorships_access, granted_at, expires_at, created_at, updated_at
     ) VALUES (?, ?, ?, ?, 'manual', 'active', 6, 0, ?, ?, ?, ?)`,
-  ).run(newId(), member1Id, prodMentoriaId, pay1, now, addDaysIso(now, 180), now, now);
+    newId(),
+    member1Id,
+    prodMentoriaId,
+    pay1,
+    now,
+    addDaysIso(now, 180),
+    now,
+    now,
+  );
 
-  // Pending Payment for Beatriz
-  db.prepare(
+  await db.run(
     `INSERT INTO payments (
       id, user_id, product_id, amount_cents, currency, gateway, payment_method,
       provider_payment_id, status, notes, created_at, updated_at
     ) VALUES (?, ?, ?, 59700, 'BRL', 'manual', 'pix', ?, 'pending', 'Aguardando confirmação (dev seed)', ?, ?)`,
-  ).run(newId(), member2Id, prodImersaoId, `dev-pending-${newId().slice(0, 8)}`, now, now);
+    newId(),
+    member2Id,
+    prodImersaoId,
+    `dev-pending-${newId().slice(0, 8)}`,
+    now,
+    now,
+  );
 
-  // Announcement & Welcome Notification
-  db.prepare(
+  await db.run(
     `INSERT INTO announcements (id, title, body, status, created_by, published_at, created_at)
      VALUES (?, ?, ?, 'published', ?, ?, ?)`,
-  ).run(
     newId(),
     'Ciclo de Mentorias Integrativas Aberto',
     'Bem-vinda ao nosso novo ambiente exclusivo. Confira os módulos iniciais e ative as notificações para receber os lembretes das suas sessões ao vivo.',
@@ -242,10 +276,9 @@ export async function seedDevelopmentData(db: DatabaseSync): Promise<{ seeded: b
     now,
   );
 
-  db.prepare(
+  await db.run(
     `INSERT INTO notifications (id, user_id, type, title, body, link_url, created_at)
      VALUES (?, ?, 'access_granted', ?, ?, '/app/conteudos', ?)`,
-  ).run(
     newId(),
     member1Id,
     'Acesso liberado: Mentoria Integrativa Essência',

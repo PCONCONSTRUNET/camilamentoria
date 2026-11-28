@@ -18,6 +18,7 @@ export interface CreateGatewayCheckoutInput {
   productName: string;
   customerName: string;
   customerEmail: string;
+  customerCpf?: string;
   paymentMethod: PaymentMethod;
   successUrl: string;
   cancelUrl: string;
@@ -48,6 +49,7 @@ export interface PaymentGatewayAdapter {
   createCheckout(input: CreateGatewayCheckoutInput): Promise<CreateGatewayCheckoutOutput>;
   verifyWebhook(args: {
     headers: Record<string, string | string[] | undefined>;
+    query?: Record<string, unknown>;
     rawBody: Buffer;
     parsedBody: unknown;
   }): VerifiedWebhookEvent;

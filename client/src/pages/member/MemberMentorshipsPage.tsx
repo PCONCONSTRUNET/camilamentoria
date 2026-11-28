@@ -3,6 +3,7 @@ import { Award, Calendar, Clock, MessageCircle, Sparkles, Video } from 'lucide-r
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { ChannelBrandIcon, GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import { apiFetch, formatCountdown } from '../../lib/api';
 
 interface IndividualMentorship {
@@ -107,6 +108,50 @@ export function MemberMentorshipsPage() {
               <p className="mt-0.5 text-lg font-bold text-[#3E0049]">{sessionsSummary.remaining}</p>
             </div>
           </div>
+          <div className="space-y-2 pt-0.5">
+            {sessionsSummary.granted > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-[#433946]">
+                  <span>Progresso das suas sessões do plano</span>
+                  <span className="font-semibold text-[#1C6445]">
+                    {Math.min(sessionsSummary.completed, sessionsSummary.granted)}/
+                    {sessionsSummary.granted} sessões (
+                    {Math.min(
+                      100,
+                      Math.round((sessionsSummary.completed / sessionsSummary.granted) * 100),
+                    )}
+                    %)
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
+                  <div
+                    className="h-full rounded-full bg-[#1C6445] transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.round((sessionsSummary.completed / sessionsSummary.granted) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#433946]">
+                <span>Meta para Certificado de Conclusão</span>
+                <span className="font-semibold text-[#3E0049]">
+                  {sessionsSummary.certificateEligible
+                    ? 'Concluído!'
+                    : `${Math.min(sessionsSummary.completed, sessionsSummary.certificateRequired)}/${sessionsSummary.certificateRequired} sessões`}
+                </span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
+                <div
+                  className="h-full rounded-full bg-[#3E0049] transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((sessionsSummary.completed / sessionsSummary.certificateRequired) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
         </Card>
       )}
 
@@ -133,6 +178,10 @@ export function MemberMentorshipsPage() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge tone="gold">Individual 1:1</Badge>
                   <Badge tone={m.meetingChannel === 'whatsapp' ? 'success' : 'plum'}>
+                    <ChannelBrandIcon
+                      channel={m.meetingChannel === 'whatsapp' ? 'whatsapp' : 'meet'}
+                      size={13}
+                    />
                     {m.meetingChannel === 'whatsapp' ? 'Pelo WhatsApp' : 'Pelo Google Meet'}
                   </Badge>
                 </div>
@@ -164,12 +213,12 @@ export function MemberMentorshipsPage() {
                     <Button fullWidth size="lg" variant="primary">
                       {m.meetingChannel === 'whatsapp' ? (
                         <>
-                          <MessageCircle className="h-4 w-4" />
+                          <WhatsAppIcon size={17} />
                           Abrir WhatsApp da sessão
                         </>
                       ) : (
                         <>
-                          <Video className="h-4 w-4" />
+                          <GoogleMeetIcon size={17} />
                           Participar da mentoria
                         </>
                       )}
@@ -179,12 +228,12 @@ export function MemberMentorshipsPage() {
                   <Button fullWidth size="lg" variant="outline" disabled>
                     {m.meetingChannel === 'whatsapp' ? (
                       <>
-                        <MessageCircle className="h-4 w-4" />
+                        <WhatsAppIcon size={17} />
                         Sessão via WhatsApp
                       </>
                     ) : (
                       <>
-                        <Video className="h-4 w-4" />
+                        <GoogleMeetIcon size={17} />
                         Participar da mentoria
                       </>
                     )}

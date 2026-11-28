@@ -33,6 +33,7 @@ import { AdminContentsPage } from './pages/admin/AdminContentsPage';
 import { AdminMentorshipsPage } from './pages/admin/AdminMentorshipsPage';
 import { AdminCertificatesPage } from './pages/admin/AdminCertificatesPage';
 import { AdminFinancePage } from './pages/admin/AdminFinancePage';
+import { AdminRefundsPage } from './pages/admin/AdminRefundsPage';
 import { AdminAnnouncementsPage } from './pages/admin/AdminAnnouncementsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
@@ -94,6 +95,7 @@ export function App() {
               <Route path="/termos" element={<LegalPage type="terms" />} />
               <Route path="/privacidade" element={<LegalPage type="privacy" />} />
               <Route path="/reembolso" element={<LegalPage type="refund" />} />
+              <Route path="/cookies" element={<LegalPage type="cookies" />} />
               <Route path="/politicas" element={<LegalPage type="terms" />} />
               <Route path="/validar-certificado" element={<ValidateCertificatePage />} />
               <Route path="/validar-certificado/:code" element={<ValidateCertificatePage />} />
@@ -134,6 +136,7 @@ export function App() {
                 <Route path="mentorias" element={<AdminMentorshipsPage />} />
                 <Route path="certificados" element={<AdminCertificatesPage />} />
                 <Route path="financeiro" element={<AdminFinancePage />} />
+                <Route path="reembolsos" element={<AdminRefundsPage />} />
                 <Route path="avisos" element={<AdminAnnouncementsPage />} />
                 <Route path="auditoria" element={<AdminAuditLogsPage />} />
                 <Route path="configuracoes" element={<AdminSettingsPage />} />

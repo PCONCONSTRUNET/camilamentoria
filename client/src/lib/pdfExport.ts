@@ -34,17 +34,20 @@ export function exportCanvasToPdf(
   filename: string,
   orientation: 'landscape' | 'portrait' = 'landscape',
 ): void {
-  const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.96);
-  const b64 = jpegDataUrl.split(',')[1] ?? '';
-  const binStr = atob(b64);
-  const imgBytes = new Uint8Array(binStr.length);
-  for (let i = 0; i < binStr.length; i += 1) {
-    imgBytes[i] = binStr.charCodeAt(i);
-  }
+  exportCanvasesToPdf([canvas], filename, orientation);
+}
+
+/**
+ * Generates a single- or multi-page PDF (zero external dependencies) from an array of canvases.
+ */
+export function exportCanvasesToPdf(
+  canvases: HTMLCanvasElement[],
+  filename: string,
+  orientation: 'landscape' | 'portrait' = 'portrait',
+): void {
+  if (canvases.length === 0) return;
 
   const pageW = orientation === 'landscape' ? 842 : 595;
-  const pageH = Math.round((pageW * canvas.height) / canvas.width);
-
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const offsets: number[] = [0];
@@ -67,29 +70,49 @@ export function exportCanvasToPdf(
   pushStr('%PDF-1.4\n');
   startObj(1);
   pushStr('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  const pageObjIds = canvases.map((_, idx) => 3 + idx * 3);
   startObj(2);
-  pushStr('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
-  startObj(3);
-  pushStr(
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`,
-  );
-  startObj(4);
-  pushStr(
-    `<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imgBytes.length} >>\nstream\n`,
-  );
-  pushBytes(imgBytes);
-  pushStr('\nendstream\nendobj\n');
+  pushStr(`<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${canvases.length} >>\nendobj\n`);
 
-  const contentStream = `q\n${pageW} 0 0 ${pageH} 0 0 cm\n/Im0 Do\nQ\n`;
-  startObj(5);
-  pushStr(`<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+  canvases.forEach((canvas, idx) => {
+    const pageId = 3 + idx * 3;
+    const imgId = pageId + 1;
+    const contentId = pageId + 2;
+    const pageH = Math.round((pageW * canvas.height) / canvas.width);
 
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+    const b64 = jpegDataUrl.split(',')[1] ?? '';
+    const binStr = atob(b64);
+    const imgBytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i += 1) {
+      imgBytes[i] = binStr.charCodeAt(i);
+    }
+
+    startObj(pageId);
+    pushStr(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
+    );
+
+    startObj(imgId);
+    pushStr(
+      `<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imgBytes.length} >>\nstream\n`,
+    );
+    pushBytes(imgBytes);
+    pushStr('\nendstream\nendobj\n');
+
+    const contentStream = `q\n${pageW} 0 0 ${pageH} 0 0 cm\n/Im0 Do\nQ\n`;
+    startObj(contentId);
+    pushStr(`<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+  });
+
+  const totalObjs = 2 + canvases.length * 3;
   const xrefOffset = byteLen;
-  pushStr('xref\n0 6\n0000000000 65535 f \n');
-  for (let i = 1; i <= 5; i += 1) {
+  pushStr(`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`);
+  for (let i = 1; i <= totalObjs; i += 1) {
     pushStr(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
   }
-  pushStr(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`);
+  pushStr(`trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`);
 
   const pdfBlob = new Blob(chunks as unknown as BlobPart[], { type: 'application/pdf' });
   triggerBlobDownload(pdfBlob, filename);

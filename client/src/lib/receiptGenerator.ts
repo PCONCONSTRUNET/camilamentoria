@@ -1,4 +1,4 @@
-import logoUrl from '../assets/logo-mentoria-elo.png';
+import logoUrl from '../assets/logo-mentoria-elo.webp';
 import { exportCanvasToPdf, exportCanvasToPng, safeFileSlug } from './pdfExport';
 
 export interface ReceiptDocumentInput {

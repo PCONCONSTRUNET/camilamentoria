@@ -4,7 +4,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from './db/connection.js';
 import { env } from './config/env.js';
 import { attachAuthMiddleware } from './middleware/auth.js';
 import { createAuthRouter } from './routes/auth.js';
@@ -16,7 +16,7 @@ import { createMemberRouter } from './routes/member.js';
 import { createAdminRouter } from './routes/admin/index.js';
 import { createGoogleCallbackRouter } from './routes/googleCallback.js';
 
-export function createApp(getDb: () => DatabaseSync) {
+export function createApp(getDb: () => DbClient) {
   const app = express();
 
   app.set('trust proxy', 1);

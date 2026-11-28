@@ -13,6 +13,7 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { ChannelBrandIcon } from '../../components/ui/BrandChannelIcon';
 import { PwaInstallBanner } from '../../components/brand/PwaInstallBanner';
 import { apiFetch, formatCountdown } from '../../lib/api';
 
@@ -138,22 +139,48 @@ export function MemberHomePage() {
               <p className="mt-0.5 text-lg font-bold text-[#3E0049]">{data.sessionsSummary.remaining}</p>
             </div>
           </div>
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] text-[#433946]">
-              <span>Meta para Certificado de Conclusão</span>
-              <span className="font-semibold text-[#3E0049]">
-                {data.sessionsSummary.certificateEligible
-                  ? 'Concluído!'
-                  : `${Math.min(data.sessionsSummary.completed, data.sessionsSummary.certificateRequired)}/${data.sessionsSummary.certificateRequired} sessões`}
-              </span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
-              <div
-                className="h-full rounded-full bg-[#3E0049] transition-all"
-                style={{
-                  width: `${Math.min(100, Math.round((data.sessionsSummary.completed / data.sessionsSummary.certificateRequired) * 100))}%`,
-                }}
-              />
+          <div className="space-y-2">
+            {data.sessionsSummary.granted > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-[#433946]">
+                  <span>Progresso das suas sessões do plano</span>
+                  <span className="font-semibold text-[#1C6445]">
+                    {Math.min(data.sessionsSummary.completed, data.sessionsSummary.granted)}/
+                    {data.sessionsSummary.granted} sessões (
+                    {Math.min(
+                      100,
+                      Math.round((data.sessionsSummary.completed / data.sessionsSummary.granted) * 100),
+                    )}
+                    %)
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
+                  <div
+                    className="h-full rounded-full bg-[#1C6445] transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.round((data.sessionsSummary.completed / data.sessionsSummary.granted) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#433946]">
+                <span>Meta para Certificado de Conclusão</span>
+                <span className="font-semibold text-[#3E0049]">
+                  {data.sessionsSummary.certificateEligible
+                    ? 'Concluído!'
+                    : `${Math.min(data.sessionsSummary.completed, data.sessionsSummary.certificateRequired)}/${data.sessionsSummary.certificateRequired} sessões`}
+                </span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
+                <div
+                  className="h-full rounded-full bg-[#3E0049] transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((data.sessionsSummary.completed / data.sessionsSummary.certificateRequired) * 100))}%`,
+                  }}
+                />
+              </div>
             </div>
           </div>
         </Card>
@@ -202,6 +229,10 @@ export function MemberHomePage() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge tone="gold">Individual 1:1</Badge>
                 <Badge tone={data.nextMentorship.meetingChannel === 'whatsapp' ? 'success' : 'plum'}>
+                  <ChannelBrandIcon
+                    channel={data.nextMentorship.meetingChannel === 'whatsapp' ? 'whatsapp' : 'meet'}
+                    size={13}
+                  />
                   {data.nextMentorship.meetingChannel === 'whatsapp'
                     ? 'Pelo WhatsApp'
                     : 'Pelo Google Meet'}

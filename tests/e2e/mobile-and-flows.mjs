@@ -25,7 +25,7 @@ async function assertNoHorizontalOverflow(page, label) {
 
 async function run() {
   const tmpDbPath = path.join(os.tmpdir(), `camila-e2e-${Date.now()}.db`);
-  const db = createDatabase(tmpDbPath);
+  const db = await createDatabase(tmpDbPath);
   await ensureAdminAccount(db);
   await seedDevelopmentData(db);
 
@@ -333,16 +333,26 @@ async function run() {
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '11-desktop-admin-subscriptions.png') });
 
-    // Dedicated Gateways Tab (/admin/gateways)
+    // Dedicated Gateways Tab (/admin/gateways) — Mercado Pago only
     await aPage.goto(`${baseUrl}/admin/gateways`, { waitUntil: 'networkidle' });
-    await aPage.waitForSelector('text=Gateways de Pagamento');
-    await aPage.waitForSelector('text=Gateway Principal no Checkout');
+    await aPage.waitForSelector('text=Gateway de Pagamento');
+    await aPage.waitForSelector('text=Modo de cobrança no Checkout Público');
+    await aPage.getByText('/api/webhooks/mercadopago').first().waitFor();
 
     // Admin Notifications Tab (/admin/notificacoes)
     await aPage.goto(`${baseUrl}/admin/notificacoes`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Notificações do Sistema');
-    await aPage.locator('button:has-text("Ver detalhes")').first().click();
+    await aPage.locator('[role="button"]:has-text("Ver detalhes")').first().click();
     await aPage.waitForSelector('text=Detalhes da Notificação');
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+    await aPage.getByRole('button', { name: /Marcar todas como lidas/i }).click();
+    await aPage.waitForSelector('text=Todas as notificações marcadas como lidas.');
+
+    // Admin Audit Logs Detail + PDF Proof Modal (/admin/auditoria)
+    await aPage.goto(`${baseUrl}/admin/auditoria`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=Registro de Auditoria');
+    await aPage.locator('button:has-text("Ver detalhes / Gerar PDF")').first().click();
+    await aPage.waitForSelector('text=Comprovante de Auditoria');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
 
     // Financial Dashboard ("Hoje" period pill + Payment Receipt)
@@ -411,7 +421,7 @@ async function run() {
   } finally {
     await browser.close();
     server.close();
-    db.close();
+    await db.close();
     fs.rmSync(tmpDbPath, { force: true });
   }
 }

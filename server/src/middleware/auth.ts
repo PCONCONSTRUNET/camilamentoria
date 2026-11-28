@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../db/connection.js';
 import { env } from '../config/env.js';
 import { generateOpaqueToken, sha256Hex, newId } from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
@@ -26,20 +26,19 @@ declare global {
   }
 }
 
-export function createSession(
-  db: DatabaseSync,
+export async function createSession(
+  db: DbExecutor,
   userId: string,
   req: Request,
-): { rawToken: string; expiresAt: string } {
+): Promise<{ rawToken: string; expiresAt: string }> {
   const { raw, hash } = generateOpaqueToken(32);
   const expires = new Date();
   expires.setUTCDate(expires.getUTCDate() + SESSION_DAYS);
   const expiresAt = expires.toISOString();
 
-  db.prepare(
+  await db.run(
     `INSERT INTO sessions (id, user_id, token_hash, user_agent, ip_address, expires_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
     newId(),
     userId,
     hash,
@@ -71,40 +70,42 @@ export function clearSessionCookie(res: Response): void {
   });
 }
 
-export function revokeUserSessions(db: DatabaseSync, userId: string): void {
-  db.prepare(
+export async function revokeUserSessions(db: DbExecutor, userId: string): Promise<void> {
+  await db.run(
     'UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
-  ).run(nowIso(), userId);
+    nowIso(),
+    userId,
+  );
 }
 
-export function resolveUserFromRequest(db: DatabaseSync, req: Request): AuthUser | undefined {
+export async function resolveUserFromRequest(
+  db: DbExecutor,
+  req: Request,
+): Promise<AuthUser | undefined> {
   const token = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   if (!token || typeof token !== 'string' || token.length < 16) return undefined;
 
   const tokenHash = sha256Hex(token);
-  const row = db
-    .prepare(
-      `SELECT s.id AS session_id, s.expires_at, s.revoked_at,
-              u.id, u.role, u.full_name, u.email, u.phone, u.avatar_url, u.status
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ?
-       LIMIT 1`,
-    )
-    .get(tokenHash) as
-    | {
-        session_id: string;
-        expires_at: string;
-        revoked_at: string | null;
-        id: string;
-        role: 'admin' | 'member';
-        full_name: string;
-        email: string;
-        phone: string | null;
-        avatar_url: string | null;
-        status: 'active' | 'pending' | 'suspended' | 'canceled';
-      }
-    | undefined;
+  const row = await db.get<{
+    session_id: string;
+    expires_at: string;
+    revoked_at: string | null;
+    id: string;
+    role: 'admin' | 'member';
+    full_name: string;
+    email: string;
+    phone: string | null;
+    avatar_url: string | null;
+    status: 'active' | 'pending' | 'suspended' | 'canceled';
+  }>(
+    `SELECT s.id AS session_id, s.expires_at, s.revoked_at,
+            u.id, u.role, u.full_name, u.email, u.phone, u.avatar_url, u.status
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ?
+     LIMIT 1`,
+    tokenHash,
+  );
 
   if (!row) return undefined;
   if (row.revoked_at) return undefined;
@@ -123,10 +124,10 @@ export function resolveUserFromRequest(db: DatabaseSync, req: Request): AuthUser
   };
 }
 
-export function attachAuthMiddleware(getDb: () => DatabaseSync) {
-  return (req: Request, _res: Response, next: NextFunction): void => {
+export function attachAuthMiddleware(getDb: () => DbExecutor) {
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     try {
-      req.user = resolveUserFromRequest(getDb(), req);
+      req.user = await resolveUserFromRequest(getDb(), req);
       next();
     } catch (err) {
       next(err);

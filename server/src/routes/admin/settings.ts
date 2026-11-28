@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../../db/connection.js';
 import { env } from '../../config/env.js';
 import { nowIso } from '../../utils/timezone.js';
 import { GoogleCalendarMeetProvider } from '../../services/conference/GoogleCalendarMeetProvider.js';
@@ -12,10 +12,13 @@ import {
   readStoredGatewayCredentials,
   saveStoredGatewayConfig,
 } from '../../services/payments/PaymentService.js';
+import { MercadoPagoAdapter } from '../../services/payments/MercadoPagoAdapter.js';
 import type { GatewayName } from '../../services/payments/PaymentGateway.js';
 import { createDatabaseBackup, listDatabaseBackups } from '../../db/backup.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { uploadPublicImage, uploadPublicVideo } from '../../utils/uploads.js';
+import { hashPassword, verifyPassword } from '../../utils/crypto.js';
+import { createSession, revokeUserSessions, setSessionCookie } from '../../middleware/auth.js';
 
 const settingsUpdateSchema = z.object({
   platformName: z.string().min(2).max(120),
@@ -41,110 +44,174 @@ const settingsUpdateSchema = z.object({
   introVideoUrl: z.string().max(500).optional().default(''),
 });
 
-export function createAdminSettingsRouter(getDb: () => DatabaseSync): Router {
+export function createAdminSettingsRouter(getDb: () => DbClient): Router {
   const router = Router();
 
-  router.get('/settings', (_req, res) => {
-    const db = getDb();
-    const s = db.prepare('SELECT * FROM platform_settings WHERE id = 1').get() as Record<
-      string,
-      unknown
-    >;
-
-    let reminderOffsets: number[] = [1440, 60, 15];
+  router.get('/settings', async (_req, res, next) => {
     try {
-      reminderOffsets = JSON.parse(String(s.reminder_offsets_json));
-    } catch {
-      // default
-    }
+      const db = getDb();
+      const s = (await db.get<Record<string, unknown>>(
+        'SELECT * FROM platform_settings WHERE id = 1',
+      ))!;
 
-    res.json({
-      settings: {
-        platformName: s.platform_name,
-        platformTagline: s.platform_tagline,
-        logoVariant: s.logo_variant,
-        primaryColor: s.primary_color,
-        accentColor: s.accent_color,
-        whatsappNumber: s.whatsapp_number,
-        contactEmail: s.contact_email,
-        instagramUrl: s.instagram_url,
-        youtubeUrl: s.youtube_url,
-        otherSocialUrl: s.other_social_url,
-        attendanceHours: s.attendance_hours,
-        supportMessage: s.support_message,
-        mentorshipJoinLeadMinutes: s.mentorship_join_lead_minutes,
-        reminderOffsets,
-        activePaymentGateway: s.active_payment_gateway,
-        termsOfUse: s.terms_of_use,
-        privacyPolicy: s.privacy_policy,
-        refundPolicy: s.refund_policy,
-        introVideoTitle: String(s.intro_video_title ?? ''),
-        introVideoDescription: String(s.intro_video_description ?? ''),
-        introVideoUrl: String(s.intro_video_url ?? ''),
-        updatedAt: s.updated_at,
-      },
-      integrations: {
-        google: new GoogleCalendarMeetProvider(db).getConnectionStatus(),
-        gateways: listGatewayStatuses(),
-        livekitReady: LiveKitPlaceholderProvider.isConfigured(),
-        vapidConfigured: Boolean(env.vapidPublicKey && env.vapidPrivateKey),
-        smtpConfigured: Boolean(env.smtpHost && env.smtpUser),
-      },
-    });
+      let reminderOffsets: number[] = [1440, 60, 15];
+      try {
+        reminderOffsets = JSON.parse(String(s.reminder_offsets_json));
+      } catch {
+        // default
+      }
+
+      res.json({
+        settings: {
+          platformName: s.platform_name,
+          platformTagline: s.platform_tagline,
+          logoVariant: s.logo_variant,
+          primaryColor: s.primary_color,
+          accentColor: s.accent_color,
+          whatsappNumber: s.whatsapp_number,
+          contactEmail: s.contact_email,
+          instagramUrl: s.instagram_url,
+          youtubeUrl: s.youtube_url,
+          otherSocialUrl: s.other_social_url,
+          attendanceHours: s.attendance_hours,
+          supportMessage: s.support_message,
+          mentorshipJoinLeadMinutes: s.mentorship_join_lead_minutes,
+          reminderOffsets,
+          activePaymentGateway: s.active_payment_gateway,
+          termsOfUse: s.terms_of_use,
+          privacyPolicy: s.privacy_policy,
+          refundPolicy: s.refund_policy,
+          introVideoTitle: String(s.intro_video_title ?? ''),
+          introVideoDescription: String(s.intro_video_description ?? ''),
+          introVideoUrl: String(s.intro_video_url ?? ''),
+          updatedAt: s.updated_at,
+        },
+        integrations: {
+          google: await new GoogleCalendarMeetProvider(db).getConnectionStatus(),
+          gateways: listGatewayStatuses(),
+          livekitReady: LiveKitPlaceholderProvider.isConfigured(),
+          vapidConfigured: Boolean(env.vapidPublicKey && env.vapidPrivateKey),
+          smtpConfigured: Boolean(env.smtpHost && env.smtpUser),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.put('/settings', (req, res) => {
-    const parsed = settingsUpdateSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Configurações inválidas.' });
-      return;
+  router.put('/settings', async (req, res, next) => {
+    try {
+      const parsed = settingsUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Configurações inválidas.' });
+        return;
+      }
+
+      const db = getDb();
+      const d = parsed.data;
+      await db.run(
+        `UPDATE platform_settings
+         SET platform_name = ?, platform_tagline = ?, logo_variant = ?, primary_color = ?, accent_color = ?,
+             whatsapp_number = ?, contact_email = ?, instagram_url = ?, youtube_url = ?, other_social_url = ?,
+             attendance_hours = ?, support_message = ?, mentorship_join_lead_minutes = ?,
+             reminder_offsets_json = ?, active_payment_gateway = ?, terms_of_use = ?, privacy_policy = ?, refund_policy = ?,
+             intro_video_title = ?, intro_video_description = ?, intro_video_url = ?, updated_at = ?
+         WHERE id = 1`,
+        d.platformName.trim(),
+        d.platformTagline.trim(),
+        d.logoVariant,
+        d.primaryColor,
+        d.accentColor,
+        d.whatsappNumber.trim(),
+        d.contactEmail.trim(),
+        d.instagramUrl.trim(),
+        d.youtubeUrl.trim(),
+        d.otherSocialUrl.trim(),
+        d.attendanceHours.trim(),
+        d.supportMessage.trim(),
+        d.mentorshipJoinLeadMinutes,
+        JSON.stringify(d.reminderOffsets),
+        d.activePaymentGateway,
+        d.termsOfUse,
+        d.privacyPolicy,
+        d.refundPolicy,
+        d.introVideoTitle.trim(),
+        d.introVideoDescription.trim(),
+        d.introVideoUrl.trim(),
+        nowIso(),
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'settings.updated',
+        entityType: 'platform_settings',
+        summary: 'Configurações administrativas atualizadas.',
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    const db = getDb();
-    const d = parsed.data;
-    db.prepare(
-      `UPDATE platform_settings
-       SET platform_name = ?, platform_tagline = ?, logo_variant = ?, primary_color = ?, accent_color = ?,
-           whatsapp_number = ?, contact_email = ?, instagram_url = ?, youtube_url = ?, other_social_url = ?,
-           attendance_hours = ?, support_message = ?, mentorship_join_lead_minutes = ?,
-           reminder_offsets_json = ?, active_payment_gateway = ?, terms_of_use = ?, privacy_policy = ?, refund_policy = ?,
-           intro_video_title = ?, intro_video_description = ?, intro_video_url = ?, updated_at = ?
-       WHERE id = 1`,
-    ).run(
-      d.platformName.trim(),
-      d.platformTagline.trim(),
-      d.logoVariant,
-      d.primaryColor,
-      d.accentColor,
-      d.whatsappNumber.trim(),
-      d.contactEmail.trim(),
-      d.instagramUrl.trim(),
-      d.youtubeUrl.trim(),
-      d.otherSocialUrl.trim(),
-      d.attendanceHours.trim(),
-      d.supportMessage.trim(),
-      d.mentorshipJoinLeadMinutes,
-      JSON.stringify(d.reminderOffsets),
-      d.activePaymentGateway,
-      d.termsOfUse,
-      d.privacyPolicy,
-      d.refundPolicy,
-      d.introVideoTitle.trim(),
-      d.introVideoDescription.trim(),
-      d.introVideoUrl.trim(),
-      nowIso(),
-    );
+  router.put('/settings/password', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        currentPassword: z.string().min(1, 'Informe a senha atual.'),
+        newPassword: z.string().min(8, 'A nova senha deve ter no mínimo 8 caracteres.'),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
 
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'settings.updated',
-      entityType: 'platform_settings',
-      summary: 'Configurações administrativas atualizadas.',
-      ipAddress: req.ip,
-    });
+      const db = getDb();
+      const adminUser = await db.get<{ id: string; password_hash: string }>(
+        'SELECT id, password_hash FROM users WHERE id = ? LIMIT 1',
+        req.user!.id,
+      );
 
-    res.json({ ok: true });
+      if (!adminUser) {
+        res.status(404).json({ error: 'Conta administrativa não encontrada.' });
+        return;
+      }
+
+      const validCurrent = await verifyPassword(parsed.data.currentPassword, adminUser.password_hash);
+      if (!validCurrent) {
+        res.status(400).json({ error: 'Senha atual incorreta.' });
+        return;
+      }
+
+      const newHash = await hashPassword(parsed.data.newPassword);
+      const now = nowIso();
+      await db.run(
+        'UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?',
+        newHash,
+        now,
+        adminUser.id,
+      );
+
+      await revokeUserSessions(db, adminUser.id);
+      const freshSession = await createSession(db, adminUser.id, req);
+      setSessionCookie(res, freshSession.rawToken, freshSession.expiresAt);
+
+      await recordAuditLog(db, {
+        actorId: adminUser.id,
+        actorRole: 'admin',
+        action: 'admin.password_changed',
+        entityType: 'user',
+        entityId: adminUser.id,
+        summary: 'Senha administrativa atualizada pelo painel.',
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true, message: 'Senha administrativa atualizada com sucesso.' });
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.post('/settings/logo', uploadPublicImage.single('logo'), (req, res) => {
@@ -155,21 +222,31 @@ export function createAdminSettingsRouter(getDb: () => DatabaseSync): Router {
     res.json({ ok: true, url: `/uploads/public/${req.file.filename}` });
   });
 
-  router.post('/settings/intro-video', uploadPublicVideo.single('video'), (req, res) => {
-    if (!req.file) {
-      res.status(400).json({ error: 'Selecione um arquivo de vídeo válido (MP4, WebM ou MOV).' });
-      return;
+  router.post('/settings/intro-video', uploadPublicVideo.single('video'), async (req, res, next) => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'Selecione um arquivo de vídeo válido (MP4, WebM ou MOV).' });
+        return;
+      }
+      const url = `/uploads/public/${req.file.filename}`;
+      await getDb().run(
+        'UPDATE platform_settings SET intro_video_url = ?, updated_at = ? WHERE id = 1',
+        url,
+        nowIso(),
+      );
+      res.json({ ok: true, url });
+    } catch (err) {
+      next(err);
     }
-    const url = `/uploads/public/${req.file.filename}`;
-    getDb()
-      .prepare('UPDATE platform_settings SET intro_video_url = ?, updated_at = ? WHERE id = 1')
-      .run(url, nowIso());
-    res.json({ ok: true, url });
   });
 
   // Google Calendar & Meet OAuth management
-  router.get('/integrations/google/status', (_req, res) => {
-    res.json(new GoogleCalendarMeetProvider(getDb()).getConnectionStatus());
+  router.get('/integrations/google/status', async (_req, res, next) => {
+    try {
+      res.json(await new GoogleCalendarMeetProvider(getDb()).getConnectionStatus());
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get('/integrations/google/auth-url', (req, res) => {
@@ -183,18 +260,22 @@ export function createAdminSettingsRouter(getDb: () => DatabaseSync): Router {
     }
   });
 
-  router.post('/integrations/google/disconnect', (req, res) => {
-    const db = getDb();
-    new GoogleCalendarMeetProvider(db).disconnect();
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'integration.google.disconnected',
-      entityType: 'integration',
-      summary: 'Conta Google desconectada pela administradora.',
-      ipAddress: req.ip,
-    });
-    res.json({ ok: true });
+  router.post('/integrations/google/disconnect', async (req, res, next) => {
+    try {
+      const db = getDb();
+      await new GoogleCalendarMeetProvider(db).disconnect();
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'integration.google.disconnected',
+        entityType: 'integration',
+        summary: 'Conta Google desconectada pela administradora.',
+        ipAddress: req.ip,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Database Backups
@@ -206,7 +287,7 @@ export function createAdminSettingsRouter(getDb: () => DatabaseSync): Router {
     try {
       const db = getDb();
       const backupInfo = await createDatabaseBackup(db);
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
         action: 'system.backup_created',
@@ -223,7 +304,7 @@ export function createAdminSettingsRouter(getDb: () => DatabaseSync): Router {
   router.get('/system/backups/:filename', (req, res) => {
     const safeName = path.basename(req.params.filename);
     const fullPath = path.join(env.backupsDir, safeName);
-    if (!safeName.endsWith('.db') || !fs.existsSync(fullPath)) {
+    if ((!safeName.endsWith('.db') && !safeName.endsWith('.json')) || !fs.existsSync(fullPath)) {
       res.status(404).json({ error: 'Arquivo de backup não encontrado.' });
       return;
     }
@@ -258,36 +339,51 @@ export function createAdminSettingsRouter(getDb: () => DatabaseSync): Router {
     };
   }
 
-  router.get('/gateways', (_req, res) => {
-    const db = getDb();
-    const s = db
-      .prepare('SELECT active_payment_gateway FROM platform_settings WHERE id = 1')
-      .get() as { active_payment_gateway: string } | undefined;
-
-    const statuses = listGatewayStatuses();
-    const gateways = statuses.map((st) => {
-      const stored = readStoredGatewayCredentials(db, st.name);
-      const effectiveCreds = { ...currentEnvForProvider(st.name), ...stored.credentials };
-      const fields = Object.entries(effectiveCreds).reduce(
-        (acc, [key, val]) => {
-          acc[key] = { configured: Boolean(val), masked: maskSecret(val) };
-          return acc;
-        },
-        {} as Record<string, { configured: boolean; masked: string }>,
+  router.get('/gateways', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const s = await db.get<{ active_payment_gateway: string }>(
+        'SELECT active_payment_gateway FROM platform_settings WHERE id = 1',
       );
 
-      return {
-        ...st,
-        enabled: stored.enabled || s?.active_payment_gateway === st.name,
-        sandbox: st.name === 'efi' ? env.efiSandbox : stored.sandbox,
-        fields,
-      };
-    });
+      const statuses = listGatewayStatuses();
+      const gateways = await Promise.all(
+        statuses.map(async (st) => {
+          const stored = await readStoredGatewayCredentials(db, st.name);
+          const effectiveCreds = { ...currentEnvForProvider(st.name), ...stored.credentials };
+          const fields = Object.entries(effectiveCreds).reduce(
+            (acc, [key, val]) => {
+              acc[key] = { configured: Boolean(val), masked: maskSecret(val) };
+              return acc;
+            },
+            {} as Record<string, { configured: boolean; masked: string }>,
+          );
 
-    res.json({
-      activeGateway: s?.active_payment_gateway ?? 'none',
-      gateways,
-    });
+          return {
+            ...st,
+            enabled: stored.enabled || s?.active_payment_gateway === st.name,
+            sandbox: st.name === 'efi' ? env.efiSandbox : stored.sandbox,
+            fields,
+          };
+        }),
+      );
+
+      const hostHeader = req.get('host') || '';
+      const runtimeBaseUrl =
+        env.appUrl && !env.appUrl.includes('localhost')
+          ? env.appUrl
+          : hostHeader && !hostHeader.includes('localhost')
+            ? `${req.protocol}://${hostHeader}`
+            : 'https://camilamentoria.vercel.app';
+
+      res.json({
+        activeGateway: s?.active_payment_gateway ?? 'none',
+        productionWebhookUrl: `${runtimeBaseUrl.replace(/\/+$/, '')}/api/webhooks/mercadopago`,
+        gateways,
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   const gatewayConfigSchema = z.object({
@@ -297,105 +393,133 @@ export function createAdminSettingsRouter(getDb: () => DatabaseSync): Router {
     credentials: z.record(z.string()).default({}),
   });
 
-  router.put('/gateways/:provider', (req, res) => {
-    const provider = req.params.provider as GatewayName;
-    if (!['mercadopago', 'efi', 'stripe'].includes(provider)) {
-      res.status(400).json({ error: 'Gateway inválido.' });
-      return;
-    }
-
-    const parsed = gatewayConfigSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Dados inválidos de configuração.' });
-      return;
-    }
-
-    const db = getDb();
-    const prev = readStoredGatewayCredentials(db, provider);
-    const merged: Record<string, string> = {
-      ...currentEnvForProvider(provider),
-      ...prev.credentials,
-    };
-
-    for (const [key, rawVal] of Object.entries(parsed.data.credentials)) {
-      const trimmed = rawVal.trim();
-      if (trimmed === '__CLEAR__') {
-        merged[key] = '';
-      } else if (trimmed.length > 0) {
-        merged[key] = trimmed;
+  router.put('/gateways/:provider', async (req, res, next) => {
+    try {
+      const provider = req.params.provider as GatewayName;
+      if (!['mercadopago', 'efi', 'stripe'].includes(provider)) {
+        res.status(400).json({ error: 'Gateway inválido.' });
+        return;
       }
-    }
 
-    saveStoredGatewayConfig(db, provider, {
-      enabled: parsed.data.enabled,
-      sandbox: parsed.data.sandbox,
-      credentials: merged,
-    });
+      const parsed = gatewayConfigSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Dados inválidos de configuração.' });
+        return;
+      }
 
-    if (parsed.data.makeActive && parsed.data.enabled) {
-      db.prepare('UPDATE platform_settings SET active_payment_gateway = ?, updated_at = ? WHERE id = 1').run(
-        provider,
-        nowIso(),
-      );
-    } else if (!parsed.data.enabled) {
-      const cur = db
-        .prepare('SELECT active_payment_gateway FROM platform_settings WHERE id = 1')
-        .get() as { active_payment_gateway: string } | undefined;
-      if (cur?.active_payment_gateway === provider) {
-        db.prepare("UPDATE platform_settings SET active_payment_gateway = 'none', updated_at = ? WHERE id = 1").run(
+      const db = getDb();
+      const prev = await readStoredGatewayCredentials(db, provider);
+      const merged: Record<string, string> = {
+        ...currentEnvForProvider(provider),
+        ...prev.credentials,
+      };
+
+      for (const [key, rawVal] of Object.entries(parsed.data.credentials)) {
+        const trimmed = rawVal.trim();
+        if (trimmed === '__CLEAR__') {
+          merged[key] = '';
+        } else if (trimmed.length > 0) {
+          merged[key] = trimmed;
+        }
+      }
+
+      await saveStoredGatewayConfig(db, provider, {
+        enabled: parsed.data.enabled,
+        sandbox: parsed.data.sandbox,
+        credentials: merged,
+      });
+
+      if (parsed.data.makeActive && parsed.data.enabled) {
+        await db.run(
+          'UPDATE platform_settings SET active_payment_gateway = ?, updated_at = ? WHERE id = 1',
+          provider,
           nowIso(),
         );
+      } else if (!parsed.data.enabled) {
+        const cur = await db.get<{ active_payment_gateway: string }>(
+          'SELECT active_payment_gateway FROM platform_settings WHERE id = 1',
+        );
+        if (cur?.active_payment_gateway === provider) {
+          await db.run(
+            "UPDATE platform_settings SET active_payment_gateway = 'none', updated_at = ? WHERE id = 1",
+            nowIso(),
+          );
+        }
       }
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'gateway.updated',
+        entityType: 'gateway',
+        entityId: provider,
+        summary: `Credenciais/status do gateway ${provider} atualizados.`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'gateway.updated',
-      entityType: 'gateway',
-      entityId: provider,
-      summary: `Credenciais/status do gateway ${provider} atualizados.`,
-      ipAddress: req.ip,
-    });
-
-    res.json({ ok: true });
   });
 
-  router.post('/gateways/active', (req, res) => {
-    const schema = z.object({
-      activeGateway: z.enum(['none', 'mercadopago', 'efi', 'stripe']),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Gateway inválido.' });
-      return;
+  router.post('/gateways/active', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        activeGateway: z.enum(['none', 'mercadopago', 'efi', 'stripe']),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Gateway inválido.' });
+        return;
+      }
+
+      const db = getDb();
+      await db.run(
+        'UPDATE platform_settings SET active_payment_gateway = ?, updated_at = ? WHERE id = 1',
+        parsed.data.activeGateway,
+        nowIso(),
+      );
+
+      if (parsed.data.activeGateway !== 'none') {
+        const cur = await readStoredGatewayCredentials(db, parsed.data.activeGateway);
+        await saveStoredGatewayConfig(db, parsed.data.activeGateway, {
+          enabled: true,
+          sandbox: cur.sandbox,
+          credentials: cur.credentials,
+        });
+      }
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'gateway.active_changed',
+        entityType: 'platform_settings',
+        summary: `Gateway ativo alterado para ${parsed.data.activeGateway}.`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true, activeGateway: parsed.data.activeGateway });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    const db = getDb();
-    db.prepare('UPDATE platform_settings SET active_payment_gateway = ?, updated_at = ? WHERE id = 1').run(
-      parsed.data.activeGateway,
-      nowIso(),
-    );
-
-    if (parsed.data.activeGateway !== 'none') {
-      const cur = readStoredGatewayCredentials(db, parsed.data.activeGateway);
-      saveStoredGatewayConfig(db, parsed.data.activeGateway, {
-        enabled: true,
-        sandbox: cur.sandbox,
-        credentials: cur.credentials,
+  router.post('/gateways/mercadopago/test', async (_req, res) => {
+    try {
+      const adapter = new MercadoPagoAdapter();
+      const result = await adapter.testConnection();
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Falha ao consultar API do Mercado Pago.',
       });
     }
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'gateway.active_changed',
-      entityType: 'platform_settings',
-      summary: `Gateway ativo alterado para ${parsed.data.activeGateway}.`,
-      ipAddress: req.ip,
-    });
-
-    res.json({ ok: true, activeGateway: parsed.data.activeGateway });
   });
 
   return router;

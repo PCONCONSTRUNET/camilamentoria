@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../db/connection.js';
 import { newId } from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
 
@@ -13,12 +13,11 @@ export interface AuditEntry {
   ipAddress?: string | null;
 }
 
-export function recordAuditLog(db: DatabaseSync, entry: AuditEntry): void {
-  db.prepare(
+export async function recordAuditLog(db: DbExecutor, entry: AuditEntry): Promise<void> {
+  await db.run(
     `INSERT INTO audit_logs (
       id, actor_id, actor_role, action, entity_type, entity_id, summary, metadata_json, ip_address, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
     newId(),
     entry.actorId ?? null,
     entry.actorRole ?? null,

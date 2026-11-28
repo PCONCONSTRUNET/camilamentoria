@@ -21,6 +21,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -130,7 +131,7 @@ export function AdminClientDetailPage() {
   const [mTitle, setMTitle] = useState('Mentoria Individual Integrativa');
   const [mDate, setMDate] = useState('');
   const [mTime, setMTime] = useState('14:00');
-  const [mDuration, setMDuration] = useState(60);
+  const [mDuration, setMDuration] = useState(120);
   const [mNotes, setMNotes] = useState('');
   const [mChannel, setMChannel] = useState<'meet' | 'whatsapp'>('meet');
   const [mManualLink, setMManualLink] = useState('');
@@ -282,7 +283,7 @@ export function AdminClientDetailPage() {
           body: JSON.stringify({
             userId: id,
             title: 'Sessão Mentoria ELO realizada',
-            durationMinutes: 60,
+            durationMinutes: 120,
           }),
         }
       );
@@ -306,6 +307,9 @@ export function AdminClientDetailPage() {
     .filter((e) => e.status === 'active')
     .reduce((acc, e) => acc + (e.individual_mentorships_granted ?? 0), 0);
   const remainingSessions = Math.max(0, grantedSessions - completedSessions - scheduledSessions);
+  const planProgressGoal = grantedSessions > 0 ? grantedSessions : 6;
+  const planProgressDone = Math.min(planProgressGoal, completedSessions);
+  const planProgressPercent = Math.round((planProgressDone / planProgressGoal) * 100);
   const certProgress = Math.min(6, completedSessions);
   const certPercent = Math.round((certProgress / 6) * 100);
 
@@ -381,7 +385,7 @@ export function AdminClientDetailPage() {
               rel="noreferrer"
             >
               <Button size="sm" variant="outline" className="whitespace-nowrap text-xs">
-                <MessageCircle className="h-3.5 w-3.5 text-[#1C6445]" />
+                <WhatsAppIcon size={15} />
                 WhatsApp
               </Button>
             </a>
@@ -428,18 +432,36 @@ export function AdminClientDetailPage() {
               </p>
             </div>
           </div>
-          <div className="border-t border-[#EAE2EC] bg-white px-3 py-2 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold">
-              <span className="text-[#564D58]">Progresso para Certificado</span>
-              <span className={certProgress >= 6 ? 'text-[#1C6445]' : 'text-[#3E0049]'}>
-                {certProgress}/6 ({certPercent}%)
-              </span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-[#EFEAE4]">
-              <div
-                className="h-full rounded-full bg-[#3E0049] transition-all"
-                style={{ width: `${certPercent}%` }}
-              />
+          <div className="border-t border-[#EAE2EC] bg-white px-3 py-2.5 space-y-2">
+            {grantedSessions > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="text-[#564D58]">Progresso das Sessões Contratadas</span>
+                  <span className={planProgressDone >= planProgressGoal ? 'text-[#1C6445]' : 'text-[#3E0049]'}>
+                    {planProgressDone}/{planProgressGoal} sessões ({planProgressPercent}%)
+                  </span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-[#EFEAE4]">
+                  <div
+                    className="h-full rounded-full bg-[#1C6445] transition-all"
+                    style={{ width: `${planProgressPercent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span className="text-[#564D58]">Progresso para Certificado</span>
+                <span className={certProgress >= 6 ? 'text-[#1C6445]' : 'text-[#3E0049]'}>
+                  {certProgress}/6 ({certPercent}%)
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-[#EFEAE4]">
+                <div
+                  className="h-full rounded-full bg-[#3E0049] transition-all"
+                  style={{ width: `${certPercent}%` }}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -562,7 +584,7 @@ export function AdminClientDetailPage() {
                               rel="noreferrer"
                             >
                               <Button size="sm" variant="outline" className="text-xs">
-                                <MessageCircle className="h-3.5 w-3.5 text-[#1C6445]" />
+                                <WhatsAppIcon size={15} />
                                 WhatsApp
                               </Button>
                             </a>
@@ -594,32 +616,55 @@ export function AdminClientDetailPage() {
                 <p className="text-xs text-[#665B69]">Nenhum produto liberado.</p>
               ) : (
                 <div className="space-y-2">
-                  {data.enrollments.map((e) => (
-                    <div
-                      key={e.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] px-3 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-[#1F1722] sm:text-sm">
-                          {e.product_name}
-                        </p>
-                        <p className="text-[11px] text-[#665B69]">
-                          {e.expires_at ? `Expira em ${formatDateTimeSp(e.expires_at).date}` : 'Sem expiração'} •{' '}
-                          {ENROLLMENT_STATUS_LABELS[e.status] ?? e.status}
-                        </p>
+                  {data.enrollments.map((e) => {
+                    const pkgTotal = e.individual_mentorships_granted ?? 0;
+                    const pkgDone = Math.min(pkgTotal, completedSessions);
+                    const pkgPct = pkgTotal > 0 ? Math.round((pkgDone / pkgTotal) * 100) : 0;
+                    return (
+                      <div
+                        key={e.id}
+                        className="space-y-2 rounded-xl border border-[#EFEAE4] px-3 py-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-[#1F1722] sm:text-sm">
+                              {e.product_name}
+                            </p>
+                            <p className="text-[11px] text-[#665B69]">
+                              {e.expires_at ? `Expira em ${formatDateTimeSp(e.expires_at).date}` : 'Sem expiração'} •{' '}
+                              {ENROLLMENT_STATUS_LABELS[e.status] ?? e.status}
+                            </p>
+                          </div>
+                          {e.status === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeEnrollment(e.id)}
+                              aria-label="Revogar produto"
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#9E2A3B] hover:bg-[#FDF0F2]"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                        {pkgTotal > 0 && (
+                          <div className="space-y-1 border-t border-[#F3EEF5] pt-1.5">
+                            <div className="flex items-center justify-between text-[11px] font-semibold">
+                              <span className="text-[#564D58]">Sessões do pacote</span>
+                              <span className={pkgDone >= pkgTotal ? 'text-[#1C6445]' : 'text-[#3E0049]'}>
+                                {pkgDone}/{pkgTotal} concluída(s) ({pkgPct}%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-[#EFEAE4]">
+                              <div
+                                className="h-full rounded-full bg-[#3E0049] transition-all"
+                                style={{ width: `${pkgPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      {e.status === 'active' && (
-                        <button
-                          type="button"
-                          onClick={() => void handleRevokeEnrollment(e.id)}
-                          aria-label="Revogar produto"
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#9E2A3B] hover:bg-[#FDF0F2]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Card>
@@ -849,7 +894,16 @@ export function AdminClientDetailPage() {
             <Input label="Data" type="date" value={mDate} onChange={(e) => setMDate(e.target.value)} required />
             <Input label="Horário" type="time" value={mTime} onChange={(e) => setMTime(e.target.value)} required />
           </div>
-          <Input label="Duração (minutos)" type="number" min={15} max={360} value={mDuration} onChange={(e) => setMDuration(Number(e.target.value))} required />
+          <Input
+            label="Duração (minutos — mín. 2h)"
+            type="number"
+            min={120}
+            max={480}
+            value={mDuration}
+            onChange={(e) => setMDuration(Number(e.target.value))}
+            hint="Mínimo obrigatório: 120 min (2 horas)"
+            required
+          />
           <div className="space-y-2">
             <label className="block text-sm font-medium text-[#1F1722]">Onde será realizada a sessão?</label>
             <div className="grid grid-cols-2 gap-2.5">
@@ -862,7 +916,7 @@ export function AdminClientDetailPage() {
                     : 'border-[#DDD3C8] bg-white text-[#433946]'
                 }`}
               >
-                <Video className="h-4 w-4" />
+                <GoogleMeetIcon size={17} />
                 Google Meet
               </button>
               <button
@@ -874,7 +928,7 @@ export function AdminClientDetailPage() {
                     : 'border-[#DDD3C8] bg-white text-[#433946]'
                 }`}
               >
-                <MessageCircle className="h-4 w-4" />
+                <WhatsAppIcon size={17} />
                 WhatsApp
               </button>
             </div>

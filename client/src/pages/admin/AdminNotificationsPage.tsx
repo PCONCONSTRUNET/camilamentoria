@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bell,
+  Check,
   CheckCheck,
   CheckCircle2,
   Clock,
@@ -14,7 +15,14 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { apiFetch, formatActorRolePtBr, formatAuditActionPtBr, formatDateTimeSp } from '../../lib/api';
+import {
+  apiFetch,
+  ApiError,
+  formatActorRolePtBr,
+  formatAuditActionPtBr,
+  formatDateTimeSp,
+} from '../../lib/api';
+import { useBodyScrollLock } from '../../lib/scrollLock';
 import { useToast } from '../../context/ToastContext';
 
 interface AdminNotificationRow {
@@ -82,6 +90,8 @@ function getEntityDestination(item: AdminNotificationRow): { label: string; to: 
   switch (item.entity_type) {
     case 'payment':
       return { label: 'Abrir Financeiro', to: '/admin/financeiro' };
+    case 'refund_request':
+      return { label: 'Abrir Central de Reembolsos', to: '/admin/reembolsos' };
     case 'enrollment':
       return { label: 'Abrir Assinaturas', to: '/admin/assinaturas' };
     case 'mentorship':
@@ -103,13 +113,22 @@ function getEntityDestination(item: AdminNotificationRow): { label: string; to: 
   }
 }
 
+function broadcastUnreadCount(unreadCount: number) {
+  window.dispatchEvent(
+    new CustomEvent('cim:admin-notifications-updated', { detail: { unreadCount } }),
+  );
+}
+
 export function AdminNotificationsPage() {
   const { showToast } = useToast();
   const [notifications, setNotifications] = useState<AdminNotificationRow[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [markingId, setMarkingId] = useState<string | null>(null);
   const [filterTone, setFilterTone] = useState<'all' | 'unread' | AdminNotificationRow['tone']>('all');
   const [selected, setSelected] = useState<AdminNotificationRow | null>(null);
+  useBodyScrollLock(Boolean(selected));
 
   async function loadAll() {
     setLoading(true);
@@ -120,6 +139,7 @@ export function AdminNotificationsPage() {
       }>('/api/admin/notifications?limit=120');
       setNotifications(res.notifications);
       setUnreadCount(res.unreadCount);
+      broadcastUnreadCount(res.unreadCount);
     } finally {
       setLoading(false);
     }
@@ -129,26 +149,64 @@ export function AdminNotificationsPage() {
     void loadAll();
   }, []);
 
-  async function markAsRead(ids: string[]) {
+  async function markAsRead(ids: string[], notifyToast = false) {
     if (ids.length === 0) return;
-    await apiFetch('/api/admin/notifications/read', {
-      method: 'POST',
-      body: JSON.stringify({ ids }),
-    });
-    setNotifications((prev) =>
-      prev.map((n) => (ids.includes(n.id) ? { ...n, read: true } : n)),
-    );
-    setUnreadCount((c) => Math.max(0, c - ids.length));
+    if (ids.length === 1) setMarkingId(ids[0]);
+    try {
+      const res = await apiFetch<{ ok: boolean; unreadCount?: number }>(
+        '/api/admin/notifications/read',
+        {
+          method: 'POST',
+          body: JSON.stringify({ ids }),
+        },
+      );
+      setNotifications((prev) => {
+        const next = prev.map((n) => (ids.includes(n.id) ? { ...n, read: true } : n));
+        const nextUnread =
+          typeof res.unreadCount === 'number'
+            ? res.unreadCount
+            : next.filter((n) => !n.read).length;
+        setUnreadCount(nextUnread);
+        broadcastUnreadCount(nextUnread);
+        return next;
+      });
+      setSelected((prev) => (prev && ids.includes(prev.id) ? { ...prev, read: true } : prev));
+      if (notifyToast) {
+        showToast('Notificação marcada como lida.', 'success');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Erro ao marcar notificação como lida.',
+        'error',
+      );
+    } finally {
+      setMarkingId(null);
+    }
   }
 
   async function markAllRead() {
-    await apiFetch('/api/admin/notifications/read', {
-      method: 'POST',
-      body: JSON.stringify({ all: true }),
-    });
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    setUnreadCount(0);
-    showToast('Todas as notificações marcadas como lidas.', 'success');
+    setMarkingAll(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; unreadCount?: number }>(
+        '/api/admin/notifications/read',
+        {
+          method: 'POST',
+          body: JSON.stringify({ all: true }),
+        },
+      );
+      const nextUnread = typeof res.unreadCount === 'number' ? res.unreadCount : 0;
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      setUnreadCount(nextUnread);
+      broadcastUnreadCount(nextUnread);
+      showToast('Todas as notificações marcadas como lidas.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Erro ao marcar todas como lidas.',
+        'error',
+      );
+    } finally {
+      setMarkingAll(false);
+    }
   }
 
   function handleOpenModal(item: AdminNotificationRow) {
@@ -189,7 +247,12 @@ export function AdminNotificationsPage() {
           </p>
         </div>
         {unreadCount > 0 && (
-          <Button variant="secondary" size="sm" onClick={() => void markAllRead()}>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={markingAll}
+            onClick={() => void markAllRead()}
+          >
             <CheckCheck className="h-4 w-4" />
             Marcar todas como lidas
           </Button>
@@ -238,12 +301,19 @@ export function AdminNotificationsPage() {
             const meta = TONE_STYLES[item.tone];
             const Icon = meta.Icon;
             return (
-              <button
+              <div
                 key={item.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => handleOpenModal(item)}
-                className={`block w-full rounded-2xl border border-[#DFD4CA] ${meta.borderLeft} ${
-                  item.read ? 'bg-white' : meta.bgTint
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpenModal(item);
+                  }
+                }}
+                className={`block w-full cursor-pointer rounded-2xl border border-[#DFD4CA] ${meta.borderLeft} ${
+                  item.read ? 'bg-white opacity-90' : meta.bgTint
                 } p-4 text-left shadow-xs transition hover:border-[#3E0049] hover:shadow-[0_6px_20px_rgba(41,0,49,0.08)]`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -257,7 +327,11 @@ export function AdminNotificationsPage() {
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge tone={meta.badgeTone}>{meta.badgeLabel}</Badge>
-                        {!item.read && <Badge tone="gold">Nova</Badge>}
+                        {!item.read ? (
+                          <Badge tone="gold">Nova</Badge>
+                        ) : (
+                          <span className="text-[11px] font-medium text-[#7B7080]">Lida</span>
+                        )}
                         <span className="text-[11px] font-medium text-[#665B69]">
                           {formatAuditActionPtBr(item.action)}
                         </span>
@@ -269,9 +343,26 @@ export function AdminNotificationsPage() {
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-semibold text-[#3E0049]">Ver detalhes →</span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!item.read && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        loading={markingId === item.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void markAsRead([item.id], true);
+                        }}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Marcar como lida
+                      </Button>
+                    )}
+                    <span className="text-xs font-semibold text-[#3E0049]">Ver detalhes →</span>
+                  </div>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -320,7 +411,7 @@ export function AdminNotificationsPage() {
                   </button>
                 </div>
 
-                <div className="space-y-4 p-5">
+                <div className="max-h-[75dvh] space-y-4 overflow-y-auto overscroll-contain p-5">
                   <div className={`rounded-2xl border border-[#EFEAE4] ${meta.bgTint} p-4`}>
                     <p className="text-base font-semibold leading-snug text-[#1F1722]">
                       {selected.summary}

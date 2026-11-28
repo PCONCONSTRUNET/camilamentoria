@@ -369,10 +369,18 @@ export function AdminFinancePage() {
             Faturamento, métricas de conversão, histórico detalhado e gestão de status.
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4" />
-          Registrar pagamento
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/admin/reembolsos">
+            <Button variant="outline">
+              <RotateCcw className="h-4 w-4" />
+              Central de Reembolsos
+            </Button>
+          </Link>
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Registrar pagamento
+          </Button>
+        </div>
       </div>
 
       {/* Compact Period Filter */}

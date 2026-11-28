@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
   Award,
   BookOpen,
   Calendar,
+  CheckCircle2,
+  Circle,
   CreditCard,
   Repeat,
   TrendingUp,
@@ -80,6 +83,14 @@ interface DashboardData {
     meet_url: string | null;
     manual_meet_url: string | null;
   }>;
+  setupChecklist?: {
+    hasActiveProducts: boolean;
+    hasContactConfigured: boolean;
+    hasPaymentGatewayConfigured: boolean;
+    hasGoogleConnected: boolean;
+    hasIntroVideo: boolean;
+    hasChangedDefaultPassword: boolean;
+  };
 }
 
 const DONUT_COLORS = ['#3E0049', '#C98C0E', '#1C6445', '#7C3AED', '#B45309'];
@@ -284,6 +295,92 @@ export function AdminDashboardPage() {
           </Link>
         </div>
       </div>
+
+      {/* Guided Production Launch Checklist */}
+      {data?.setupChecklist &&
+        (() => {
+          const cl = data.setupChecklist;
+          const items = [
+            {
+              done: cl.hasPaymentGatewayConfigured,
+              label: 'Configurar Mercado Pago (Pix e Cartão)',
+              to: '/admin/gateways',
+            },
+            {
+              done: cl.hasActiveProducts,
+              label: 'Cadastrar pacotes / planos na Landing Page',
+              to: '/admin/produtos',
+            },
+            {
+              done: cl.hasContactConfigured,
+              label: 'Preencher WhatsApp e e-mail de atendimento',
+              to: '/admin/configuracoes',
+            },
+            {
+              done: cl.hasChangedDefaultPassword,
+              label: 'Atualizar senha inicial da administradora',
+              to: '/admin/configuracoes?tab=seguranca',
+            },
+            {
+              done: cl.hasIntroVideo,
+              label: 'Adicionar vídeo de apresentação na Home',
+              to: '/admin/configuracoes?tab=video',
+            },
+            {
+              done: cl.hasGoogleConnected,
+              label: 'Conectar Google Calendar & Meet (opcional)',
+              to: '/admin/configuracoes?integracao=google',
+            },
+          ];
+          const doneCount = items.filter((i) => i.done).length;
+          if (doneCount === items.length) return null;
+
+          return (
+            <Card padding="sm" className="border-[#E5D3A7] bg-[#FFFDF8] space-y-3 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9A6306]">
+                    Checklist de Lançamento ({doneCount}/{items.length} concluídos)
+                  </p>
+                  <p className="text-xs text-[#594E5C]">
+                    Complete os passos abaixo para deixar a plataforma pronta para receber vendas em produção.
+                  </p>
+                </div>
+                <div className="h-2 w-28 overflow-hidden rounded-full bg-[#EFE5CD]">
+                  <div
+                    className="h-full rounded-full bg-[#3E0049] transition-all"
+                    style={{ width: `${Math.round((doneCount / items.length) * 100)}%` }}
+                  />
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {items.map((item) => (
+                  <Link
+                    key={item.label}
+                    to={item.to}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      item.done
+                        ? 'border-[#CFEAD9] bg-[#F4FBF7] text-[#17553B]'
+                        : 'border-[#E6DFEC] bg-white text-[#3E0049] hover:border-[#3E0049]'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {item.done ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1C6445]" />
+                      ) : (
+                        <Circle className="h-4 w-4 shrink-0 text-[#C98C0E]" />
+                      )}
+                      <span className={item.done ? 'line-through opacity-80 truncate' : 'truncate'}>
+                        {item.label}
+                      </span>
+                    </span>
+                    {!item.done && <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />}
+                  </Link>
+                ))}
+              </div>
+            </Card>
+          );
+        })()}
 
       {/* 4x2 Balanced KPI Grid (2-col on mobile to eliminate vertical bloat) */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">

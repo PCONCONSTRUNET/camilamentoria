@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import certTemplateUrl from '../assets/certificado-elo.png';
+import certTemplateUrl from '../assets/certificado-elo.webp';
 import { exportCanvasToPdf, exportCanvasToPng, safeFileSlug } from './pdfExport';
 
 export function getCertificateVerifyUrl(certificateCode?: string): string {

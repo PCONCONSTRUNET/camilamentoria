@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../../db/connection.js';
 import { newId } from '../../utils/crypto.js';
 import { nowIso } from '../../utils/timezone.js';
 import { createNotification } from '../../services/notifications/NotificationService.js';
@@ -16,34 +16,33 @@ const issueCertificateSchema = z.object({
   notes: z.string().max(500).optional().default(''),
 });
 
-function generateCertificateCode(db: DatabaseSync): string {
+async function generateCertificateCode(db: DbClient): Promise<string> {
   for (let i = 0; i < 8; i += 1) {
     const code = `ELO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const exists = db
-      .prepare('SELECT id FROM certificates WHERE certificate_code = ? LIMIT 1')
-      .get(code);
+    const exists = await db.get(
+      'SELECT id FROM certificates WHERE certificate_code = ? LIMIT 1',
+      code,
+    );
     if (!exists) return code;
   }
   return `ELO-${Date.now().toString(36).toUpperCase()}`;
 }
 
-export function createAdminCertificatesRouter(getDb: () => DatabaseSync): Router {
+export function createAdminCertificatesRouter(getDb: () => DbClient): Router {
   const router = Router();
 
-  router.get('/certificates', (_req, res) => {
-    const db = getDb();
+  router.get('/certificates', async (_req, res, next) => {
+    try {
+      const db = getDb();
 
-    const certificates = db
-      .prepare(
+      const certificates = await db.all(
         `SELECT c.*, u.full_name AS client_name, u.email AS client_email, u.phone AS client_phone, u.cpf AS client_cpf
          FROM certificates c
          JOIN users u ON u.id = c.user_id
          ORDER BY c.issued_at DESC`,
-      )
-      .all();
+      );
 
-    const clientProgress = db
-      .prepare(
+      const clientProgress = await db.all<Record<string, unknown>>(
         `SELECT u.id, u.full_name, u.email, u.phone, u.cpf, u.status,
                 (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'completed') AS completed_sessions,
                 (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'scheduled') AS scheduled_sessions,
@@ -63,121 +62,135 @@ export function createAdminCertificatesRouter(getDb: () => DatabaseSync): Router
          FROM users u
          WHERE u.role = 'member'
          ORDER BY completed_sessions DESC, u.full_name ASC`,
-      )
-      .all() as Array<Record<string, unknown>>;
+      );
 
-    res.json({
-      requiredSessions: 6,
-      certificates,
-      clients: clientProgress.map((c) => ({
-        ...c,
-        eligibleForCertificate: Number(c.completed_sessions ?? 0) >= 6,
-      })),
-    });
+      res.json({
+        requiredSessions: 6,
+        certificates,
+        clients: clientProgress.map((c) => ({
+          ...c,
+          eligibleForCertificate: Number(c.completed_sessions ?? 0) >= 6,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.post('/certificates', (req, res) => {
-    const parsed = issueCertificateSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
-      return;
-    }
+  router.post('/certificates', async (req, res, next) => {
+    try {
+      const parsed = issueCertificateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
 
-    const db = getDb();
-    const d = parsed.data;
-    const member = db
-      .prepare("SELECT id, full_name, email FROM users WHERE id = ? AND role = 'member' LIMIT 1")
-      .get(d.userId) as { id: string; full_name: string; email: string } | undefined;
+      const db = getDb();
+      const d = parsed.data;
+      const member = await db.get<{ id: string; full_name: string; email: string }>(
+        "SELECT id, full_name, email FROM users WHERE id = ? AND role = 'member' LIMIT 1",
+        d.userId,
+      );
 
-    if (!member) {
-      res.status(404).json({ error: 'Cliente não encontrado.' });
-      return;
-    }
+      if (!member) {
+        res.status(404).json({ error: 'Cliente não encontrado.' });
+        return;
+      }
 
-    const completedRow = db
-      .prepare("SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'")
-      .get(member.id) as { cnt: number };
+      const completedRow = await db.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'",
+        member.id,
+      );
+      const completedCount = Number(completedRow?.cnt ?? 0);
 
-    const id = newId();
-    const certificateCode = generateCertificateCode(db);
-    const now = nowIso();
+      const id = newId();
+      const certificateCode = await generateCertificateCode(db);
+      const now = nowIso();
 
-    db.prepare(
-      `INSERT INTO certificates (
-        id, user_id, certificate_code, participant_name, program_name,
-        workload_hours, completion_date, sessions_completed, notes, issued_by, issued_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      member.id,
-      certificateCode,
-      d.participantName.trim(),
-      d.programName.trim(),
-      d.workloadHours,
-      d.completionDate,
-      completedRow.cnt,
-      d.notes.trim(),
-      req.user!.id,
-      now,
-    );
+      await db.run(
+        `INSERT INTO certificates (
+          id, user_id, certificate_code, participant_name, program_name,
+          workload_hours, completion_date, sessions_completed, notes, issued_by, issued_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        member.id,
+        certificateCode,
+        d.participantName.trim(),
+        d.programName.trim(),
+        d.workloadHours,
+        d.completionDate,
+        completedCount,
+        d.notes.trim(),
+        req.user!.id,
+        now,
+      );
 
-    createNotification(db, {
-      userId: member.id,
-      type: 'access_granted',
-      title: 'Certificado de Conclusão Emitido!',
-      body: `Seu certificado da ${d.programName.trim()} (${d.workloadHours}h) já está disponível para download no seu perfil.`,
-      linkUrl: '/app/perfil',
-      metadata: { certificateId: id, certificateCode },
-    });
+      await createNotification(db, {
+        userId: member.id,
+        type: 'access_granted',
+        title: 'Certificado de Conclusão Emitido!',
+        body: `Seu certificado da ${d.programName.trim()} (${d.workloadHours}h) já está disponível para download no seu perfil.`,
+        linkUrl: '/app/perfil',
+        metadata: { certificateId: id, certificateCode },
+      });
 
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'certificate.issued',
-      entityType: 'certificate',
-      entityId: id,
-      summary: `Certificado ${certificateCode} emitido para ${d.participantName.trim()} (${d.workloadHours}h).`,
-      metadata: { userId: member.id, certificateCode, workloadHours: d.workloadHours },
-      ipAddress: req.ip,
-    });
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'certificate.issued',
+        entityType: 'certificate',
+        entityId: id,
+        summary: `Certificado ${certificateCode} emitido para ${d.participantName.trim()} (${d.workloadHours}h).`,
+        metadata: { userId: member.id, certificateCode, workloadHours: d.workloadHours },
+        ipAddress: req.ip,
+      });
 
-    const created = db
-      .prepare(
+      const created = await db.get(
         `SELECT c.*, u.full_name AS client_name, u.email AS client_email
          FROM certificates c
          JOIN users u ON u.id = c.user_id
          WHERE c.id = ?`,
-      )
-      .get(id);
+        id,
+      );
 
-    res.status(201).json({ certificate: created });
+      res.status(201).json({ certificate: created });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.delete('/certificates/:id', (req, res) => {
-    const db = getDb();
-    const existing = db
-      .prepare('SELECT id, certificate_code, participant_name FROM certificates WHERE id = ?')
-      .get(req.params.id) as
-      | { id: string; certificate_code: string; participant_name: string }
-      | undefined;
+  router.delete('/certificates/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const existing = await db.get<{
+        id: string;
+        certificate_code: string;
+        participant_name: string;
+      }>(
+        'SELECT id, certificate_code, participant_name FROM certificates WHERE id = ?',
+        req.params.id,
+      );
 
-    if (!existing) {
-      res.status(404).json({ error: 'Certificado não encontrado.' });
-      return;
+      if (!existing) {
+        res.status(404).json({ error: 'Certificado não encontrado.' });
+        return;
+      }
+
+      await db.run('DELETE FROM certificates WHERE id = ?', existing.id);
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'certificate.revoked',
+        entityType: 'certificate',
+        entityId: existing.id,
+        summary: `Certificado ${existing.certificate_code} (${existing.participant_name}) removido.`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
-
-    db.prepare('DELETE FROM certificates WHERE id = ?').run(existing.id);
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'certificate.revoked',
-      entityType: 'certificate',
-      entityId: existing.id,
-      summary: `Certificado ${existing.certificate_code} (${existing.participant_name}) removido.`,
-      ipAddress: req.ip,
-    });
-
-    res.json({ ok: true });
   });
 
   return router;

@@ -1,6 +1,5 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../../db/connection.js';
 import { env } from '../../config/env.js';
-import { withTransaction } from '../../db/connection.js';
 import { decryptSecret, encryptSecret, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { recordAuditLog } from '../audit.js';
@@ -53,15 +52,14 @@ export function applyGatewayCredentialsToEnv(
   }
 }
 
-export function readStoredGatewayCredentials(
-  db: DatabaseSync,
+export async function readStoredGatewayCredentials(
+  db: DbClient,
   provider: GatewayName,
-): { enabled: boolean; sandbox: boolean; credentials: Record<string, string> } {
-  const row = db
-    .prepare(
-      'SELECT enabled, sandbox, credentials_enc FROM payment_gateway_configs WHERE provider = ?',
-    )
-    .get(provider) as { enabled: number; sandbox: number; credentials_enc: string } | undefined;
+): Promise<{ enabled: boolean; sandbox: boolean; credentials: Record<string, string> }> {
+  const row = await db.get<{ enabled: number; sandbox: number; credentials_enc: string }>(
+    'SELECT enabled, sandbox, credentials_enc FROM payment_gateway_configs WHERE provider = ?',
+    provider,
+  );
 
   let credentials: Record<string, string> = {};
   if (row?.credentials_enc) {
@@ -79,13 +77,13 @@ export function readStoredGatewayCredentials(
   };
 }
 
-export function saveStoredGatewayConfig(
-  db: DatabaseSync,
+export async function saveStoredGatewayConfig(
+  db: DbClient,
   provider: GatewayName,
   input: { enabled: boolean; sandbox: boolean; credentials: Record<string, string> },
-): void {
+): Promise<void> {
   const enc = encryptSecret(JSON.stringify(input.credentials));
-  db.prepare(
+  await db.run(
     `INSERT INTO payment_gateway_configs (provider, enabled, sandbox, credentials_enc, updated_at)
      VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(provider) DO UPDATE SET
@@ -93,15 +91,20 @@ export function saveStoredGatewayConfig(
        sandbox = excluded.sandbox,
        credentials_enc = excluded.credentials_enc,
        updated_at = excluded.updated_at`,
-  ).run(provider, input.enabled ? 1 : 0, input.sandbox ? 1 : 0, enc, nowIso());
+    provider,
+    input.enabled ? 1 : 0,
+    input.sandbox ? 1 : 0,
+    enc,
+    nowIso(),
+  );
 
   applyGatewayCredentialsToEnv(provider, input.credentials, input.sandbox);
 }
 
-export function syncGatewayConfigsFromDb(db: DatabaseSync): void {
+export async function syncGatewayConfigsFromDb(db: DbClient): Promise<void> {
   const providers: GatewayName[] = ['mercadopago', 'efi', 'stripe'];
   for (const provider of providers) {
-    const stored = readStoredGatewayCredentials(db, provider);
+    const stored = await readStoredGatewayCredentials(db, provider);
     if (Object.keys(stored.credentials).length > 0) {
       applyGatewayCredentialsToEnv(provider, stored.credentials, stored.sandbox);
     }
@@ -109,7 +112,7 @@ export function syncGatewayConfigsFromDb(db: DatabaseSync): void {
 }
 
 export interface ProcessPaymentStatusInput {
-  db: DatabaseSync;
+  db: DbClient;
   paymentId?: string;
   provider?: string;
   providerPaymentId?: string;
@@ -126,17 +129,19 @@ export interface ProcessPaymentStatusInput {
  * Idempotently transitions a payment and, ONLY upon first transition to 'approved',
  * unlocks product enrollment, updates client status, notifies member, and audits.
  */
-export function applyPaymentStatusTransition(input: ProcessPaymentStatusInput): {
+export async function applyPaymentStatusTransition(input: ProcessPaymentStatusInput): Promise<{
   ok: boolean;
   deduplicated: boolean;
   paymentId: string | null;
   enrollmentCreated: boolean;
-} {
-  return withTransaction(input.db, () => {
+}> {
+  return input.db.transaction(async (tx) => {
     if (input.provider && input.eventId) {
-      const existingEvent = input.db
-        .prepare('SELECT id FROM webhook_events WHERE provider = ? AND event_id = ?')
-        .get(input.provider, input.eventId);
+      const existingEvent = await tx.get(
+        'SELECT id FROM webhook_events WHERE provider = ? AND event_id = ?',
+        input.provider,
+        input.eventId,
+      );
 
       if (existingEvent) {
         return {
@@ -148,22 +153,23 @@ export function applyPaymentStatusTransition(input: ProcessPaymentStatusInput): 
       }
     }
 
-    const payment = (
-      input.paymentId
-        ? input.db.prepare('SELECT * FROM payments WHERE id = ?').get(input.paymentId)
-        : input.db
-            .prepare('SELECT * FROM payments WHERE provider_payment_id = ? LIMIT 1')
-            .get(input.providerPaymentId ?? '')
-    ) as
-      | {
+    const payment = input.paymentId
+      ? await tx.get<{
           id: string;
           user_id: string;
           product_id: string;
           amount_cents: number;
           gateway: string;
           status: NormalizedPaymentStatus;
-        }
-      | undefined;
+        }>('SELECT * FROM payments WHERE id = ?', input.paymentId)
+      : await tx.get<{
+          id: string;
+          user_id: string;
+          product_id: string;
+          amount_cents: number;
+          gateway: string;
+          status: NormalizedPaymentStatus;
+        }>('SELECT * FROM payments WHERE provider_payment_id = ? LIMIT 1', input.providerPaymentId ?? '');
 
     if (!payment) {
       return { ok: false, deduplicated: false, paymentId: null, enrollmentCreated: false };
@@ -171,23 +177,19 @@ export function applyPaymentStatusTransition(input: ProcessPaymentStatusInput): 
 
     const now = nowIso();
     if (input.provider && input.eventId) {
-      input.db
-        .prepare(
-          `INSERT INTO webhook_events (id, provider, event_id, provider_payment_id, event_type, payload_json, processed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          newId(),
-          input.provider,
-          input.eventId,
-          input.providerPaymentId ?? payment.id,
-          input.eventType ?? input.targetStatus,
-          input.rawPayload ?? '{}',
-          now,
-        );
+      await tx.run(
+        `INSERT INTO webhook_events (id, provider, event_id, provider_payment_id, event_type, payload_json, processed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        newId(),
+        input.provider,
+        input.eventId,
+        input.providerPaymentId ?? payment.id,
+        input.eventType ?? input.targetStatus,
+        input.rawPayload ?? '{}',
+        now,
+      );
     }
 
-    // Never re-process an already identical terminal status
     if (payment.status === input.targetStatus) {
       return {
         ok: true,
@@ -200,84 +202,82 @@ export function applyPaymentStatusTransition(input: ProcessPaymentStatusInput): 
     const paidAt = input.targetStatus === 'approved' ? now : null;
     const refundedAt = input.targetStatus === 'refunded' ? now : null;
 
-    input.db
-      .prepare(
-        `UPDATE payments
-         SET status = ?,
-             paid_at = COALESCE(?, paid_at),
-             refunded_at = COALESCE(?, refunded_at),
-             updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(input.targetStatus, paidAt, refundedAt, now, payment.id);
+    await tx.run(
+      `UPDATE payments
+       SET status = ?,
+           paid_at = COALESCE(?, paid_at),
+           refunded_at = COALESCE(?, refunded_at),
+           updated_at = ?
+       WHERE id = ?`,
+      input.targetStatus,
+      paidAt,
+      refundedAt,
+      now,
+      payment.id,
+    );
 
     let enrollmentCreated = false;
 
     if (input.targetStatus === 'approved') {
-      const existingEnrollment = input.db
-        .prepare('SELECT id, status FROM enrollments WHERE payment_id = ? LIMIT 1')
-        .get(payment.id) as { id: string; status: string } | undefined;
+      const existingEnrollment = await tx.get<{ id: string; status: string }>(
+        'SELECT id, status FROM enrollments WHERE payment_id = ? LIMIT 1',
+        payment.id,
+      );
 
       if (existingEnrollment && existingEnrollment.status !== 'active') {
-        input.db
-          .prepare("UPDATE enrollments SET status = 'active', updated_at = ? WHERE id = ?")
-          .run(now, existingEnrollment.id);
-        input.db
-          .prepare(
-            "UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND status = 'pending'",
-          )
-          .run(now, payment.user_id);
+        await tx.run(
+          "UPDATE enrollments SET status = 'active', updated_at = ? WHERE id = ?",
+          now,
+          existingEnrollment.id,
+        );
+        await tx.run(
+          "UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND status = 'pending'",
+          now,
+          payment.user_id,
+        );
         enrollmentCreated = true;
       } else if (!existingEnrollment) {
-        const product = input.db
-          .prepare('SELECT * FROM products WHERE id = ?')
-          .get(payment.product_id) as
-          | {
-              id: string;
-              name: string;
-              individual_mentorships_count: number;
-              group_mentorships_access: number;
-              access_duration_days: number | null;
-            }
-          | undefined;
+        const product = await tx.get<{
+          id: string;
+          name: string;
+          individual_mentorships_count: number;
+          group_mentorships_access: number;
+          access_duration_days: number | null;
+        }>('SELECT * FROM products WHERE id = ?', payment.product_id);
 
         if (product) {
           const expiresAt = product.access_duration_days
             ? addDaysIso(now, product.access_duration_days)
             : null;
 
-          input.db
-            .prepare(
-              `INSERT INTO enrollments (
-                id, user_id, product_id, payment_id, source, status,
-                individual_mentorships_granted, group_mentorships_access,
-                granted_at, expires_at, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, 'checkout', 'active', ?, ?, ?, ?, ?, ?)`,
-            )
-            .run(
-              newId(),
-              payment.user_id,
-              product.id,
-              payment.id,
-              product.individual_mentorships_count,
-              product.group_mentorships_access,
-              now,
-              expiresAt,
-              now,
-              now,
-            );
+          await tx.run(
+            `INSERT INTO enrollments (
+              id, user_id, product_id, payment_id, source, status,
+              individual_mentorships_granted, group_mentorships_access,
+              granted_at, expires_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 'checkout', 'active', ?, ?, ?, ?, ?, ?)`,
+            newId(),
+            payment.user_id,
+            product.id,
+            payment.id,
+            product.individual_mentorships_count,
+            product.group_mentorships_access,
+            now,
+            expiresAt,
+            now,
+            now,
+          );
 
-          // Activate member if previously pending
-          input.db
-            .prepare(
-              `UPDATE users SET status = 'active', updated_at = ?
-               WHERE id = ? AND status = 'pending'`,
-            )
-            .run(now, payment.user_id);
+          await tx.run(
+            `UPDATE users SET status = 'active', updated_at = ?
+             WHERE id = ? AND status = 'pending'`,
+            now,
+            payment.user_id,
+          );
 
           enrollmentCreated = true;
 
-          createNotification(input.db, {
+          await createNotification(tx, {
             userId: payment.user_id,
             type: 'payment_approved',
             title: 'Pagamento aprovado!',
@@ -286,7 +286,7 @@ export function applyPaymentStatusTransition(input: ProcessPaymentStatusInput): 
             metadata: { paymentId: payment.id },
           });
 
-          createNotification(input.db, {
+          await createNotification(tx, {
             userId: payment.user_id,
             type: 'access_granted',
             title: `Acesso liberado: ${product.name}`,
@@ -297,15 +297,15 @@ export function applyPaymentStatusTransition(input: ProcessPaymentStatusInput): 
         }
       }
     } else {
-      input.db
-        .prepare(
-          `UPDATE enrollments SET status = 'revoked', updated_at = ?
-           WHERE payment_id = ? AND status = 'active'`,
-        )
-        .run(now, payment.id);
+      await tx.run(
+        `UPDATE enrollments SET status = 'revoked', updated_at = ?
+         WHERE payment_id = ? AND status = 'active'`,
+        now,
+        payment.id,
+      );
     }
 
-    recordAuditLog(input.db, {
+    await recordAuditLog(tx, {
       actorId: input.actorId ?? null,
       actorRole: input.actorRole ?? 'webhook',
       action: `payment.${input.targetStatus}`,

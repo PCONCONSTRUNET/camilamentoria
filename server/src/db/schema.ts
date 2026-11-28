@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from './connection.js';
 
 const DEFAULT_TERMS = `TERMOS DE USO — CAMILA INTEGRATIVA MENTORIA
 
@@ -44,11 +44,7 @@ Após o recebimento da solicitação dentro do período de 7 dias:
 4. Após o Prazo de 7 Dias
 Transcorridos os 7 dias corridos após a contratação, não há elegibilidade para reembolso de valores já faturados, permanecendo válido o acesso pelo período contratado.`;
 
-export const SCHEMA_SQL = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
-
+export const TABLES_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   role TEXT NOT NULL CHECK(role IN ('admin', 'member')),
@@ -422,84 +418,122 @@ CREATE TABLE IF NOT EXISTS certificates (
 );
 
 CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(user_id, issued_at DESC);
+
+CREATE TABLE IF NOT EXISTS refund_requests (
+  id TEXT PRIMARY KEY,
+  payment_id TEXT NOT NULL UNIQUE REFERENCES payments(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+  admin_notes TEXT NOT NULL DEFAULT '',
+  purchase_date_at TEXT NOT NULL,
+  eligible_until TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_refund_requests_status ON refund_requests(status, requested_at DESC);
 `;
 
-export function initializeSchema(db: DatabaseSync): void {
-  db.exec(SCHEMA_SQL);
+export const SQLITE_SCHEMA_SQL = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+${TABLES_SCHEMA_SQL}
+`;
 
-  // Safe additive migrations for existing local SQLite databases
-  const userCols = (
-    db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
-  ).map((c) => c.name);
-  if (!userCols.includes('cpf')) {
-    db.exec("ALTER TABLE users ADD COLUMN cpf TEXT DEFAULT ''");
-  }
+export const POSTGRES_SCHEMA_SQL = TABLES_SCHEMA_SQL;
 
-  const productCols = (
-    db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>
-  ).map((c) => c.name);
-  if (!productCols.includes('billing_cycle')) {
-    db.exec(
-      "ALTER TABLE products ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'avulsa'",
+export async function initializeSchema(db: DbClient): Promise<void> {
+  if (db.kind === 'sqlite') {
+    await db.exec(SQLITE_SCHEMA_SQL);
+
+    const userCols = (await db.all<{ name: string }>('PRAGMA table_info(users)')).map((c) => c.name);
+    if (!userCols.includes('cpf')) {
+      await db.exec("ALTER TABLE users ADD COLUMN cpf TEXT DEFAULT ''");
+    }
+
+    const productCols = (await db.all<{ name: string }>('PRAGMA table_info(products)')).map((c) => c.name);
+    if (!productCols.includes('billing_cycle')) {
+      await db.exec("ALTER TABLE products ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'avulsa'");
+    }
+    if (!productCols.includes('mentorship_format')) {
+      await db.exec("ALTER TABLE products ADD COLUMN mentorship_format TEXT NOT NULL DEFAULT 'hibrida'");
+    }
+    if (!productCols.includes('show_on_landing')) {
+      await db.exec('ALTER TABLE products ADD COLUMN show_on_landing INTEGER NOT NULL DEFAULT 1');
+    }
+
+    const mentorshipCols = (await db.all<{ name: string }>('PRAGMA table_info(mentorships)')).map((c) => c.name);
+    if (!mentorshipCols.includes('meeting_channel')) {
+      await db.exec("ALTER TABLE mentorships ADD COLUMN meeting_channel TEXT NOT NULL DEFAULT 'meet'");
+    }
+
+    const settingsCols = (await db.all<{ name: string }>('PRAGMA table_info(platform_settings)')).map(
+      (c) => c.name,
     );
-  }
-  if (!productCols.includes('mentorship_format')) {
-    db.exec(
-      "ALTER TABLE products ADD COLUMN mentorship_format TEXT NOT NULL DEFAULT 'hibrida'",
-    );
-  }
-  if (!productCols.includes('show_on_landing')) {
-    db.exec(
-      'ALTER TABLE products ADD COLUMN show_on_landing INTEGER NOT NULL DEFAULT 1',
-    );
-  }
-
-  const mentorshipCols = (
-    db.prepare('PRAGMA table_info(mentorships)').all() as Array<{ name: string }>
-  ).map((c) => c.name);
-  if (!mentorshipCols.includes('meeting_channel')) {
-    db.exec("ALTER TABLE mentorships ADD COLUMN meeting_channel TEXT NOT NULL DEFAULT 'meet'");
-  }
-
-  const settingsCols = (
-    db.prepare('PRAGMA table_info(platform_settings)').all() as Array<{ name: string }>
-  ).map((c) => c.name);
-  if (!settingsCols.includes('refund_policy')) {
-    db.exec("ALTER TABLE platform_settings ADD COLUMN refund_policy TEXT NOT NULL DEFAULT ''");
-  }
-  if (!settingsCols.includes('intro_video_title')) {
-    db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_title TEXT NOT NULL DEFAULT ''");
-  }
-  if (!settingsCols.includes('intro_video_description')) {
-    db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_description TEXT NOT NULL DEFAULT ''");
-  }
-  if (!settingsCols.includes('intro_video_url')) {
-    db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_url TEXT NOT NULL DEFAULT ''");
+    if (!settingsCols.includes('refund_policy')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN refund_policy TEXT NOT NULL DEFAULT ''");
+    }
+    if (!settingsCols.includes('intro_video_title')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_title TEXT NOT NULL DEFAULT ''");
+    }
+    if (!settingsCols.includes('intro_video_description')) {
+      await db.exec(
+        "ALTER TABLE platform_settings ADD COLUMN intro_video_description TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    if (!settingsCols.includes('intro_video_url')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN intro_video_url TEXT NOT NULL DEFAULT ''");
+    }
+  } else {
+    await db.exec(POSTGRES_SCHEMA_SQL);
+    await db.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS cpf TEXT DEFAULT ''");
+    await db.exec("ALTER TABLE products ADD COLUMN IF NOT EXISTS billing_cycle TEXT NOT NULL DEFAULT 'avulsa'");
+    await db.exec("ALTER TABLE products ADD COLUMN IF NOT EXISTS mentorship_format TEXT NOT NULL DEFAULT 'hibrida'");
+    await db.exec('ALTER TABLE products ADD COLUMN IF NOT EXISTS show_on_landing INTEGER NOT NULL DEFAULT 1');
+    await db.exec("ALTER TABLE mentorships ADD COLUMN IF NOT EXISTS meeting_channel TEXT NOT NULL DEFAULT 'meet'");
+    await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS refund_policy TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_title TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_description TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_url TEXT NOT NULL DEFAULT ''");
   }
 
-  const existingSettings = db
-    .prepare('SELECT id, privacy_policy, refund_policy FROM platform_settings WHERE id = 1')
-    .get() as { id: number; privacy_policy?: string; refund_policy?: string } | undefined;
+  const existingSettings = await db.get<{
+    id: number;
+    privacy_policy?: string;
+    refund_policy?: string;
+  }>('SELECT id, privacy_policy, refund_policy FROM platform_settings WHERE id = 1');
 
   if (!existingSettings) {
     const now = new Date().toISOString();
-    db.prepare(
+    await db.run(
       `INSERT INTO platform_settings (
         id, terms_of_use, privacy_policy, refund_policy, updated_at
       ) VALUES (1, ?, ?, ?, ?)`,
-    ).run(DEFAULT_TERMS, DEFAULT_PRIVACY, DEFAULT_REFUND_POLICY, now);
+      DEFAULT_TERMS,
+      DEFAULT_PRIVACY,
+      DEFAULT_REFUND_POLICY,
+      now,
+    );
   } else {
     if (!existingSettings.refund_policy) {
-      db.prepare('UPDATE platform_settings SET refund_policy = ? WHERE id = 1').run(
+      await db.run(
+        'UPDATE platform_settings SET refund_policy = ? WHERE id = 1',
         DEFAULT_REFUND_POLICY,
       );
     }
     if (
       existingSettings.privacy_policy &&
-      existingSettings.privacy_policy.startsWith('POLÍTICA DE PRIVACIDADE (LGPD) — CAMILA INTEGRATIVA MENTORIA') &&
+      existingSettings.privacy_policy.startsWith(
+        'POLÍTICA DE PRIVACIDADE (LGPD) — CAMILA INTEGRATIVA MENTORIA',
+      ) &&
       !existingSettings.privacy_policy.includes('4. Uso de Cookies')
     ) {
-      db.prepare('UPDATE platform_settings SET privacy_policy = ? WHERE id = 1').run(
+      await db.run(
+        'UPDATE platform_settings SET privacy_policy = ? WHERE id = 1',
         DEFAULT_PRIVACY,
       );
     }

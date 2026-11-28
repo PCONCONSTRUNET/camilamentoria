@@ -32,7 +32,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
-import seloGarantia from '../../assets/selo-garantia.png';
+import seloGarantia from '../../assets/selo-garantia.webp';
 
 interface PublicProduct {
   id: string;
@@ -89,6 +89,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
     amountCents: number;
     checkoutUrl: string | null;
     pixCopyPaste: string | null;
+    pixQrCode?: string | null;
     mode?: string;
     message?: string;
     accessUnlocked?: boolean;
@@ -148,6 +149,9 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
         gateway: string;
         payment_method: string;
         amount_cents: number;
+        checkout_url?: string | null;
+        pix_copy_paste?: string | null;
+        pixQrCode?: string | null;
       };
       accessUnlocked: boolean;
     }>(`/api/checkout/status/${retPaymentId}`)
@@ -158,13 +162,48 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
           gateway: res.payment.gateway,
           paymentMethod: res.payment.payment_method,
           amountCents: res.payment.amount_cents,
-          checkoutUrl: null,
-          pixCopyPaste: null,
+          checkoutUrl: res.payment.checkout_url ?? null,
+          pixCopyPaste: res.payment.pix_copy_paste ?? null,
+          pixQrCode: res.payment.pixQrCode ?? null,
           accessUnlocked: res.accessUnlocked,
         });
       })
       .catch(() => {});
   }, [searchParams, user]);
+
+  useEffect(() => {
+    if (
+      !paymentOrder ||
+      paymentOrder.accessUnlocked ||
+      paymentOrder.status !== 'pending' ||
+      paymentOrder.mode === 'dev_sandbox' ||
+      paymentOrder.mode === 'awaiting_configuration'
+    ) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      apiFetch<{ payment: { status: string }; accessUnlocked: boolean }>(
+        `/api/checkout/status/${paymentOrder.id}`,
+      )
+        .then(async (res) => {
+          if (res.accessUnlocked || res.payment.status !== paymentOrder.status) {
+            setPaymentOrder((prev) =>
+              prev ? { ...prev, status: res.payment.status, accessUnlocked: res.accessUnlocked } : prev,
+            );
+            if (res.accessUnlocked) {
+              await refreshUser();
+              showToast('Pagamento confirmado! Acesso liberado.', 'success');
+            }
+          }
+        })
+        .catch(() => {
+          // Silent background poll
+        });
+    }, 4000);
+
+    return () => window.clearInterval(timer);
+  }, [paymentOrder?.id, paymentOrder?.status, paymentOrder?.accessUnlocked, paymentOrder?.mode]);
 
   const selectedProduct =
     (directProduct && directProduct.id === selectedId ? directProduct : null) ??
@@ -239,6 +278,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
           amountCents: number;
           checkoutUrl: string | null;
           pixCopyPaste: string | null;
+          pixQrCode?: string | null;
         };
         mode: string;
         message?: string;
@@ -357,24 +397,44 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   Finalize seu pagamento
                 </h1>
 
-                {paymentOrder.pixCopyPaste && (
-                  <div className="space-y-2 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-[#3E0049]">
-                      Pix Copia e Cola
-                    </p>
-                    <p className="break-all rounded-xl border border-[#E8E1D9] bg-white p-3 font-mono text-xs text-[#1F1722]">
-                      {paymentOrder.pixCopyPaste}
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(paymentOrder.pixCopyPaste ?? '');
-                        showToast('Código Pix copiado.', 'success');
-                      }}
-                    >
-                      Copiar código Pix
-                    </Button>
+                {(paymentOrder.pixQrCode || paymentOrder.pixCopyPaste) && (
+                  <div className="space-y-3 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4">
+                    {paymentOrder.pixQrCode && (
+                      <div className="flex flex-col items-center gap-2 rounded-xl border border-[#E8E1D9] bg-white p-3">
+                        <img
+                          src={
+                            paymentOrder.pixQrCode.startsWith('data:')
+                              ? paymentOrder.pixQrCode
+                              : `data:image/png;base64,${paymentOrder.pixQrCode}`
+                          }
+                          alt="QR Code Pix"
+                          className="h-44 w-44 object-contain"
+                        />
+                        <p className="text-[11px] font-medium text-[#564D58]">
+                          Escaneie o QR Code no aplicativo do seu banco
+                        </p>
+                      </div>
+                    )}
+                    {paymentOrder.pixCopyPaste && (
+                      <>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-[#3E0049]">
+                          Pix Copia e Cola
+                        </p>
+                        <p className="break-all rounded-xl border border-[#E8E1D9] bg-white p-3 font-mono text-xs text-[#1F1722]">
+                          {paymentOrder.pixCopyPaste}
+                        </p>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(paymentOrder.pixCopyPaste ?? '');
+                            showToast('Código Pix copiado.', 'success');
+                          }}
+                        >
+                          Copiar código Pix
+                        </Button>
+                      </>
+                    )}
                   </div>
                 )}
 

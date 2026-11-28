@@ -1,9 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import { withTransaction, type DbClient } from '../../db/connection.js';
 import { newId } from '../../utils/crypto.js';
 import { nowIso } from '../../utils/timezone.js';
-import { withTransaction } from '../../db/connection.js';
 import { uploadLessonMedia, uploadPublicImage } from '../../utils/uploads.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { notifyUsers } from '../../services/notifications/NotificationService.js';
@@ -78,7 +77,7 @@ const reorderSchema = z.object({
   orderedIds: z.array(z.string().min(1)).min(1),
 });
 
-export function createAdminCatalogRouter(getDb: () => DatabaseSync): Router {
+export function createAdminCatalogRouter(getDb: () => DbClient): Router {
   const router = Router();
 
   router.post('/upload-cover', uploadPublicImage.single('file'), (req, res) => {
@@ -103,574 +102,644 @@ export function createAdminCatalogRouter(getDb: () => DatabaseSync): Router {
   });
 
   // Categories
-  router.get('/categories', (_req, res) => {
-    const db = getDb();
-    const categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all();
-    res.json({ categories });
-  });
-
-  router.post('/categories', (req, res) => {
-    const parsed = categorySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Nome de categoria inválido.' });
-      return;
+  router.get('/categories', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const categories = await db.all('SELECT * FROM categories ORDER BY sort_order ASC, name ASC');
+      res.json({ categories });
+    } catch (err) {
+      next(err);
     }
-    const db = getDb();
-    const id = newId();
-    const slug = `${slugify(parsed.data.name)}-${id.slice(0, 4)}`;
-    db.prepare('INSERT INTO categories (id, name, slug, sort_order, created_at) VALUES (?, ?, ?, 0, ?)').run(
-      id,
-      parsed.data.name.trim(),
-      slug,
-      nowIso(),
-    );
-    res.status(201).json({ id, name: parsed.data.name.trim(), slug });
   });
 
-  router.delete('/categories/:id', (req, res) => {
-    getDb().prepare('DELETE FROM categories WHERE id = ?').run(req.params.id);
-    res.json({ ok: true });
+  router.post('/categories', async (req, res, next) => {
+    try {
+      const parsed = categorySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Nome de categoria inválido.' });
+        return;
+      }
+      const db = getDb();
+      const id = newId();
+      const slug = `${slugify(parsed.data.name)}-${id.slice(0, 4)}`;
+      await db.run(
+        'INSERT INTO categories (id, name, slug, sort_order, created_at) VALUES (?, ?, ?, 0, ?)',
+        id,
+        parsed.data.name.trim(),
+        slug,
+        nowIso(),
+      );
+      res.status(201).json({ id, name: parsed.data.name.trim(), slug });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/categories/:id', async (req, res, next) => {
+    try {
+      await getDb().run('DELETE FROM categories WHERE id = ?', req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Products
-  router.get('/products', (_req, res) => {
-    const db = getDb();
-    const products = db
-      .prepare('SELECT * FROM products ORDER BY featured DESC, sort_order ASC, created_at DESC')
-      .all() as Array<Record<string, unknown>>;
-
-    const links = db.prepare('SELECT product_id, module_id FROM product_modules').all() as Array<{
-      product_id: string;
-      module_id: string;
-    }>;
-
-    const moduleMap = new Map<string, string[]>();
-    for (const l of links) {
-      const list = moduleMap.get(l.product_id) ?? [];
-      list.push(l.module_id);
-      moduleMap.set(l.product_id, list);
-    }
-
-    res.json({
-      products: products.map((p) => ({
-        ...p,
-        group_mentorships_access: p.group_mentorships_access === 1,
-        featured: p.featured === 1,
-        show_on_landing: p.show_on_landing !== 0,
-        moduleIds: moduleMap.get(String(p.id)) ?? [],
-      })),
-    });
-  });
-
-  router.post('/products', (req, res) => {
-    const parsed = productSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados de produto inválidos.' });
-      return;
-    }
-
-    const db = getDb();
-    const id = newId();
-    const now = nowIso();
-    const customSlug = parsed.data.slug ? sanitizeCheckoutSlug(parsed.data.slug) : '';
-    const slug = customSlug || `${slugify(parsed.data.name)}-${id.slice(0, 4)}`;
-    const dupSlug = db.prepare('SELECT id FROM products WHERE LOWER(slug) = ? LIMIT 1').get(slug);
-    if (dupSlug) {
-      res.status(409).json({ error: 'Já existe um pacote usando esse link de checkout.' });
-      return;
-    }
-
-    const sessionsCount =
-      parsed.data.mentorshipFormat === 'conteudo' ? 0 : parsed.data.individualMentorshipsCount;
-
-    withTransaction(db, () => {
-      db.prepare(
-        `INSERT INTO products (
-          id, slug, name, description, cover_image_url, price_cents, currency,
-          billing_cycle, mentorship_format,
-          individual_mentorships_count, group_mentorships_access, access_duration_days,
-          status, featured, show_on_landing, sort_order, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-      ).run(
-        id,
-        slug,
-        parsed.data.name.trim(),
-        parsed.data.description.trim(),
-        parsed.data.coverImageUrl ?? null,
-        parsed.data.priceCents,
-        parsed.data.billingCycle,
-        parsed.data.mentorshipFormat,
-        sessionsCount,
-        parsed.data.groupMentorshipsAccess ? 1 : 0,
-        parsed.data.accessDurationDays ?? null,
-        parsed.data.status,
-        parsed.data.featured ? 1 : 0,
-        parsed.data.showOnLanding ? 1 : 0,
-        now,
-        now,
+  router.get('/products', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const products = await db.all<Record<string, unknown>>(
+        'SELECT * FROM products ORDER BY featured DESC, sort_order ASC, created_at DESC',
       );
 
-      for (const modId of parsed.data.moduleIds) {
-        db.prepare('INSERT OR IGNORE INTO product_modules (product_id, module_id) VALUES (?, ?)').run(
-          id,
-          modId,
-        );
+      const links = await db.all<{ product_id: string; module_id: string }>(
+        'SELECT product_id, module_id FROM product_modules',
+      );
+
+      const moduleMap = new Map<string, string[]>();
+      for (const l of links) {
+        const list = moduleMap.get(l.product_id) ?? [];
+        list.push(l.module_id);
+        moduleMap.set(l.product_id, list);
       }
 
-      recordAuditLog(db, {
-        actorId: req.user!.id,
-        actorRole: 'admin',
-        action: 'product.created',
-        entityType: 'product',
-        entityId: id,
-        summary: `Produto criado: ${parsed.data.name}`,
-        ipAddress: req.ip,
+      res.json({
+        products: products.map((p) => ({
+          ...p,
+          group_mentorships_access: p.group_mentorships_access === 1,
+          featured: p.featured === 1,
+          show_on_landing: p.show_on_landing !== 0,
+          moduleIds: moduleMap.get(String(p.id)) ?? [],
+        })),
       });
-    });
-
-    res.status(201).json({ id, slug });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.put('/products/:id', (req, res) => {
-    const parsed = productSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
-      return;
+  router.post('/products', async (req, res, next) => {
+    try {
+      const parsed = productSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados de produto inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const id = newId();
+      const now = nowIso();
+      const customSlug = parsed.data.slug ? sanitizeCheckoutSlug(parsed.data.slug) : '';
+      const slug = customSlug || `${slugify(parsed.data.name)}-${id.slice(0, 4)}`;
+      const dupSlug = await db.get('SELECT id FROM products WHERE LOWER(slug) = ? LIMIT 1', slug);
+      if (dupSlug) {
+        res.status(409).json({ error: 'Já existe um pacote usando esse link de checkout.' });
+        return;
+      }
+
+      const sessionsCount =
+        parsed.data.mentorshipFormat === 'conteudo' ? 0 : parsed.data.individualMentorshipsCount;
+
+      await withTransaction(db, async (tx) => {
+        await tx.run(
+          `INSERT INTO products (
+            id, slug, name, description, cover_image_url, price_cents, currency,
+            billing_cycle, mentorship_format,
+            individual_mentorships_count, group_mentorships_access, access_duration_days,
+            status, featured, show_on_landing, sort_order, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          id,
+          slug,
+          parsed.data.name.trim(),
+          parsed.data.description.trim(),
+          parsed.data.coverImageUrl ?? null,
+          parsed.data.priceCents,
+          parsed.data.billingCycle,
+          parsed.data.mentorshipFormat,
+          sessionsCount,
+          parsed.data.groupMentorshipsAccess ? 1 : 0,
+          parsed.data.accessDurationDays ?? null,
+          parsed.data.status,
+          parsed.data.featured ? 1 : 0,
+          parsed.data.showOnLanding ? 1 : 0,
+          now,
+          now,
+        );
+
+        for (const modId of parsed.data.moduleIds) {
+          await tx.run(
+            'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            id,
+            modId,
+          );
+        }
+
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'product.created',
+          entityType: 'product',
+          entityId: id,
+          summary: `Produto criado: ${parsed.data.name}`,
+          ipAddress: req.ip,
+        });
+      });
+
+      res.status(201).json({ id, slug });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    const db = getDb();
-    const existing = db
-      .prepare('SELECT id, slug FROM products WHERE id = ?')
-      .get(req.params.id) as { id: string; slug: string } | undefined;
-    if (!existing) {
-      res.status(404).json({ error: 'Produto não encontrado.' });
-      return;
-    }
+  router.put('/products/:id', async (req, res, next) => {
+    try {
+      const parsed = productSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
 
-    const requestedSlug = parsed.data.slug ? sanitizeCheckoutSlug(parsed.data.slug) : '';
-    const nextSlug = requestedSlug || existing.slug;
-    const dupSlug = db
-      .prepare('SELECT id FROM products WHERE LOWER(slug) = ? AND id != ? LIMIT 1')
-      .get(nextSlug, req.params.id);
-    if (dupSlug) {
-      res.status(409).json({ error: 'Já existe outro pacote usando esse link de checkout.' });
-      return;
-    }
+      const db = getDb();
+      const existing = await db.get<{ id: string; slug: string }>(
+        'SELECT id, slug FROM products WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Produto não encontrado.' });
+        return;
+      }
 
-    const sessionsCount =
-      parsed.data.mentorshipFormat === 'conteudo' ? 0 : parsed.data.individualMentorshipsCount;
-
-    withTransaction(db, () => {
-      db.prepare(
-        `UPDATE products
-         SET slug = ?, name = ?, description = ?, cover_image_url = ?, price_cents = ?,
-             billing_cycle = ?, mentorship_format = ?,
-             individual_mentorships_count = ?, group_mentorships_access = ?, access_duration_days = ?,
-             status = ?, featured = ?, show_on_landing = ?, updated_at = ?
-         WHERE id = ?`,
-      ).run(
+      const requestedSlug = parsed.data.slug ? sanitizeCheckoutSlug(parsed.data.slug) : '';
+      const nextSlug = requestedSlug || existing.slug;
+      const dupSlug = await db.get(
+        'SELECT id FROM products WHERE LOWER(slug) = ? AND id != ? LIMIT 1',
         nextSlug,
-        parsed.data.name.trim(),
-        parsed.data.description.trim(),
-        parsed.data.coverImageUrl ?? null,
-        parsed.data.priceCents,
-        parsed.data.billingCycle,
-        parsed.data.mentorshipFormat,
-        sessionsCount,
-        parsed.data.groupMentorshipsAccess ? 1 : 0,
-        parsed.data.accessDurationDays ?? null,
-        parsed.data.status,
-        parsed.data.featured ? 1 : 0,
-        parsed.data.showOnLanding ? 1 : 0,
-        nowIso(),
+        req.params.id,
+      );
+      if (dupSlug) {
+        res.status(409).json({ error: 'Já existe outro pacote usando esse link de checkout.' });
+        return;
+      }
+
+      const sessionsCount =
+        parsed.data.mentorshipFormat === 'conteudo' ? 0 : parsed.data.individualMentorshipsCount;
+
+      await withTransaction(db, async (tx) => {
+        await tx.run(
+          `UPDATE products
+           SET slug = ?, name = ?, description = ?, cover_image_url = ?, price_cents = ?,
+               billing_cycle = ?, mentorship_format = ?,
+               individual_mentorships_count = ?, group_mentorships_access = ?, access_duration_days = ?,
+               status = ?, featured = ?, show_on_landing = ?, updated_at = ?
+           WHERE id = ?`,
+          nextSlug,
+          parsed.data.name.trim(),
+          parsed.data.description.trim(),
+          parsed.data.coverImageUrl ?? null,
+          parsed.data.priceCents,
+          parsed.data.billingCycle,
+          parsed.data.mentorshipFormat,
+          sessionsCount,
+          parsed.data.groupMentorshipsAccess ? 1 : 0,
+          parsed.data.accessDurationDays ?? null,
+          parsed.data.status,
+          parsed.data.featured ? 1 : 0,
+          parsed.data.showOnLanding ? 1 : 0,
+          nowIso(),
+          req.params.id,
+        );
+
+        await tx.run('DELETE FROM product_modules WHERE product_id = ?', req.params.id);
+        for (const modId of parsed.data.moduleIds) {
+          await tx.run(
+            'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            req.params.id,
+            modId,
+          );
+        }
+
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'product.updated',
+          entityType: 'product',
+          entityId: req.params.id,
+          summary: `Produto atualizado: ${parsed.data.name}`,
+          ipAddress: req.ip,
+        });
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/products/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const existing = await db.get<{ id: string; name: string }>(
+        'SELECT id, name FROM products WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Pacote/produto não encontrado.' });
+        return;
+      }
+
+      const usedEnrollment = await db.get(
+        'SELECT 1 FROM enrollments WHERE product_id = ? LIMIT 1',
+        req.params.id,
+      );
+      const usedPayment = await db.get(
+        'SELECT 1 FROM payments WHERE product_id = ? LIMIT 1',
         req.params.id,
       );
 
-      db.prepare('DELETE FROM product_modules WHERE product_id = ?').run(req.params.id);
-      for (const modId of parsed.data.moduleIds) {
-        db.prepare('INSERT OR IGNORE INTO product_modules (product_id, module_id) VALUES (?, ?)').run(
+      if (usedEnrollment || usedPayment) {
+        await db.run(
+          "UPDATE products SET status = 'archived', featured = 0, updated_at = ? WHERE id = ?",
+          nowIso(),
           req.params.id,
-          modId,
         );
+        await recordAuditLog(db, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'product.archived',
+          entityType: 'product',
+          entityId: req.params.id,
+          summary: `Pacote arquivado (possuía histórico financeiro/matrículas): ${existing.name}`,
+          ipAddress: req.ip,
+        });
+        res.json({ ok: true, archived: true });
+        return;
       }
 
-      recordAuditLog(db, {
-        actorId: req.user!.id,
-        actorRole: 'admin',
-        action: 'product.updated',
-        entityType: 'product',
-        entityId: req.params.id,
-        summary: `Produto atualizado: ${parsed.data.name}`,
-        ipAddress: req.ip,
+      await withTransaction(db, async (tx) => {
+        await tx.run('DELETE FROM product_modules WHERE product_id = ?', req.params.id);
+        await tx.run('DELETE FROM products WHERE id = ?', req.params.id);
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'product.deleted',
+          entityType: 'product',
+          entityId: req.params.id,
+          summary: `Pacote excluído: ${existing.name}`,
+          ipAddress: req.ip,
+        });
       });
-    });
 
-    res.json({ ok: true });
-  });
-
-  router.delete('/products/:id', (req, res) => {
-    const db = getDb();
-    const existing = db
-      .prepare('SELECT id, name FROM products WHERE id = ?')
-      .get(req.params.id) as { id: string; name: string } | undefined;
-    if (!existing) {
-      res.status(404).json({ error: 'Pacote/produto não encontrado.' });
-      return;
+      res.json({ ok: true, deleted: true });
+    } catch (err) {
+      next(err);
     }
-
-    const usedEnrollment = db
-      .prepare('SELECT 1 FROM enrollments WHERE product_id = ? LIMIT 1')
-      .get(req.params.id);
-    const usedPayment = db
-      .prepare('SELECT 1 FROM payments WHERE product_id = ? LIMIT 1')
-      .get(req.params.id);
-
-    if (usedEnrollment || usedPayment) {
-      db.prepare(
-        "UPDATE products SET status = 'archived', featured = 0, updated_at = ? WHERE id = ?",
-      ).run(nowIso(), req.params.id);
-      recordAuditLog(db, {
-        actorId: req.user!.id,
-        actorRole: 'admin',
-        action: 'product.archived',
-        entityType: 'product',
-        entityId: req.params.id,
-        summary: `Pacote arquivado (possuía histórico financeiro/matrículas): ${existing.name}`,
-        ipAddress: req.ip,
-      });
-      res.json({ ok: true, archived: true });
-      return;
-    }
-
-    withTransaction(db, () => {
-      db.prepare('DELETE FROM product_modules WHERE product_id = ?').run(req.params.id);
-      db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
-      recordAuditLog(db, {
-        actorId: req.user!.id,
-        actorRole: 'admin',
-        action: 'product.deleted',
-        entityType: 'product',
-        entityId: req.params.id,
-        summary: `Pacote excluído: ${existing.name}`,
-        ipAddress: req.ip,
-      });
-    });
-
-    res.json({ ok: true, deleted: true });
   });
 
   // Modules & Lessons
-  router.get('/contents', (_req, res) => {
-    const db = getDb();
-    const modules = db
-      .prepare(
+  router.get('/contents', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const modules = await db.all<Record<string, unknown>>(
         `SELECT m.*, c.name AS category_name
          FROM modules m
          LEFT JOIN categories c ON c.id = m.category_id
          ORDER BY m.sort_order ASC, m.created_at ASC`,
-      )
-      .all() as Array<Record<string, unknown>>;
+      );
 
-    const lessons = db
-      .prepare('SELECT * FROM lessons ORDER BY sort_order ASC, created_at ASC')
-      .all() as Array<Record<string, unknown>>;
+      const lessons = await db.all<Record<string, unknown>>(
+        'SELECT * FROM lessons ORDER BY sort_order ASC, created_at ASC',
+      );
 
-    const prodLinks = db.prepare('SELECT product_id, module_id FROM product_modules').all() as Array<{
-      product_id: string;
-      module_id: string;
-    }>;
+      const prodLinks = await db.all<{ product_id: string; module_id: string }>(
+        'SELECT product_id, module_id FROM product_modules',
+      );
 
-    res.json({
-      modules: modules.map((m) => ({
-        ...m,
-        productIds: prodLinks.filter((l) => l.module_id === m.id).map((l) => l.product_id),
-        lessons: lessons
-          .filter((l) => l.module_id === m.id)
-          .map((l) => ({
-            ...l,
-            secureMediaUrl: l.storage_filename ? `/api/media/lessons/${l.id}` : l.media_url,
-          })),
-      })),
-    });
+      res.json({
+        modules: modules.map((m) => ({
+          ...m,
+          productIds: prodLinks.filter((l) => l.module_id === m.id).map((l) => l.product_id),
+          lessons: lessons
+            .filter((l) => l.module_id === m.id)
+            .map((l) => ({
+              ...l,
+              secureMediaUrl: l.storage_filename ? `/api/media/lessons/${l.id}` : l.media_url,
+            })),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.post('/modules', (req, res) => {
-    const parsed = moduleSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados de módulo inválidos.' });
-      return;
+  router.post('/modules', async (req, res, next) => {
+    try {
+      const parsed = moduleSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados de módulo inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const id = newId();
+      const now = nowIso();
+      const maxRow = await db.get<{ m: number }>('SELECT COALESCE(MAX(sort_order), 0) AS m FROM modules');
+      const maxOrder = Number(maxRow?.m ?? 0);
+
+      await withTransaction(db, async (tx) => {
+        await tx.run(
+          `INSERT INTO modules (id, category_id, title, description, cover_image_url, status, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          parsed.data.categoryId ?? null,
+          parsed.data.title.trim(),
+          parsed.data.description,
+          parsed.data.coverImageUrl ?? null,
+          parsed.data.status,
+          maxOrder + 1,
+          now,
+          now,
+        );
+
+        for (const productId of parsed.data.productIds) {
+          await tx.run(
+            'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            productId,
+            id,
+          );
+        }
+
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'module.created',
+          entityType: 'module',
+          entityId: id,
+          summary: `Módulo criado: ${parsed.data.title}`,
+          ipAddress: req.ip,
+        });
+      });
+
+      res.status(201).json({ id });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    const db = getDb();
-    const id = newId();
-    const now = nowIso();
-    const maxOrder = (
-      db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM modules').get() as { m: number }
-    ).m;
+  router.put('/modules/reorder', async (req, res, next) => {
+    try {
+      const parsed = reorderSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Lista de ordem inválida.' });
+        return;
+      }
+      const db = getDb();
+      await withTransaction(db, async (tx) => {
+        for (let index = 0; index < parsed.data.orderedIds.length; index += 1) {
+          const modId = parsed.data.orderedIds[index];
+          await tx.run(
+            'UPDATE modules SET sort_order = ?, updated_at = ? WHERE id = ?',
+            index + 1,
+            nowIso(),
+            modId,
+          );
+        }
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
 
-    withTransaction(db, () => {
-      db.prepare(
-        `INSERT INTO modules (id, category_id, title, description, cover_image_url, status, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
+  router.put('/modules/:id', async (req, res, next) => {
+    try {
+      const parsed = moduleSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      await withTransaction(db, async (tx) => {
+        await tx.run(
+          `UPDATE modules
+           SET category_id = ?, title = ?, description = ?, cover_image_url = ?, status = ?, updated_at = ?
+           WHERE id = ?`,
+          parsed.data.categoryId ?? null,
+          parsed.data.title.trim(),
+          parsed.data.description,
+          parsed.data.coverImageUrl ?? null,
+          parsed.data.status,
+          nowIso(),
+          req.params.id,
+        );
+
+        await tx.run('DELETE FROM product_modules WHERE module_id = ?', req.params.id);
+        for (const productId of parsed.data.productIds) {
+          await tx.run(
+            'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+            productId,
+            req.params.id,
+          );
+        }
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/modules/:id', async (req, res, next) => {
+    try {
+      await getDb().run('DELETE FROM modules WHERE id = ?', req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/lessons', async (req, res, next) => {
+    try {
+      const parsed = lessonSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados da aula inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const id = newId();
+      const now = nowIso();
+      const maxRow = await db.get<{ m: number }>(
+        'SELECT COALESCE(MAX(sort_order), 0) AS m FROM lessons WHERE module_id = ?',
+        parsed.data.moduleId,
+      );
+      const maxOrder = Number(maxRow?.m ?? 0);
+
+      await db.run(
+        `INSERT INTO lessons (
+          id, module_id, title, summary, content_type, body_text, media_url,
+          storage_filename, mime_type, file_size_bytes, external_url, cover_image_url,
+          duration_seconds, status, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
-        parsed.data.categoryId ?? null,
+        parsed.data.moduleId,
         parsed.data.title.trim(),
-        parsed.data.description,
+        parsed.data.summary,
+        parsed.data.contentType,
+        parsed.data.bodyText,
+        parsed.data.mediaUrl,
+        parsed.data.storageFilename ?? null,
+        parsed.data.mimeType ?? null,
+        parsed.data.fileSizeBytes ?? null,
+        parsed.data.externalUrl,
         parsed.data.coverImageUrl ?? null,
+        parsed.data.durationSeconds,
         parsed.data.status,
         maxOrder + 1,
         now,
         now,
       );
 
-      for (const productId of parsed.data.productIds) {
-        db.prepare('INSERT OR IGNORE INTO product_modules (product_id, module_id) VALUES (?, ?)').run(
-          productId,
-          id,
-        );
+      if (parsed.data.status === 'published') {
+        await notifyModuleMembers(db, parsed.data.moduleId, parsed.data.title.trim(), id);
       }
 
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
-        action: 'module.created',
-        entityType: 'module',
+        action: 'lesson.created',
+        entityType: 'lesson',
         entityId: id,
-        summary: `Módulo criado: ${parsed.data.title}`,
+        summary: `Conteúdo criado (${parsed.data.contentType}): ${parsed.data.title}`,
         ipAddress: req.ip,
       });
-    });
 
-    res.status(201).json({ id });
+      res.status(201).json({ id });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.put('/modules/reorder', (req, res) => {
-    const parsed = reorderSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Lista de ordem inválida.' });
-      return;
-    }
-    const db = getDb();
-    withTransaction(db, () => {
-      parsed.data.orderedIds.forEach((id, index) => {
-        db.prepare('UPDATE modules SET sort_order = ?, updated_at = ? WHERE id = ?').run(
-          index + 1,
-          nowIso(),
-          id,
-        );
+  router.put('/lessons/reorder', async (req, res, next) => {
+    try {
+      const parsed = reorderSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Lista de ordem inválida.' });
+        return;
+      }
+      const db = getDb();
+      await withTransaction(db, async (tx) => {
+        for (let index = 0; index < parsed.data.orderedIds.length; index += 1) {
+          const lessonId = parsed.data.orderedIds[index];
+          await tx.run(
+            'UPDATE lessons SET sort_order = ?, updated_at = ? WHERE id = ?',
+            index + 1,
+            nowIso(),
+            lessonId,
+          );
+        }
       });
-    });
-    res.json({ ok: true });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.put('/modules/:id', (req, res) => {
-    const parsed = moduleSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
-      return;
-    }
+  router.put('/lessons/:id', async (req, res, next) => {
+    try {
+      const parsed = lessonSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
 
-    const db = getDb();
-    withTransaction(db, () => {
-      db.prepare(
-        `UPDATE modules
-         SET category_id = ?, title = ?, description = ?, cover_image_url = ?, status = ?, updated_at = ?
+      const db = getDb();
+      const prev = await db.get<{
+        status: string;
+        storage_filename: string | null;
+        mime_type: string | null;
+        file_size_bytes: number | null;
+      }>(
+        'SELECT status, storage_filename, mime_type, file_size_bytes FROM lessons WHERE id = ?',
+        req.params.id,
+      );
+
+      if (!prev) {
+        res.status(404).json({ error: 'Aula não encontrada.' });
+        return;
+      }
+
+      await db.run(
+        `UPDATE lessons
+         SET module_id = ?, title = ?, summary = ?, content_type = ?, body_text = ?,
+             media_url = ?, storage_filename = ?, mime_type = ?, file_size_bytes = ?,
+             external_url = ?, cover_image_url = ?, duration_seconds = ?, status = ?, updated_at = ?
          WHERE id = ?`,
-      ).run(
-        parsed.data.categoryId ?? null,
+        parsed.data.moduleId,
         parsed.data.title.trim(),
-        parsed.data.description,
+        parsed.data.summary,
+        parsed.data.contentType,
+        parsed.data.bodyText,
+        parsed.data.mediaUrl,
+        parsed.data.storageFilename !== undefined ? parsed.data.storageFilename : prev.storage_filename,
+        parsed.data.mimeType !== undefined ? parsed.data.mimeType : prev.mime_type,
+        parsed.data.fileSizeBytes !== undefined ? parsed.data.fileSizeBytes : prev.file_size_bytes,
+        parsed.data.externalUrl,
         parsed.data.coverImageUrl ?? null,
+        parsed.data.durationSeconds,
         parsed.data.status,
         nowIso(),
         req.params.id,
       );
 
-      db.prepare('DELETE FROM product_modules WHERE module_id = ?').run(req.params.id);
-      for (const productId of parsed.data.productIds) {
-        db.prepare('INSERT OR IGNORE INTO product_modules (product_id, module_id) VALUES (?, ?)').run(
-          productId,
-          req.params.id,
-        );
+      if (prev.status === 'draft' && parsed.data.status === 'published') {
+        await notifyModuleMembers(db, parsed.data.moduleId, parsed.data.title.trim(), req.params.id);
       }
-    });
 
-    res.json({ ok: true });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.delete('/modules/:id', (req, res) => {
-    getDb().prepare('DELETE FROM modules WHERE id = ?').run(req.params.id);
-    res.json({ ok: true });
-  });
-
-  router.post('/lessons', (req, res) => {
-    const parsed = lessonSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados da aula inválidos.' });
-      return;
+  router.delete('/lessons/:id', async (req, res, next) => {
+    try {
+      await getDb().run('DELETE FROM lessons WHERE id = ?', req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
-
-    const db = getDb();
-    const id = newId();
-    const now = nowIso();
-    const maxOrder = (
-      db
-        .prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM lessons WHERE module_id = ?')
-        .get(parsed.data.moduleId) as { m: number }
-    ).m;
-
-    db.prepare(
-      `INSERT INTO lessons (
-        id, module_id, title, summary, content_type, body_text, media_url,
-        storage_filename, mime_type, file_size_bytes, external_url, cover_image_url,
-        duration_seconds, status, sort_order, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      parsed.data.moduleId,
-      parsed.data.title.trim(),
-      parsed.data.summary,
-      parsed.data.contentType,
-      parsed.data.bodyText,
-      parsed.data.mediaUrl,
-      parsed.data.storageFilename ?? null,
-      parsed.data.mimeType ?? null,
-      parsed.data.fileSizeBytes ?? null,
-      parsed.data.externalUrl,
-      parsed.data.coverImageUrl ?? null,
-      parsed.data.durationSeconds,
-      parsed.data.status,
-      maxOrder + 1,
-      now,
-      now,
-    );
-
-    if (parsed.data.status === 'published') {
-      notifyModuleMembers(db, parsed.data.moduleId, parsed.data.title.trim(), id);
-    }
-
-    recordAuditLog(db, {
-      actorId: req.user!.id,
-      actorRole: 'admin',
-      action: 'lesson.created',
-      entityType: 'lesson',
-      entityId: id,
-      summary: `Conteúdo criado (${parsed.data.contentType}): ${parsed.data.title}`,
-      ipAddress: req.ip,
-    });
-
-    res.status(201).json({ id });
-  });
-
-  router.put('/lessons/reorder', (req, res) => {
-    const parsed = reorderSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Lista de ordem inválida.' });
-      return;
-    }
-    const db = getDb();
-    withTransaction(db, () => {
-      parsed.data.orderedIds.forEach((id, index) => {
-        db.prepare('UPDATE lessons SET sort_order = ?, updated_at = ? WHERE id = ?').run(
-          index + 1,
-          nowIso(),
-          id,
-        );
-      });
-    });
-    res.json({ ok: true });
-  });
-
-  router.put('/lessons/:id', (req, res) => {
-    const parsed = lessonSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
-      return;
-    }
-
-    const db = getDb();
-    const prev = db
-      .prepare('SELECT status, storage_filename, mime_type, file_size_bytes FROM lessons WHERE id = ?')
-      .get(req.params.id) as
-      | {
-          status: string;
-          storage_filename: string | null;
-          mime_type: string | null;
-          file_size_bytes: number | null;
-        }
-      | undefined;
-
-    if (!prev) {
-      res.status(404).json({ error: 'Aula não encontrada.' });
-      return;
-    }
-
-    db.prepare(
-      `UPDATE lessons
-       SET module_id = ?, title = ?, summary = ?, content_type = ?, body_text = ?,
-           media_url = ?, storage_filename = ?, mime_type = ?, file_size_bytes = ?,
-           external_url = ?, cover_image_url = ?, duration_seconds = ?, status = ?, updated_at = ?
-       WHERE id = ?`,
-    ).run(
-      parsed.data.moduleId,
-      parsed.data.title.trim(),
-      parsed.data.summary,
-      parsed.data.contentType,
-      parsed.data.bodyText,
-      parsed.data.mediaUrl,
-      parsed.data.storageFilename !== undefined ? parsed.data.storageFilename : prev.storage_filename,
-      parsed.data.mimeType !== undefined ? parsed.data.mimeType : prev.mime_type,
-      parsed.data.fileSizeBytes !== undefined ? parsed.data.fileSizeBytes : prev.file_size_bytes,
-      parsed.data.externalUrl,
-      parsed.data.coverImageUrl ?? null,
-      parsed.data.durationSeconds,
-      parsed.data.status,
-      nowIso(),
-      req.params.id,
-    );
-
-    if (prev.status === 'draft' && parsed.data.status === 'published') {
-      notifyModuleMembers(db, parsed.data.moduleId, parsed.data.title.trim(), req.params.id);
-    }
-
-    res.json({ ok: true });
-  });
-
-  router.delete('/lessons/:id', (req, res) => {
-    getDb().prepare('DELETE FROM lessons WHERE id = ?').run(req.params.id);
-    res.json({ ok: true });
   });
 
   return router;
 }
 
-function notifyModuleMembers(
-  db: DatabaseSync,
+async function notifyModuleMembers(
+  db: DbClient,
   moduleId: string,
   lessonTitle: string,
   lessonId: string,
-): void {
-  const mod = db
-    .prepare("SELECT status FROM modules WHERE id = ?")
-    .get(moduleId) as { status: string } | undefined;
+): Promise<void> {
+  const mod = await db.get<{ status: string }>(
+    'SELECT status FROM modules WHERE id = ?',
+    moduleId,
+  );
   if (!mod || mod.status !== 'published') return;
 
-  const members = db
-    .prepare(
-      `SELECT DISTINCT e.user_id
-       FROM enrollments e
-       JOIN product_modules pm ON pm.product_id = e.product_id
-       JOIN users u ON u.id = e.user_id
-       WHERE pm.module_id = ?
-         AND e.status = 'active'
-         AND (e.expires_at IS NULL OR e.expires_at > ?)
-         AND u.status = 'active'`,
-    )
-    .all(moduleId, nowIso()) as Array<{ user_id: string }>;
+  const members = await db.all<{ user_id: string }>(
+    `SELECT DISTINCT e.user_id
+     FROM enrollments e
+     JOIN product_modules pm ON pm.product_id = e.product_id
+     JOIN users u ON u.id = e.user_id
+     WHERE pm.module_id = ?
+       AND e.status = 'active'
+       AND (e.expires_at IS NULL OR e.expires_at > ?)
+       AND u.status = 'active'`,
+    moduleId,
+    nowIso(),
+  );
 
   if (members.length > 0) {
-    notifyUsers(
+    await notifyUsers(
       db,
       members.map((m) => m.user_id),
       {

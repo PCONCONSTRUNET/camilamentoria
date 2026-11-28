@@ -1,11 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
 import { createSession, setSessionCookie } from '../middleware/auth.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
-import { getGatewayAdapter } from '../services/payments/PaymentService.js';
+import {
+  applyPaymentStatusTransition,
+  getGatewayAdapter,
+} from '../services/payments/PaymentService.js';
+import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
 import { recordAuditLog } from '../services/audit.js';
 import type { GatewayName } from '../services/payments/PaymentGateway.js';
 
@@ -46,7 +50,7 @@ const checkoutSchema = z.object({
     .optional(),
 });
 
-export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
+export function createCheckoutRouter(getDb: () => DbClient): Router {
   const router = Router();
 
   router.post('/initiate', async (req, res, next) => {
@@ -58,17 +62,13 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
       }
 
       const db = getDb();
-      const product = db
-        .prepare("SELECT * FROM products WHERE id = ? AND status = 'active' LIMIT 1")
-        .get(parsed.data.productId) as
-        | {
-            id: string;
-            slug: string;
-            name: string;
-            price_cents: number;
-            currency: string;
-          }
-        | undefined;
+      const product = await db.get<{
+        id: string;
+        slug: string;
+        name: string;
+        price_cents: number;
+        currency: string;
+      }>("SELECT * FROM products WHERE id = ? AND status = 'active' LIMIT 1", parsed.data.productId);
 
       if (!product) {
         res.status(404).json({ error: 'Produto selecionado não está disponível.' });
@@ -78,11 +78,14 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
       let userId: string;
       let customerName: string;
       let customerEmail: string;
+      let customerCpf = '';
 
       if (req.user && req.user.role === 'member' && !parsed.data.customer) {
         userId = req.user.id;
         customerName = req.user.fullName;
         customerEmail = req.user.email;
+        const userRow = await db.get<{ cpf?: string | null }>('SELECT cpf FROM users WHERE id = ? LIMIT 1', userId);
+        customerCpf = normalizeCpf(userRow?.cpf ?? '');
       } else {
         if (!parsed.data.customer) {
           res.status(400).json({ error: 'Preencha seu cadastro para continuar o pagamento.' });
@@ -90,20 +93,17 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
         }
 
         const email = parsed.data.customer.email.trim().toLowerCase();
-        const existingUser = db
-          .prepare('SELECT id, role, full_name, password_hash, status FROM users WHERE email = ? LIMIT 1')
-          .get(email) as
-          | {
-              id: string;
-              role: 'admin' | 'member';
-              full_name: string;
-              password_hash: string;
-              status: string;
-            }
-          | undefined;
+        const existingUser = await db.get<{
+          id: string;
+          role: 'admin' | 'member';
+          full_name: string;
+          password_hash: string;
+          status: string;
+        }>('SELECT id, role, full_name, password_hash, status FROM users WHERE email = ? LIMIT 1', email);
 
         const now = nowIso();
         const cleanCpf = normalizeCpf(parsed.data.customer.cpf);
+        customerCpf = cleanCpf;
         if (existingUser) {
           if (existingUser.role !== 'member') {
             res.status(403).json({ error: 'Este e-mail pertence à administração.' });
@@ -123,7 +123,8 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
           userId = existingUser.id;
           customerName = existingUser.full_name;
           customerEmail = email;
-          db.prepare("UPDATE users SET cpf = ?, updated_at = ? WHERE id = ? AND (cpf IS NULL OR cpf = '')").run(
+          await db.run(
+            "UPDATE users SET cpf = ?, updated_at = ? WHERE id = ? AND (cpf IS NULL OR cpf = '')",
             cleanCpf,
             now,
             userId,
@@ -133,11 +134,10 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
           customerName = parsed.data.customer.fullName.trim();
           customerEmail = email;
           const passwordHash = await hashPassword(parsed.data.customer.password);
-          db.prepare(
+          await db.run(
             `INSERT INTO users (
               id, role, full_name, email, cpf, phone, password_hash, status, lgpd_consent_at, created_at, updated_at
             ) VALUES (?, 'member', ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
-          ).run(
             userId,
             customerName,
             customerEmail,
@@ -150,16 +150,16 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
           );
         }
 
-        const session = createSession(db, userId, req);
+        const session = await createSession(db, userId, req);
         setSessionCookie(res, session.rawToken, session.expiresAt);
       }
 
-      const settings = db
-        .prepare('SELECT active_payment_gateway FROM platform_settings WHERE id = 1')
-        .get() as { active_payment_gateway: string };
+      const settings = await db.get<{ active_payment_gateway: string }>(
+        'SELECT active_payment_gateway FROM platform_settings WHERE id = 1',
+      );
 
       const selectedGateway = (parsed.data.gateway ??
-        (settings.active_payment_gateway !== 'none'
+        (settings && settings.active_payment_gateway !== 'none'
           ? settings.active_payment_gateway
           : 'mercadopago')) as GatewayName;
 
@@ -177,17 +177,17 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
           productName: product.name,
           customerName,
           customerEmail,
+          customerCpf,
           paymentMethod: parsed.data.paymentMethod,
           successUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=retorno`,
           cancelUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=cancelado`,
         });
 
-        db.prepare(
+        await db.run(
           `INSERT INTO payments (
             id, user_id, product_id, amount_cents, currency, gateway, payment_method,
             provider_payment_id, status, checkout_url, pix_copy_paste, pix_qr_code, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
           paymentId,
           userId,
           product.id,
@@ -204,7 +204,7 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
           now,
         );
 
-        recordAuditLog(db, {
+        await recordAuditLog(db, {
           actorId: userId,
           actorRole: 'member',
           action: 'checkout.initiated',
@@ -217,6 +217,7 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
         res.status(201).json({
           payment: {
             id: paymentId,
+            providerPaymentId: gatewayResult.providerPaymentId,
             status: gatewayResult.status,
             gateway: selectedGateway,
             paymentMethod: parsed.data.paymentMethod,
@@ -231,14 +232,12 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
         return;
       }
 
-      // Gateway credentials not yet configured
       const providerPaymentId = `pending-${selectedGateway}-${paymentId.slice(0, 12)}`;
-      db.prepare(
+      await db.run(
         `INSERT INTO payments (
           id, user_id, product_id, amount_cents, currency, gateway, payment_method,
           provider_payment_id, status, notes, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
-      ).run(
         paymentId,
         userId,
         product.id,
@@ -252,7 +251,7 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
         now,
       );
 
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: userId,
         actorRole: 'member',
         action: 'checkout.initiated',
@@ -286,32 +285,68 @@ export function createCheckoutRouter(getDb: () => DatabaseSync): Router {
     }
   });
 
-  router.get('/status/:paymentId', (req, res) => {
-    if (!req.user) {
-      res.status(401).json({ error: 'Autenticação necessária para consultar o pagamento.' });
-      return;
+  router.get('/status/:paymentId', async (req, res, next) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: 'Autenticação necessária para consultar o pagamento.' });
+        return;
+      }
+
+      const db = getDb();
+      const loadStatusRow = () =>
+        db.get<Record<string, unknown>>(
+          `SELECT p.id, p.status, p.gateway, p.payment_method, p.provider_payment_id,
+                  p.amount_cents, p.paid_at, p.checkout_url, p.pix_copy_paste,
+                  p.pix_qr_code AS "pixQrCode", pr.name AS product_name,
+                  e.id AS enrollment_id, e.expires_at
+           FROM payments p
+           JOIN products pr ON pr.id = p.product_id
+           LEFT JOIN enrollments e ON e.payment_id = p.id AND e.status = 'active'
+           WHERE p.id = ? AND (p.user_id = ? OR ? = 'admin')
+           LIMIT 1`,
+          req.params.paymentId,
+          req.user!.id,
+          req.user!.role,
+        );
+
+      let row = await loadStatusRow();
+      if (!row) {
+        res.status(404).json({ error: 'Pagamento não encontrado.' });
+        return;
+      }
+
+      if (
+        row.status === 'pending' &&
+        row.gateway === 'mercadopago' &&
+        env.mercadoPagoAccessToken
+      ) {
+        const mpAdapter = getGatewayAdapter('mercadopago') as MercadoPagoAdapter;
+        const provId = String(row.provider_payment_id ?? '');
+        const mpDetails = /^\d+$/.test(provId)
+          ? await mpAdapter.fetchPaymentDetails(provId).catch(() => null)
+          : await mpAdapter.findLatestPaymentByExternalReference(String(row.id)).catch(() => null);
+
+        if (mpDetails && mpDetails.status !== 'pending') {
+          await applyPaymentStatusTransition({
+            db,
+            paymentId: String(row.id),
+            provider: 'mercadopago',
+            providerPaymentId: mpDetails.providerPaymentId,
+            eventId: `poll:${mpDetails.providerPaymentId}:${mpDetails.status}`,
+            eventType: 'mercadopago.poll_sync',
+            rawPayload: JSON.stringify(mpDetails),
+            targetStatus: mpDetails.status,
+            actorRole: 'poll:mercadopago',
+            ipAddress: req.ip,
+          });
+          row = await loadStatusRow();
+        }
+      }
+
+      res.json({ payment: row, accessUnlocked: Boolean(row?.enrollment_id) });
+    } catch (err) {
+      next(err);
     }
-
-    const db = getDb();
-    const row = db
-      .prepare(
-        `SELECT p.id, p.status, p.gateway, p.payment_method, p.amount_cents, p.paid_at,
-                p.checkout_url, p.pix_copy_paste, pr.name AS product_name,
-                e.id AS enrollment_id, e.expires_at
-         FROM payments p
-         JOIN products pr ON pr.id = p.product_id
-         LEFT JOIN enrollments e ON e.payment_id = p.id AND e.status = 'active'
-         WHERE p.id = ? AND (p.user_id = ? OR ? = 'admin')
-         LIMIT 1`,
-      )
-      .get(req.params.paymentId, req.user.id, req.user.role) as Record<string, unknown> | undefined;
-
-    if (!row) {
-      res.status(404).json({ error: 'Pagamento não encontrado.' });
-      return;
-    }
-
-    res.json({ payment: row, accessUnlocked: Boolean(row.enrollment_id) });
   });
 
   return router;

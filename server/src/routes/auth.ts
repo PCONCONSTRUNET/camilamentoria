@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../db/connection.js';
 import {
   clearSessionCookie,
   createRateLimiter,
@@ -36,7 +36,7 @@ const resetSchema = z.object({
   password: z.string().min(8, 'A nova senha deve ter no mínimo 8 caracteres.'),
 });
 
-export function createAuthRouter(getDb: () => DatabaseSync): Router {
+export function createAuthRouter(getDb: () => DbClient): Router {
   const router = Router();
   const authLimiter = createRateLimiter(20, 15 * 60_000);
 
@@ -68,23 +68,20 @@ export function createAuthRouter(getDb: () => DatabaseSync): Router {
 
       const db = getDb();
       const email = parsed.data.email.trim().toLowerCase();
-      const user = db
-        .prepare(
-          `SELECT id, role, full_name, email, phone, avatar_url, password_hash, status
-           FROM users WHERE email = ? LIMIT 1`,
-        )
-        .get(email) as
-        | {
-            id: string;
-            role: 'admin' | 'member';
-            full_name: string;
-            email: string;
-            phone: string | null;
-            avatar_url: string | null;
-            password_hash: string;
-            status: 'active' | 'pending' | 'suspended' | 'canceled';
-          }
-        | undefined;
+      const user = await db.get<{
+        id: string;
+        role: 'admin' | 'member';
+        full_name: string;
+        email: string;
+        phone: string | null;
+        avatar_url: string | null;
+        password_hash: string;
+        status: 'active' | 'pending' | 'suspended' | 'canceled';
+      }>(
+        `SELECT id, role, full_name, email, phone, avatar_url, password_hash, status
+         FROM users WHERE email = ? LIMIT 1`,
+        email,
+      );
 
       if (!user) {
         res.status(401).json({ error: 'E-mail ou senha incorretos.' });
@@ -125,17 +122,13 @@ export function createAuthRouter(getDb: () => DatabaseSync): Router {
       }
 
       const now = nowIso();
-      db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?').run(
-        now,
-        now,
-        user.id,
-      );
+      await db.run('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?', now, now, user.id);
 
-      const session = createSession(db, user.id, req);
+      const session = await createSession(db, user.id, req);
       setSessionCookie(res, session.rawToken, session.expiresAt);
 
       if (user.role === 'admin') {
-        recordAuditLog(db, {
+        await recordAuditLog(db, {
           actorId: user.id,
           actorRole: 'admin',
           action: 'admin.login',
@@ -162,16 +155,17 @@ export function createAuthRouter(getDb: () => DatabaseSync): Router {
     }
   });
 
-  router.post('/logout', requireAuth, (req, res) => {
-    const db = getDb();
-    if (req.user?.sessionId) {
-      db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?').run(
-        nowIso(),
-        req.user.sessionId,
-      );
+  router.post('/logout', requireAuth, async (req, res, next) => {
+    try {
+      const db = getDb();
+      if (req.user?.sessionId) {
+        await db.run('UPDATE sessions SET revoked_at = ? WHERE id = ?', nowIso(), req.user.sessionId);
+      }
+      clearSessionCookie(res);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
     }
-    clearSessionCookie(res);
-    res.json({ ok: true });
   });
 
   router.post('/forgot-password', authLimiter, async (req, res, next) => {
@@ -184,19 +178,23 @@ export function createAuthRouter(getDb: () => DatabaseSync): Router {
 
       const db = getDb();
       const email = parsed.data.email.trim().toLowerCase();
-      const user = db
-        .prepare('SELECT id, full_name, email, role FROM users WHERE email = ? LIMIT 1')
-        .get(email) as
-        | { id: string; full_name: string; email: string; role: 'admin' | 'member' }
-        | undefined;
+      const user = await db.get<{ id: string; full_name: string; email: string; role: 'admin' | 'member' }>(
+        'SELECT id, full_name, email, role FROM users WHERE email = ? LIMIT 1',
+        email,
+      );
 
       if (user) {
         const { raw, hash } = generateOpaqueToken(24);
         const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
-        db.prepare(
+        await db.run(
           `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at)
            VALUES (?, ?, ?, ?, ?)`,
-        ).run(newId(), user.id, hash, expiresAt, nowIso());
+          newId(),
+          user.id,
+          hash,
+          expiresAt,
+          nowIso(),
+        );
 
         const resetUrl = `${env.appUrl}/redefinir-senha?token=${encodeURIComponent(raw)}`;
         await sendEmail({
@@ -226,14 +224,16 @@ export function createAuthRouter(getDb: () => DatabaseSync): Router {
 
       const db = getDb();
       const tokenHash = sha256Hex(parsed.data.token);
-      const record = db
-        .prepare(
-          `SELECT id, user_id, expires_at, used_at
-           FROM password_reset_tokens WHERE token_hash = ? LIMIT 1`,
-        )
-        .get(tokenHash) as
-        | { id: string; user_id: string; expires_at: string; used_at: string | null }
-        | undefined;
+      const record = await db.get<{
+        id: string;
+        user_id: string;
+        expires_at: string;
+        used_at: string | null;
+      }>(
+        `SELECT id, user_id, expires_at, used_at
+         FROM password_reset_tokens WHERE token_hash = ? LIMIT 1`,
+        tokenHash,
+      );
 
       if (!record || record.used_at || new Date(record.expires_at).getTime() <= Date.now()) {
         res.status(400).json({ error: 'Link de recuperação inválido ou expirado.' });
@@ -243,13 +243,9 @@ export function createAuthRouter(getDb: () => DatabaseSync): Router {
       const newHash = await hashPassword(parsed.data.password);
       const now = nowIso();
 
-      db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
-        newHash,
-        now,
-        record.user_id,
-      );
-      db.prepare('UPDATE password_reset_tokens SET used_at = ? WHERE id = ?').run(now, record.id);
-      revokeUserSessions(db, record.user_id);
+      await db.run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', newHash, now, record.user_id);
+      await db.run('UPDATE password_reset_tokens SET used_at = ? WHERE id = ?', now, record.id);
+      await revokeUserSessions(db, record.user_id);
 
       res.json({ ok: true, message: 'Senha redefinida com sucesso. Faça seu login.' });
     } catch (err) {

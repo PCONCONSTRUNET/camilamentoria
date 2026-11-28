@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
 import { GoogleCalendarMeetProvider } from '../services/conference/GoogleCalendarMeetProvider.js';
 import { recordAuditLog } from '../services/audit.js';
 
-export function createGoogleCallbackRouter(getDb: () => DatabaseSync): Router {
+export function createGoogleCallbackRouter(getDb: () => DbClient): Router {
   const router = Router();
 
   router.get('/callback', async (req, res) => {
@@ -28,7 +28,7 @@ export function createGoogleCallbackRouter(getDb: () => DatabaseSync): Router {
       const provider = new GoogleCalendarMeetProvider(db);
       const { googleEmail } = await provider.exchangeCodeAndConnect(verifiedState.uid, code);
 
-      recordAuditLog(db, {
+      await recordAuditLog(db, {
         actorId: verifiedState.uid,
         actorRole: 'admin',
         action: 'integration.google.connected',

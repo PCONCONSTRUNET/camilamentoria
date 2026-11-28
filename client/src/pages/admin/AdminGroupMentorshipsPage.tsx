@@ -36,7 +36,7 @@ export function AdminGroupMentorshipsPage() {
   const [coverImageUrl, setCoverImageUrl] = useState('');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('19:00');
-  const [durationMinutes, setDurationMinutes] = useState(90);
+  const [durationMinutes, setDurationMinutes] = useState(120);
   const [status, setStatus] = useState<'draft' | 'published' | 'completed' | 'canceled'>('published');
   const [productIds, setProductIds] = useState<string[]>([]);
   const [memberIds, setMemberIds] = useState<string[]>([]);
@@ -66,7 +66,7 @@ export function AdminGroupMentorshipsPage() {
     setCoverImageUrl('');
     setDate('');
     setTime('19:00');
-    setDurationMinutes(90);
+    setDurationMinutes(120);
     setStatus('published');
     setProductIds([]);
     setMemberIds([]);
@@ -199,7 +199,15 @@ export function AdminGroupMentorshipsPage() {
             <Input label="Horário" type="time" value={time} onChange={(e) => setTime(e.target.value)} required />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Duração (min)" type="number" min={15} max={480} value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} required />
+            <Input
+              label="Duração (min — mín. 2h)"
+              type="number"
+              min={120}
+              max={480}
+              value={durationMinutes}
+              onChange={(e) => setDurationMinutes(Number(e.target.value))}
+              required
+            />
             <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
               <option value="draft">Rascunho</option>
               <option value="published">Publicada</option>

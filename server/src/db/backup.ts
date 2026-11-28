@@ -1,17 +1,49 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { backup, type DatabaseSync } from 'node:sqlite';
+import type { DbClient } from './connection.js';
 import { env } from '../config/env.js';
 
+const BACKUP_TABLES = [
+  'users',
+  'platform_settings',
+  'products',
+  'categories',
+  'modules',
+  'product_modules',
+  'lessons',
+  'payments',
+  'enrollments',
+  'user_content_overrides',
+  'lesson_progress',
+  'mentorships',
+  'group_mentorships',
+  'group_mentorship_products',
+  'group_mentorship_members',
+  'certificates',
+  'announcements',
+  'notifications',
+  'audit_logs',
+];
+
 export async function createDatabaseBackup(
-  db: DatabaseSync,
+  db: DbClient,
   backupsDir = env.backupsDir,
 ): Promise<{ filename: string; fullPath: string; sizeBytes: number; createdAt: string }> {
   fs.mkdirSync(backupsDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const filename = `camila-mentoria-backup-${stamp}.db`;
+  const filename = `camila-mentoria-backup-${stamp}.json`;
   const fullPath = path.join(backupsDir, filename);
-  await backup(db, fullPath);
+
+  const snapshot: Record<string, unknown[]> = {};
+  for (const table of BACKUP_TABLES) {
+    snapshot[table] = await db.all(`SELECT * FROM ${table}`);
+  }
+
+  fs.writeFileSync(
+    fullPath,
+    JSON.stringify({ exportedAt: new Date().toISOString(), driver: db.kind, tables: snapshot }, null, 2),
+    'utf8',
+  );
   const stats = fs.statSync(fullPath);
   return {
     filename,
@@ -29,7 +61,7 @@ export function listDatabaseBackups(backupsDir = env.backupsDir): Array<{
   if (!fs.existsSync(backupsDir)) return [];
   return fs
     .readdirSync(backupsDir)
-    .filter((f) => f.endsWith('.db'))
+    .filter((f) => f.endsWith('.json') || f.endsWith('.db'))
     .map((filename) => {
       const stat = fs.statSync(path.join(backupsDir, filename));
       return {

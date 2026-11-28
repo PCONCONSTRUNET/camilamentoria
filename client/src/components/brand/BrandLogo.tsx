@@ -1,5 +1,5 @@
 import React from 'react';
-import logoMentoriaElo from '../../assets/logo-mentoria-elo.png';
+import logoMentoriaElo from '../../assets/logo-mentoria-elo.webp';
 
 interface BrandLogoProps {
   variant?: 'transparent' | 'solid';
