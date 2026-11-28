@@ -51,7 +51,16 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       let sql = `
         SELECT u.id, u.full_name, u.email, u.phone, u.cpf, u.avatar_url, u.status, u.last_login_at, u.created_at,
                (SELECT COUNT(*) FROM enrollments e WHERE e.user_id = u.id AND e.status = 'active') AS active_products_count,
-               (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'scheduled') AS upcoming_mentorships_count
+               (SELECT COUNT(*) FROM mentorships m WHERE m.user_id = u.id AND m.status = 'scheduled') AS upcoming_mentorships_count,
+               (SELECT COUNT(*) FROM payments pay WHERE pay.user_id = u.id AND pay.status = 'pending') AS pending_payments_count,
+               (SELECT COUNT(*) FROM payments pay WHERE pay.user_id = u.id AND pay.status = 'approved') AS approved_payments_count,
+               (SELECT pay.id FROM payments pay WHERE pay.user_id = u.id ORDER BY pay.created_at DESC LIMIT 1) AS latest_payment_id,
+               (SELECT pay.status FROM payments pay WHERE pay.user_id = u.id ORDER BY pay.created_at DESC LIMIT 1) AS latest_payment_status,
+               (SELECT pay.payment_method FROM payments pay WHERE pay.user_id = u.id ORDER BY pay.created_at DESC LIMIT 1) AS latest_payment_method,
+               (SELECT pay.gateway FROM payments pay WHERE pay.user_id = u.id ORDER BY pay.created_at DESC LIMIT 1) AS latest_payment_gateway,
+               (SELECT pay.amount_cents FROM payments pay WHERE pay.user_id = u.id ORDER BY pay.created_at DESC LIMIT 1) AS latest_payment_amount_cents,
+               (SELECT pay.created_at FROM payments pay WHERE pay.user_id = u.id ORDER BY pay.created_at DESC LIMIT 1) AS latest_payment_created_at,
+               (SELECT pr.name FROM payments pay JOIN products pr ON pr.id = pay.product_id WHERE pay.user_id = u.id ORDER BY pay.created_at DESC LIMIT 1) AS latest_payment_product_name
         FROM users u
         WHERE u.role = 'member'
       `;
@@ -81,8 +90,30 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       }
 
       sql += ' ORDER BY u.created_at DESC';
-      const clients = await db.all(sql, ...params);
-      res.json({ clients });
+      const [clients, summaryRows] = await Promise.all([
+        db.all(sql, ...params),
+        db.all<{ status: string; count: number }>(
+          "SELECT status, COUNT(*) AS count FROM users WHERE role = 'member' GROUP BY status",
+        ),
+      ]);
+
+      const summary = {
+        total: 0,
+        active: 0,
+        pending: 0,
+        suspended: 0,
+        canceled: 0,
+      };
+      for (const row of summaryRows) {
+        const count = Number(row.count ?? 0);
+        summary.total += count;
+        if (row.status === 'active') summary.active = count;
+        else if (row.status === 'pending') summary.pending = count;
+        else if (row.status === 'suspended') summary.suspended = count;
+        else if (row.status === 'canceled') summary.canceled = count;
+      }
+
+      res.json({ clients, summary });
     } catch (err) {
       next(err);
     }
@@ -184,7 +215,7 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
     try {
       const db = getDb();
       const client = await db.get(
-        `SELECT id, role, full_name, email, phone, avatar_url, status, admin_notes,
+        `SELECT id, role, full_name, email, phone, cpf, avatar_url, status, admin_notes,
                 lgpd_consent_at, last_login_at, created_at, updated_at
          FROM users WHERE id = ? AND role = 'member' LIMIT 1`,
         req.params.id,

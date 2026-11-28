@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowLeft,
   Award,
   Calendar,
@@ -14,6 +15,7 @@ import {
   Plus,
   ShieldAlert,
   Trash2,
+  UserCheck,
   Video,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
@@ -22,6 +24,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
+import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -31,6 +34,7 @@ interface ClientDetailData {
     full_name: string;
     email: string;
     phone: string;
+    cpf?: string | null;
     status: 'active' | 'pending' | 'suspended' | 'canceled';
     admin_notes: string;
   };
@@ -47,6 +51,7 @@ interface ClientDetailData {
     product_name: string;
     amount_cents: number;
     gateway: string;
+    payment_method?: string;
     status: string;
     created_at: string;
   }>;
@@ -297,9 +302,38 @@ export function AdminClientDetailPage() {
     }
   }
 
+  async function handleApprovePendingPayment(paymentId: string) {
+    try {
+      await apiFetch(`/api/admin/finance/payments/${paymentId}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'approved' }),
+      });
+      showToast('Pagamento confirmado e acesso da cliente liberado!', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao confirmar pagamento.', 'error');
+    }
+  }
+
+  async function handleQuickActivateClient() {
+    if (!id) return;
+    try {
+      await apiFetch(`/api/admin/clients/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'active' }),
+      });
+      showToast('Cadastro ativado com sucesso!', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao ativar cliente.', 'error');
+    }
+  }
+
   if (loading || !data) {
     return <div className="h-52 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />;
   }
+
+  const pendingPayment = data.payments.find((p) => p.status === 'pending') ?? null;
 
   const completedSessions = data.mentorships.filter((m) => m.status === 'completed').length;
   const scheduledSessions = data.mentorships.filter((m) => m.status === 'scheduled').length;
@@ -359,11 +393,55 @@ export function AdminClientDetailPage() {
               </div>
               <p className="truncate text-xs text-[#665B69]">
                 {data.client.email}
+                {data.client.cpf ? ` • CPF ${formatCpfBrMask(data.client.cpf)}` : ''}
                 {data.client.phone ? ` • ${data.client.phone}` : ''}
               </p>
             </div>
           </div>
         </div>
+
+        {(data.client.status === 'pending' || pendingPayment) && (
+          <div className="flex flex-col gap-2.5 rounded-xl border border-[#F0DCAD] bg-[#FBF4E3] p-3 text-xs text-[#7A5106] sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B07408]" />
+              <div>
+                <p className="font-semibold text-[#613E03]">
+                  {pendingPayment
+                    ? `Pagamento pendente: ${pendingPayment.product_name} (${formatCurrencyBrl(pendingPayment.amount_cents)})`
+                    : 'Cadastro aguardando ativação'}
+                </p>
+                <p className="mt-0.5 text-[#7A5106]">
+                  {pendingPayment
+                    ? `Checkout iniciado via ${GATEWAY_LABELS[pendingPayment.gateway] ?? pendingPayment.gateway}, aguardando confirmação para liberar o acesso.`
+                    : 'Esta conta está como Pendente e ainda não possui confirmação de pagamento ou liberação manual.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              {pendingPayment ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void handleApprovePendingPayment(pendingPayment.id)}
+                  className="text-xs"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Confirmar pagamento e liberar
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void handleQuickActivateClient()}
+                  className="text-xs"
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  Ativar cadastro
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Compact Quick Actions Row */}
         <div className="flex flex-wrap items-center gap-2">
@@ -796,9 +874,22 @@ export function AdminClientDetailPage() {
                         <Badge tone={payStatus.tone}>{payStatus.label}</Badge>
                       </div>
                     </div>
-                    <span className="shrink-0 text-sm font-bold text-[#3E0049]">
-                      {formatCurrencyBrl(p.amount_cents)}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <span className="text-sm font-bold text-[#3E0049]">
+                        {formatCurrencyBrl(p.amount_cents)}
+                      </span>
+                      {p.status === 'pending' && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => void handleApprovePendingPayment(p.id)}
+                          className="text-xs"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Confirmar pagamento
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })}

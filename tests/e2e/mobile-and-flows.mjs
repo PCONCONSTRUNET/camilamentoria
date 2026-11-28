@@ -257,6 +257,16 @@ async function run() {
     await assertNoHorizontalOverflow(aPage, 'Admin Dashboard 390px');
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '04-mobile-admin-dashboard.png') });
 
+    // Verify upgraded /studio-elo-7k9m/clientes (status pills, "Ver status" sheet, mobile layout)
+    await aPage.goto(`${baseUrl}/studio-elo-7k9m/clientes`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('h1:has-text("Clientes")');
+    await aPage.waitForSelector('button:has-text("Todas")');
+    await aPage.waitForSelector('button:has-text("Pendentes")');
+    await aPage.getByRole('button', { name: /Ver status/i }).first().click();
+    await aPage.waitForSelector('text=Situação atual da conta');
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+    await assertNoHorizontalOverflow(aPage, 'Admin Clients 390px');
+
     // Schedule individual mentorship for Mariana on Desktop viewport too
     await aPage.setViewportSize({ width: 1280, height: 800 });
     await aPage.waitForSelector('aside >> text=Google Meet');

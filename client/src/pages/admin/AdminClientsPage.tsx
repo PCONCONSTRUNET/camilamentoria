@@ -1,13 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, Plus, Search, Users } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  CreditCard,
+  Eye,
+  Plus,
+  Search,
+  ShieldAlert,
+  UserCheck,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { apiFetch, ApiError, formatPhoneBrMask } from '../../lib/api';
+import { WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
+import {
+  apiFetch,
+  ApiError,
+  formatCurrencyBrl,
+  formatDateTimeSp,
+  formatPhoneBrMask,
+} from '../../lib/api';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import { useToast } from '../../context/ToastContext';
 
@@ -20,7 +40,24 @@ interface ClientRow {
   status: 'active' | 'pending' | 'suspended' | 'canceled';
   active_products_count: number;
   upcoming_mentorships_count: number;
+  pending_payments_count: number;
+  approved_payments_count: number;
+  latest_payment_id: string | null;
+  latest_payment_status: 'pending' | 'approved' | 'refused' | 'refunded' | 'canceled' | null;
+  latest_payment_method: 'pix' | 'credit_card' | 'manual' | null;
+  latest_payment_gateway: string | null;
+  latest_payment_amount_cents: number | null;
+  latest_payment_created_at: string | null;
+  latest_payment_product_name: string | null;
   created_at: string;
+}
+
+interface ClientSummary {
+  total: number;
+  active: number;
+  pending: number;
+  suspended: number;
+  canceled: number;
 }
 
 interface ProductOption {
@@ -28,21 +65,91 @@ interface ProductOption {
   name: string;
 }
 
-const STATUS_BADGE: Record<ClientRow['status'], { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
+const STATUS_BADGE: Record<
+  ClientRow['status'],
+  { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }
+> = {
   active: { label: 'Ativo', tone: 'success' },
   pending: { label: 'Pendente', tone: 'warning' },
   suspended: { label: 'Suspenso', tone: 'danger' },
   canceled: { label: 'Cancelado', tone: 'neutral' },
 };
 
+const PAYMENT_STATUS_LABELS: Record<
+  string,
+  { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }
+> = {
+  approved: { label: 'Aprovado', tone: 'success' },
+  pending: { label: 'Pendente', tone: 'warning' },
+  refused: { label: 'Recusado', tone: 'danger' },
+  refunded: { label: 'Reembolsado', tone: 'neutral' },
+  canceled: { label: 'Cancelado', tone: 'danger' },
+};
+
+const METHOD_LABELS: Record<string, string> = {
+  pix: 'Pix',
+  credit_card: 'Cartão de Crédito',
+  manual: 'Manual',
+};
+
+const GATEWAY_LABELS: Record<string, string> = {
+  mercadopago: 'Mercado Pago',
+  efi: 'Efí Bank',
+  stripe: 'Stripe',
+  manual: 'Registro Manual',
+};
+
+function getClientStatusReason(c: ClientRow): string {
+  if (c.status === 'pending') {
+    if (c.latest_payment_status === 'pending' && c.latest_payment_product_name) {
+      const method = c.latest_payment_method
+        ? METHOD_LABELS[c.latest_payment_method] ?? c.latest_payment_method
+        : 'pagamento';
+      const value =
+        typeof c.latest_payment_amount_cents === 'number'
+          ? ` (${formatCurrencyBrl(c.latest_payment_amount_cents)})`
+          : '';
+      return `Iniciou checkout de "${c.latest_payment_product_name}"${value} via ${method}, mas o pagamento ainda não foi confirmado.`;
+    }
+    if (c.latest_payment_status === 'refused' || c.latest_payment_status === 'canceled') {
+      return `Última tentativa de pagamento (${c.latest_payment_product_name ?? 'produto'}) foi ${
+        c.latest_payment_status === 'refused' ? 'recusada' : 'cancelada'
+      }. O acesso segue pendente.`;
+    }
+    return 'Cadastro aguardando confirmação ou liberação de um produto para acessar a área de membros.';
+  }
+  if (c.status === 'active') {
+    if (c.active_products_count > 0) {
+      return `Acesso ativo com ${c.active_products_count} produto(s) liberado(s).`;
+    }
+    return 'Cadastro ativo, mas sem produto ativo vinculado no momento.';
+  }
+  if (c.status === 'suspended') {
+    return 'Acesso bloqueado temporariamente pela administração. A cliente não consegue entrar no app.';
+  }
+  return 'Conta encerrada / cancelada.';
+}
+
 export function AdminClientsPage() {
   const { showToast } = useToast();
   const [clients, setClients] = useState<ClientRow[]>([]);
+  const [summary, setSummary] = useState<ClientSummary>({
+    total: 0,
+    active: 0,
+    pending: 0,
+    suspended: 0,
+    canceled: 0,
+  });
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
+  // Quick Status Inspection BottomSheet
+  const [inspectClient, setInspectClient] = useState<ClientRow | null>(null);
+
+  // Create Modal
   const [createOpen, setCreateOpen] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -51,14 +158,22 @@ export function AdminClientsPage() {
   const [initialProductId, setInitialProductId] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  async function loadClients(q = search, st = statusFilter) {
+  async function loadClients(q = search, st = statusFilter): Promise<ClientRow[]> {
     setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (q) qs.set('search', q);
       if (st) qs.set('status', st);
-      const res = await apiFetch<{ clients: ClientRow[] }>(`/api/admin/clients?${qs.toString()}`);
+      const res = await apiFetch<{ clients: ClientRow[]; summary?: ClientSummary }>(
+        `/api/admin/clients?${qs.toString()}`
+      );
       setClients(res.clients);
+      if (res.summary) setSummary(res.summary);
+      if (inspectClient) {
+        const refreshed = res.clients.find((item) => item.id === inspectClient.id) ?? null;
+        setInspectClient(refreshed);
+      }
+      return res.clients;
     } finally {
       setLoading(false);
     }
@@ -70,6 +185,68 @@ export function AdminClientsPage() {
       .then((res) => setProducts(res.products))
       .catch(() => {});
   }, []);
+
+  async function handleConfirmPayment(client: ClientRow) {
+    if (!client.latest_payment_id) return;
+    setActionBusyId(client.id);
+    try {
+      await apiFetch(`/api/admin/finance/payments/${client.latest_payment_id}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'approved' }),
+      });
+      showToast(`Pagamento de ${client.full_name} confirmado e acesso liberado!`, 'success');
+      await loadClients();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao confirmar pagamento.', 'error');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleChangePaymentStatus(
+    client: ClientRow,
+    targetStatus: 'approved' | 'canceled'
+  ) {
+    if (!client.latest_payment_id) return;
+    setActionBusyId(client.id);
+    try {
+      await apiFetch(`/api/admin/finance/payments/${client.latest_payment_id}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: targetStatus }),
+      });
+      showToast(
+        targetStatus === 'approved'
+          ? `Pagamento confirmado e acesso de ${client.full_name} liberado!`
+          : 'Cobrança cancelada.',
+        targetStatus === 'approved' ? 'success' : 'info'
+      );
+      await loadClients();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao atualizar cobrança.', 'error');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
+
+  async function handleChangeClientStatus(
+    client: ClientRow,
+    targetStatus: ClientRow['status']
+  ) {
+    setActionBusyId(client.id);
+    try {
+      await apiFetch(`/api/admin/clients/${client.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: targetStatus }),
+      });
+      const label = STATUS_BADGE[targetStatus].label;
+      showToast(`Status de ${client.full_name} atualizado para ${label}.`, 'success');
+      await loadClients();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao atualizar status.', 'error');
+    } finally {
+      setActionBusyId(null);
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -101,19 +278,65 @@ export function AdminClientsPage() {
     }
   }
 
+  function applyStatusPill(nextStatus: string) {
+    setStatusFilter(nextStatus);
+    void loadClients(search, nextStatus);
+  }
+
   return (
     <div className="space-y-5 animate-fade-slide">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-semibold text-[#3E0049]">Clientes</h1>
           <p className="text-sm text-[#665B69]">
-            Gerencie acessos, produtos liberados, pagamentos e agendamentos.
+            Gerencie acessos, verifique pendências de pagamento, confirme ativações e abra fichas.
           </p>
         </div>
         <Button onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4" />
           Nova cliente
         </Button>
+      </div>
+
+      {/* Summary Quick Filter Pills */}
+      <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+        {[
+          { value: '', label: 'Todas', count: summary.total, accent: 'default' as const },
+          { value: 'active', label: 'Ativos', count: summary.active, accent: 'success' as const },
+          { value: 'pending', label: 'Pendentes', count: summary.pending, accent: 'warning' as const },
+          { value: 'suspended', label: 'Suspensos', count: summary.suspended, accent: 'danger' as const },
+        ].map((pill) => {
+          const active = statusFilter === pill.value;
+          return (
+            <button
+              key={pill.value || 'all'}
+              type="button"
+              onClick={() => applyStatusPill(pill.value)}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                active
+                  ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
+                  : 'border-[#E2D6E6] bg-white text-[#433946] hover:border-[#3E0049]/40'
+              }`}
+            >
+              <span>{pill.label}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
+                  active
+                    ? 'bg-white/20 text-white'
+                    : pill.accent === 'warning' && pill.count > 0
+                      ? 'bg-[#FBF4E3] text-[#9A6306]'
+                      : pill.accent === 'success'
+                        ? 'bg-[#EAF6EF] text-[#1C6445]'
+                        : pill.accent === 'danger' && pill.count > 0
+                          ? 'bg-[#FDF0F2] text-[#942435]'
+                          : 'bg-[#F4ECF6] text-[#3E0049]'
+                }`}
+              >
+                {pill.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Filters */}
@@ -151,7 +374,7 @@ export function AdminClientsPage() {
       </Card>
 
       {loading ? (
-        <div className="h-40 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />
+        <div className="h-40 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
       ) : clients.length === 0 ? (
         <EmptyState
           icon={<Users className="h-6 w-6" />}
@@ -159,39 +382,293 @@ export function AdminClientsPage() {
           description="Ajuste a busca ou cadastre uma nova cliente manualmente."
         />
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {clients.map((c) => {
             const st = STATUS_BADGE[c.status];
+            const isBusy = actionBusyId === c.id;
+            const hasPendingPayment =
+              c.latest_payment_status === 'pending' && Boolean(c.latest_payment_id);
+            const digits = (c.phone || '').replace(/\D/g, '');
+            const waPhone = digits ? (digits.startsWith('55') ? digits : `55${digits}`) : '';
+
             return (
-              <Link key={c.id} to={`/studio-elo-7k9m/clientes/${c.id}`} className="block">
-                <Card
-                  padding="sm"
-                  className="flex items-center justify-between gap-3 transition hover:border-[#3E0049] hover:shadow-[0_6px_20px_rgba(41,0,49,0.1)]"
-                >
-                  <div className="min-w-0">
+              <Card
+                key={c.id}
+                padding="sm"
+                className={`space-y-3 transition hover:border-[#CBB9CE] sm:p-4 ${
+                  c.status === 'pending' ? 'border-[#EED8A6] bg-[#FFFDF8]' : ''
+                }`}
+              >
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  {/* Left: Client Identity + Why Status */}
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-semibold text-[#1F1722]">
+                      <Link
+                        to={`/studio-elo-7k9m/clientes/${c.id}`}
+                        className="truncate text-base font-semibold text-[#1F1722] hover:text-[#3E0049] hover:underline"
+                      >
                         {c.full_name}
-                      </p>
+                      </Link>
                       <Badge tone={st.tone}>{st.label}</Badge>
+                      {hasPendingPayment && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#F0DCAD] bg-[#FBF4E3] px-2.5 py-0.5 text-[11px] font-semibold text-[#9A6306]">
+                          <Clock className="h-3 w-3" />
+                          Aguardando pagamento
+                        </span>
+                      )}
                     </div>
+
                     <p className="truncate text-xs text-[#665B69]">
                       {c.email}
                       {c.cpf ? ` • CPF ${formatCpfBrMask(c.cpf)}` : ''}
                       {c.phone ? ` • ${formatPhoneBrMask(c.phone)}` : ''}
                     </p>
-                    <p className="mt-1 text-[11px] text-[#746978]">
-                      {c.active_products_count} produto(s) ativo(s) •{' '}
-                      {c.upcoming_mentorships_count} mentoria(s) agendada(s)
-                    </p>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#746978]">
+                      <span>{c.active_products_count} produto(s) ativo(s)</span>
+                      <span>•</span>
+                      <span>{c.upcoming_mentorships_count} mentoria(s) agendada(s)</span>
+                      <span>•</span>
+                      <span>Cadastro em {formatDateTimeSp(c.created_at).date}</span>
+                    </div>
+
+                    {/* Clear Reason Callout for Pending / Inactive or Latest Payment */}
+                    {(c.status === 'pending' || hasPendingPayment) && (
+                      <div className="mt-1.5 flex items-start gap-2 rounded-xl border border-[#F0DCAD] bg-[#FBF4E3]/80 px-3 py-2 text-xs text-[#7A5106]">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B07408]" />
+                        <span>{getClientStatusReason(c)}</span>
+                      </div>
+                    )}
                   </div>
-                  <ChevronRight className="h-5 w-5 shrink-0 text-[#9A909D]" />
-                </Card>
-              </Link>
+
+                  {/* Right: Action Buttons */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[#EFEAE4] pt-2.5 lg:shrink-0 lg:border-t-0 lg:pt-0">
+                    {hasPendingPayment ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={isBusy}
+                        onClick={() => void handleConfirmPayment(c)}
+                        className="text-xs"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Confirmar pagamento
+                      </Button>
+                    ) : c.status === 'pending' ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={isBusy}
+                        onClick={() => void handleChangeClientStatus(c, 'active')}
+                        className="text-xs"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        Ativar cliente
+                      </Button>
+                    ) : null}
+
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setInspectClient(c)}
+                      className="text-xs"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Ver status
+                    </Button>
+
+                    {waPhone && (
+                      <a
+                        href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
+                          c.status === 'pending'
+                            ? `Olá ${c.full_name.split(' ')[0]}! Vi seu cadastro na Mentoria ELO e quero confirmar se você precisa de ajuda para concluir seu acesso.`
+                            : `Olá ${c.full_name.split(' ')[0]}! Tudo bem?`
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Button size="sm" variant="outline" className="text-xs">
+                          <WhatsAppIcon size={14} />
+                          WhatsApp
+                        </Button>
+                      </a>
+                    )}
+
+                    <Link to={`/studio-elo-7k9m/clientes/${c.id}`}>
+                      <Button size="sm" variant="outline" className="text-xs">
+                        Ficha completa
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              </Card>
             );
           })}
         </div>
       )}
+
+      {/* Status & Payment Quick Inspection Sheet */}
+      <BottomSheet
+        open={Boolean(inspectClient)}
+        onClose={() => setInspectClient(null)}
+        title={inspectClient ? inspectClient.full_name : 'Status da Cliente'}
+        subtitle={inspectClient ? inspectClient.email : undefined}
+      >
+        {inspectClient && (
+          <div className="space-y-4">
+            {/* Status + Reason */}
+            <div className="rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#665B69]">
+                  Situação atual da conta
+                </span>
+                <Badge tone={STATUS_BADGE[inspectClient.status].tone}>
+                  {STATUS_BADGE[inspectClient.status].label}
+                </Badge>
+              </div>
+              <p className="text-sm leading-relaxed text-[#2C2230]">
+                {getClientStatusReason(inspectClient)}
+              </p>
+              <div className="flex flex-wrap gap-3 pt-1 text-xs text-[#665B69]">
+                <span>
+                  Produtos ativos: <strong className="text-[#1F1722]">{inspectClient.active_products_count}</strong>
+                </span>
+                <span>•</span>
+                <span>
+                  Mentorias agendadas:{' '}
+                  <strong className="text-[#1F1722]">{inspectClient.upcoming_mentorships_count}</strong>
+                </span>
+              </div>
+            </div>
+
+            {/* Latest Payment Summary */}
+            <div className="rounded-2xl border border-[#E8E1D9] bg-white p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#3E0049]">
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Último Pagamento / Checkout
+                </span>
+                {inspectClient.latest_payment_status && (
+                  <Badge
+                    tone={
+                      PAYMENT_STATUS_LABELS[inspectClient.latest_payment_status]?.tone ?? 'neutral'
+                    }
+                  >
+                    {PAYMENT_STATUS_LABELS[inspectClient.latest_payment_status]?.label ??
+                      inspectClient.latest_payment_status}
+                  </Badge>
+                )}
+              </div>
+
+              {inspectClient.latest_payment_id ? (
+                <div className="space-y-1 text-xs text-[#564D58]">
+                  <p className="text-sm font-semibold text-[#1F1722]">
+                    {inspectClient.latest_payment_product_name ?? 'Produto'} —{' '}
+                    {formatCurrencyBrl(inspectClient.latest_payment_amount_cents ?? 0)}
+                  </p>
+                  <p>
+                    Método:{' '}
+                    <strong>
+                      {METHOD_LABELS[inspectClient.latest_payment_method ?? ''] ??
+                        inspectClient.latest_payment_method}
+                    </strong>{' '}
+                    • Gateway:{' '}
+                    <strong>
+                      {GATEWAY_LABELS[inspectClient.latest_payment_gateway ?? ''] ??
+                        inspectClient.latest_payment_gateway}
+                    </strong>
+                  </p>
+                  {inspectClient.latest_payment_created_at && (
+                    <p>
+                      Registrado em {formatDateTimeSp(inspectClient.latest_payment_created_at).full}
+                    </p>
+                  )}
+
+                  {inspectClient.latest_payment_status === 'pending' && (
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={actionBusyId === inspectClient.id}
+                        onClick={() => void handleChangePaymentStatus(inspectClient, 'approved')}
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        Confirmar pagamento e liberar acesso
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={actionBusyId === inspectClient.id}
+                        onClick={() => void handleChangePaymentStatus(inspectClient, 'canceled')}
+                      >
+                        <XCircle className="h-4 w-4" />
+                        Cancelar cobrança
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-[#665B69]">
+                  Nenhum checkout ou pagamento registrado para esta cliente ainda.
+                </p>
+              )}
+            </div>
+
+            {/* Direct Account Status Controls */}
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#665B69]">
+                Alterar status do cadastro manualmente
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {inspectClient.status !== 'active' && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={actionBusyId === inspectClient.id}
+                    onClick={() => void handleChangeClientStatus(inspectClient, 'active')}
+                  >
+                    <UserCheck className="h-4 w-4" />
+                    Ativar conta
+                  </Button>
+                )}
+                {inspectClient.status !== 'pending' && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={actionBusyId === inspectClient.id}
+                    onClick={() => void handleChangeClientStatus(inspectClient, 'pending')}
+                  >
+                    <Clock className="h-4 w-4" />
+                    Marcar pendente
+                  </Button>
+                )}
+                {inspectClient.status !== 'suspended' && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={actionBusyId === inspectClient.id}
+                    onClick={() => void handleChangeClientStatus(inspectClient, 'suspended')}
+                    className="border-[#EBC3CA] text-[#942435] hover:bg-[#FDF0F2]"
+                  >
+                    <ShieldAlert className="h-4 w-4" />
+                    Suspender acesso
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-[#EFEAE4] pt-3">
+              <Link to={`/studio-elo-7k9m/clientes/${inspectClient.id}`} className="w-full sm:w-auto">
+                <Button fullWidth variant="primary">
+                  Abrir ficha completa da cliente
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </Link>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
 
       <BottomSheet
         open={createOpen}
