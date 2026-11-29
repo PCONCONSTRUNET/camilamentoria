@@ -3,10 +3,13 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  CreditCard,
   Eye,
   EyeOff,
   HelpCircle,
   KeyRound,
+  Percent,
+  Save,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -15,9 +18,17 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { Input } from '../../components/ui/Input';
+import { Input, Select } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
-import { apiFetch, ApiError } from '../../lib/api';
+import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
+import {
+  calculateCardInstallmentTable,
+  DEFAULT_CARD_FEE_CONFIG,
+  DEFAULT_CARD_FEE_RATES,
+  formatPercentBr,
+  type CardFeeConfig,
+} from '../../lib/cardFees';
+import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 
 interface GatewayFieldStatus {
@@ -37,6 +48,7 @@ interface GatewayItem {
 
 export function AdminGatewaysPage() {
   const { showToast } = useToast();
+  const { refreshConfig } = useConfig();
   const [loading, setLoading] = useState(true);
   const [activeGateway, setActiveGateway] = useState<'none' | 'mercadopago' | 'efi' | 'stripe'>(
     'mercadopago',
@@ -45,6 +57,16 @@ export function AdminGatewaysPage() {
     'https://camilamentoria.vercel.app/api/webhooks/mercadopago',
   );
   const [mpGateway, setMpGateway] = useState<GatewayItem | null>(null);
+
+  // Card fee pass-through settings
+  const [cardFeeEnabled, setCardFeeEnabled] = useState(true);
+  const [cardMaxInstallments, setCardMaxInstallments] = useState(6);
+  const [cardFeeRates, setCardFeeRates] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      Object.entries(DEFAULT_CARD_FEE_CONFIG.ratesByInstallment).map(([k, v]) => [k, String(v)]),
+    ),
+  );
+  const [savingCardFees, setSavingCardFees] = useState(false);
 
   // Modal state for Mercado Pago config
   const [configOpen, setConfigOpen] = useState(false);
@@ -65,12 +87,24 @@ export function AdminGatewaysPage() {
       const res = await apiFetch<{
         activeGateway: 'none' | 'mercadopago' | 'efi' | 'stripe';
         productionWebhookUrl?: string;
+        cardFees?: CardFeeConfig;
         gateways: GatewayItem[];
       }>('/api/admin/gateways');
 
       setActiveGateway(res.activeGateway);
       if (res.productionWebhookUrl) {
         setProductionWebhookUrl(res.productionWebhookUrl);
+      }
+      if (res.cardFees) {
+        setCardFeeEnabled(res.cardFees.passThroughEnabled);
+        setCardMaxInstallments(res.cardFees.maxInstallments);
+        const mapped: Record<string, string> = {};
+        for (let i = 1; i <= 12; i += 1) {
+          const key = String(i);
+          const v = res.cardFees.ratesByInstallment[key] ?? DEFAULT_CARD_FEE_RATES[key] ?? 4.98;
+          mapped[key] = String(v);
+        }
+        setCardFeeRates(mapped);
       }
 
       const mp = res.gateways.find((g) => g.name === 'mercadopago') ?? null;
@@ -168,6 +202,56 @@ export function AdminGatewaysPage() {
     setCopiedWebhook(true);
     showToast('URL do Webhook copiada!', 'success');
     setTimeout(() => setCopiedWebhook(false), 2500);
+  }
+
+  function buildDraftCardFeeConfig(): CardFeeConfig {
+    const ratesByInstallment: Record<string, number> = {};
+    for (let i = 1; i <= cardMaxInstallments; i += 1) {
+      const key = String(i);
+      const raw = String(cardFeeRates[key] ?? DEFAULT_CARD_FEE_RATES[key] ?? '4.98').replace(',', '.');
+      const num = Number(raw);
+      ratesByInstallment[key] =
+        Number.isFinite(num) && num >= 0 && num < 50 ? Math.round(num * 100) / 100 : 0;
+    }
+    return {
+      passThroughEnabled: cardFeeEnabled,
+      maxInstallments: cardMaxInstallments,
+      ratesByInstallment,
+    };
+  }
+
+  function applyCardFeePreset(preset: 'mp_instant_full' | 'mp_base_only') {
+    setCardFeeEnabled(true);
+    setCardMaxInstallments(6);
+    const next: Record<string, string> = {};
+    for (let i = 1; i <= 12; i += 1) {
+      const key = String(i);
+      next[key] =
+        preset === 'mp_base_only' ? '4.98' : String(DEFAULT_CARD_FEE_RATES[key] ?? 15.12);
+    }
+    setCardFeeRates(next);
+  }
+
+  async function saveCardFees(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingCardFees(true);
+    try {
+      const draft = buildDraftCardFeeConfig();
+      await apiFetch('/api/admin/gateways/card-fees', {
+        method: 'PUT',
+        body: JSON.stringify(draft),
+      });
+      await refreshConfig();
+      showToast('Tabela de taxas e parcelamento no cartão salva!', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Erro ao salvar taxas do cartão.',
+        'error',
+      );
+    } finally {
+      setSavingCardFees(false);
+    }
   }
 
   if (loading) {
@@ -346,6 +430,170 @@ export function AdminGatewaysPage() {
             </div>
           </div>
         </div>
+      </Card>
+
+      {/* Card Installments & Fee Pass-Through Configuration */}
+      <Card className="overflow-hidden border-[#DFD2E3] p-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEAE4] bg-gradient-to-r from-[#FAF6FB] via-[#FCF9FD] to-white px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#3E0049] text-white shadow-sm">
+              <CreditCard className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                  Parcelamento & Repasse de Taxas (Cartão)
+                </h2>
+                <Badge tone={cardFeeEnabled ? 'success' : 'neutral'}>
+                  {cardFeeEnabled
+                    ? `Repasse ativo • até ${cardMaxInstallments}x`
+                    : `Sem repasse • até ${cardMaxInstallments}x`}
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-xs text-[#594E5C]">
+                Calcula automaticamente o valor das parcelas e o total com juros/taxas no checkout.
+                No <strong>Pix</strong> não há acréscimo.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={saveCardFees} className="space-y-4 p-5">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] px-4 py-3 text-xs font-semibold text-[#3E0049]">
+              <div>
+                <p className="text-sm font-bold text-[#3E0049]">Repassar taxas do cartão ao cliente</p>
+                <p className="mt-0.5 text-[11px] font-normal text-[#594E5C]">
+                  Aplica gross-up: <code>Total = Plano ÷ (1 - taxa)</code> para você receber o valor
+                  cheio do plano.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={cardFeeEnabled}
+                onChange={(e) => setCardFeeEnabled(e.target.checked)}
+                className="h-5 w-5 shrink-0 accent-[#3E0049]"
+              />
+            </label>
+
+            <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] px-4 py-3">
+              <Select
+                label="Máximo de parcelas no cartão"
+                value={String(cardMaxInstallments)}
+                onChange={(e) => setCardMaxInstallments(Number(e.target.value))}
+              >
+                {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                  <option key={n} value={n}>
+                    Até {n}x {n === 6 ? '(Recomendado)' : ''}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#594E5C]">
+              Modelos rápidos:
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => applyCardFeePreset('mp_instant_full')}
+            >
+              <Percent className="h-3.5 w-3.5" />
+              MP Na Hora — Tabela 1x a 6x (4,98% a 15,12%)
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => applyCardFeePreset('mp_base_only')}
+            >
+              Somente taxa base 4,98% (MP Parcelado Comprador)
+            </Button>
+          </div>
+
+          {/* Editable rates table + live simulation on R$ 1.000,00 */}
+          <div className="overflow-x-auto rounded-2xl border border-[#E6DFD6]">
+            <table className="w-full min-w-[520px] text-left text-xs">
+              <thead className="border-b border-[#E6DFD6] bg-[#FAF8F5] text-[11px] uppercase tracking-wide text-[#594E5C]">
+                <tr>
+                  <th className="px-3.5 py-2.5">Parcelas</th>
+                  <th className="px-3.5 py-2.5">Taxa MP (%)</th>
+                  <th className="px-3.5 py-2.5">Simulação (Plano R$ 1.000,00)</th>
+                  <th className="px-3.5 py-2.5 text-right">Total ao cliente</th>
+                  <th className="px-3.5 py-2.5 text-right">Líquido p/ você</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFEAE4] bg-white">
+                {calculateCardInstallmentTable(100_000, buildDraftCardFeeConfig()).map((sim) => {
+                  const key = String(sim.installments);
+                  return (
+                    <tr key={sim.installments}>
+                      <td className="px-3.5 py-2.5 font-bold text-[#3E0049]">
+                        {sim.installments}x {sim.installments === 1 ? '(à vista)' : ''}
+                      </td>
+                      <td className="px-3.5 py-2">
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="49.99"
+                            disabled={!cardFeeEnabled}
+                            value={cardFeeRates[key] ?? String(DEFAULT_CARD_FEE_RATES[key] ?? 4.98)}
+                            onChange={(e) =>
+                              setCardFeeRates((prev) => ({ ...prev, [key]: e.target.value }))
+                            }
+                            className="w-20 rounded-lg border border-[#D8CCDC] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1F1722] outline-none focus:border-[#3E0049] disabled:bg-[#F5F2EE] disabled:text-[#8B828E]"
+                          />
+                          <span className="text-[#594E5C]">%</span>
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-[#433946]">
+                        <strong>
+                          {sim.installments}x de {formatCurrencyBrl(sim.installmentAmountCents)}
+                        </strong>
+                        {sim.passThroughApplied && (
+                          <span className="ml-1.5 text-[11px] text-[#945D06]">
+                            (+{formatCurrencyBrl(sim.feeCents)} • {formatPercentBr(sim.feeRatePercent)})
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-bold text-[#3E0049]">
+                        {formatCurrencyBrl(sim.totalAmountCents)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-semibold text-[#1C6445]">
+                        {formatCurrencyBrl(sim.estimatedNetCents)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex items-start gap-2 rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] p-3 text-xs leading-relaxed text-[#6B4B06]">
+            <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C98C0E]" />
+            <div>
+              <strong>Alinhamento com o painel do Mercado Pago:</strong> ao usar a tabela completa
+              de 1x a 6x (onde nossa plataforma já soma os juros no valor cobrado), mantenha a opção{' '}
+              <strong>"Parcelamento sem acréscimos até 6x"</strong> ativada em{' '}
+              <em>Mercado Pago → Seu negócio → Custos</em> para que o Mercado Pago não adicione uma
+              segunda camada de juros sobre a fatura do cliente. Se preferir deixar os juros de 2x–6x
+              por conta do próprio Mercado Pago, clique em{' '}
+              <em>"Somente taxa base 4,98%"</em> acima.
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <Button type="submit" loading={savingCardFees}>
+              <Save className="h-4 w-4" />
+              Salvar taxas e parcelamento
+            </Button>
+          </div>
+        </form>
       </Card>
 
       {/* Elevated Configuration Modal */}

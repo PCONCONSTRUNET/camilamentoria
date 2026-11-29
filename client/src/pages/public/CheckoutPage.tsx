@@ -38,6 +38,12 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
+import {
+  calculateCardInstallmentOption,
+  calculateCardInstallmentTable,
+  DEFAULT_CARD_FEE_CONFIG,
+  formatPercentBr,
+} from '../../lib/cardFees';
 import seloGarantia from '../../assets/selo-garantia.webp';
 
 interface PublicProduct {
@@ -79,8 +85,10 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
   const [lgpdConsent, setLgpdConsent] = useState(false);
   const [useCustomCustomerForm, setUseCustomCustomerForm] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'pix' | 'credit_card'>('pix');
+  const [cardInstallments, setCardInstallments] = useState(1);
   const [selectedGateway, setSelectedGateway] = useState<string>('');
 
+  const cardFeeConfig = config?.cardFees ?? DEFAULT_CARD_FEE_CONFIG;
   const isMemberSession = Boolean(user && user.role === 'member');
   const shouldCollectCustomerData = !isMemberSession || useCustomCustomerForm;
 
@@ -107,6 +115,11 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
     gateway: string;
     paymentMethod: string;
     amountCents: number;
+    baseAmountCents?: number;
+    installments?: number;
+    installmentAmountCents?: number;
+    cardFeeCents?: number;
+    cardFeeRatePercent?: number;
     checkoutUrl: string | null;
     pixCopyPaste: string | null;
     pixQrCode?: string | null;
@@ -160,6 +173,12 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
   }, [config, selectedGateway]);
 
   useEffect(() => {
+    if (cardInstallments > cardFeeConfig.maxInstallments) {
+      setCardInstallments(cardFeeConfig.maxInstallments);
+    }
+  }, [cardFeeConfig.maxInstallments, cardInstallments]);
+
+  useEffect(() => {
     const retPaymentId = searchParams.get('paymentId');
     if (!retPaymentId || !user) return;
     apiFetch<{
@@ -169,6 +188,10 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
         gateway: string;
         payment_method: string;
         amount_cents: number;
+        base_amount_cents?: number | null;
+        installments?: number;
+        card_fee_cents?: number;
+        card_fee_rate_percent?: number;
         checkout_url?: string | null;
         pix_copy_paste?: string | null;
         pixQrCode?: string | null;
@@ -176,12 +199,18 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
       accessUnlocked: boolean;
     }>(`/api/checkout/status/${retPaymentId}`)
       .then((res) => {
+        const inst = Math.max(1, Number(res.payment.installments ?? 1));
         setPaymentOrder({
           id: res.payment.id,
           status: res.payment.status,
           gateway: res.payment.gateway,
           paymentMethod: res.payment.payment_method,
           amountCents: res.payment.amount_cents,
+          baseAmountCents: res.payment.base_amount_cents ?? res.payment.amount_cents,
+          installments: inst,
+          installmentAmountCents: Math.round(res.payment.amount_cents / inst),
+          cardFeeCents: Number(res.payment.card_fee_cents ?? 0),
+          cardFeeRatePercent: Number(res.payment.card_fee_rate_percent ?? 0),
           checkoutUrl: res.payment.checkout_url ?? null,
           pixCopyPaste: res.payment.pix_copy_paste ?? null,
           pixQrCode: res.payment.pixQrCode ?? null,
@@ -233,6 +262,17 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
     null;
   const isDirectLinkMode = Boolean(activeSlug && directProduct && selectedProduct?.id === directProduct.id);
   const configuredGateways = (config?.availableGateways ?? []).filter((g) => g.configured);
+  const subtotalCents = selectedProduct
+    ? appliedCoupon
+      ? appliedCoupon.finalAmountCents
+      : selectedProduct.price_cents
+    : 0;
+  const cardInstallmentOptions = calculateCardInstallmentTable(subtotalCents, cardFeeConfig);
+  const selectedCardQuote = calculateCardInstallmentOption(
+    subtotalCents,
+    cardInstallments,
+    cardFeeConfig,
+  );
 
   async function validateCouponCode(rawCode: string, productIdTarget: string, silent = false) {
     const clean = rawCode.trim().toUpperCase();
@@ -324,6 +364,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
       const payload: Record<string, unknown> = {
         productId: selectedProduct.id,
         paymentMethod,
+        installments: paymentMethod === 'credit_card' ? selectedCardQuote.installments : 1,
       };
       if (selectedGateway) {
         payload.gateway = selectedGateway;
@@ -348,6 +389,11 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
           gateway: string;
           paymentMethod: string;
           amountCents: number;
+          baseAmountCents?: number;
+          installments?: number;
+          installmentAmountCents?: number;
+          cardFeeCents?: number;
+          cardFeeRatePercent?: number;
           checkoutUrl: string | null;
           pixCopyPaste: string | null;
           pixQrCode?: string | null;
@@ -509,12 +555,54 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <Badge tone="warning">Aguardando confirmação</Badge>
-                  <span className="text-sm font-semibold text-[#3E0049]">
-                    {formatCurrencyBrl(paymentOrder.amountCents)}
-                  </span>
+                  <div className="text-right">
+                    <span className="text-sm font-bold text-[#3E0049]">
+                      {formatCurrencyBrl(paymentOrder.amountCents)}
+                    </span>
+                    {paymentOrder.paymentMethod === 'credit_card' &&
+                      (paymentOrder.installments ?? 1) > 1 && (
+                        <p className="text-[11px] font-medium text-[#594E5C]">
+                          {paymentOrder.installments}x de{' '}
+                          {formatCurrencyBrl(
+                            paymentOrder.installmentAmountCents ??
+                              Math.round(paymentOrder.amountCents / (paymentOrder.installments ?? 1)),
+                          )}
+                        </p>
+                      )}
+                  </div>
                 </div>
+                {paymentOrder.paymentMethod === 'credit_card' &&
+                  (paymentOrder.cardFeeCents ?? 0) > 0 && (
+                    <div className="space-y-1 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-3 text-xs">
+                      <div className="flex justify-between gap-2 text-[#594E5C]">
+                        <span>Valor do programa</span>
+                        <span className="font-semibold text-[#1F1722]">
+                          {formatCurrencyBrl(
+                            paymentOrder.baseAmountCents ??
+                              paymentOrder.amountCents - (paymentOrder.cardFeeCents ?? 0),
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2 text-[#7A5106]">
+                        <span>
+                          Taxa / juros do cartão ({paymentOrder.installments ?? 1}x
+                          {paymentOrder.cardFeeRatePercent
+                            ? ` • ${formatPercentBr(paymentOrder.cardFeeRatePercent)}`
+                            : ''}
+                          )
+                        </span>
+                        <span className="font-semibold">
+                          +{formatCurrencyBrl(paymentOrder.cardFeeCents ?? 0)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2 border-t border-[#DFD2E3] pt-1.5 font-bold text-[#3E0049]">
+                        <span>Total no cartão</span>
+                        <span>{formatCurrencyBrl(paymentOrder.amountCents)}</span>
+                      </div>
+                    </div>
+                  )}
                 <div>
                   <h1 className="font-display text-2xl font-semibold text-[#3E0049]">
                     Finalize seu pagamento
@@ -1057,15 +1145,48 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                         </p>
                       )}
                       <span className="text-sm font-bold text-[#3E0049]">
-                        {appliedCoupon
-                          ? formatCurrencyBrl(appliedCoupon.finalAmountCents)
-                          : formatPriceWithCycle(
-                              selectedProduct.price_cents,
-                              selectedProduct.billing_cycle,
-                            )}
+                        {paymentMethod === 'credit_card'
+                          ? formatCurrencyBrl(selectedCardQuote.totalAmountCents)
+                          : appliedCoupon
+                            ? formatCurrencyBrl(appliedCoupon.finalAmountCents)
+                            : formatPriceWithCycle(
+                                selectedProduct.price_cents,
+                                selectedProduct.billing_cycle,
+                              )}
                       </span>
+                      {paymentMethod === 'credit_card' && (
+                        <p className="text-[11px] font-medium text-[#7A5106]">
+                          {selectedCardQuote.installments}x de{' '}
+                          {formatCurrencyBrl(selectedCardQuote.installmentAmountCents)}
+                          {selectedCardQuote.passThroughApplied ? ' c/ taxa' : ''}
+                        </p>
+                      )}
                     </div>
                   </div>
+
+                  {paymentMethod === 'credit_card' && selectedCardQuote.passThroughApplied && (
+                    <div className="space-y-1 border-t border-[#E3D0E8]/70 pt-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 text-[#594E5C]">
+                        <span>Valor do programa{appliedCoupon ? ' (com cupom)' : ''}</span>
+                        <span className="font-semibold text-[#1F1722]">
+                          {formatCurrencyBrl(selectedCardQuote.baseAmountCents)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[#7A5106]">
+                        <span>
+                          Taxa / juros do cartão ({selectedCardQuote.installments}x •{' '}
+                          {formatPercentBr(selectedCardQuote.feeRatePercent)})
+                        </span>
+                        <span className="font-semibold">
+                          +{formatCurrencyBrl(selectedCardQuote.feeCents)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 font-bold text-[#3E0049]">
+                        <span>Total no cartão</span>
+                        <span>{formatCurrencyBrl(selectedCardQuote.totalAmountCents)}</span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Coupon Box */}
                   <div className="border-t border-[#E3D0E8]/70 pt-2.5">
@@ -1129,28 +1250,126 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('pix')}
-                      className={`flex min-h-[58px] items-center justify-center gap-2.5 rounded-xl border px-3 text-sm font-semibold transition ${
+                      className={`flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${
                         paymentMethod === 'pix'
                           ? 'border-[#3E0049] bg-[#F4ECF6] text-[#3E0049] ring-2 ring-[#3E0049]/15'
                           : 'border-[#E8E1D9] bg-white text-[#564D58] hover:border-[#C7B7CA]'
                       }`}
                     >
-                      <PaymentMethodIcon method="pix" size={26} />
-                      <span>Pix</span>
+                      <div className="flex items-center gap-2">
+                        <PaymentMethodIcon method="pix" size={24} />
+                        <span>Pix</span>
+                      </div>
+                      <span className="text-[11px] font-medium text-[#1C6445]">
+                        Sem taxas • {formatCurrencyBrl(subtotalCents)}
+                      </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('credit_card')}
-                      className={`flex min-h-[58px] items-center justify-center gap-2.5 rounded-xl border px-3 text-sm font-semibold transition ${
+                      className={`flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${
                         paymentMethod === 'credit_card'
                           ? 'border-[#3E0049] bg-[#F4ECF6] text-[#3E0049] ring-2 ring-[#3E0049]/15'
                           : 'border-[#E8E1D9] bg-white text-[#564D58] hover:border-[#C7B7CA]'
                       }`}
                     >
-                      <PaymentMethodIcon method="credit_card" size={26} />
-                      <span>Cartão de Crédito</span>
+                      <div className="flex items-center gap-2">
+                        <PaymentMethodIcon method="credit_card" size={24} />
+                        <span>Cartão de Crédito</span>
+                      </div>
+                      <span className="text-[11px] font-medium text-[#665B69]">
+                        Em até {cardFeeConfig.maxInstallments}x
+                        {cardFeeConfig.passThroughEnabled ? ' c/ taxa' : ' sem juros'}
+                      </span>
                     </button>
                   </div>
+
+                  {paymentMethod === 'credit_card' && (
+                    <div className="space-y-3 rounded-2xl border border-[#DFD2E3] bg-[#FCF9FD] p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold uppercase tracking-wide text-[#3E0049]">
+                          Escolha o parcelamento (1x a {cardFeeConfig.maxInstallments}x)
+                        </p>
+                        {cardFeeConfig.passThroughEnabled && (
+                          <span className="rounded-full bg-[#FEF6E6] px-2.5 py-0.5 text-[10px] font-semibold text-[#945D06]">
+                            Taxas do cartão incluídas
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {cardInstallmentOptions.map((opt) => {
+                          const active = selectedCardQuote.installments === opt.installments;
+                          return (
+                            <button
+                              key={opt.installments}
+                              type="button"
+                              onClick={() => setCardInstallments(opt.installments)}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
+                                active
+                                  ? 'border-[#3E0049] bg-[#F4ECF6] ring-1 ring-[#3E0049]'
+                                  : 'border-[#E6DFD6] bg-white hover:border-[#C7B7CA]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-[#3E0049]">
+                                  {opt.installments}x de {formatCurrencyBrl(opt.installmentAmountCents)}
+                                </p>
+                                <p className="text-[11px] text-[#594E5C]">
+                                  Total: <strong>{formatCurrencyBrl(opt.totalAmountCents)}</strong>
+                                </p>
+                              </div>
+                              <div className="shrink-0 text-right">
+                                {opt.passThroughApplied ? (
+                                  <span className="rounded-md bg-[#FEF6E6] px-1.5 py-0.5 text-[10px] font-semibold text-[#945D06]">
+                                    +{formatCurrencyBrl(opt.feeCents)}
+                                  </span>
+                                ) : (
+                                  <span className="rounded-md bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#1C6445]">
+                                    Sem juros
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="space-y-1.5 rounded-xl border border-[#E6DFD6] bg-white p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2 text-[#594E5C]">
+                          <span>Valor do programa</span>
+                          <span className="font-semibold text-[#1F1722]">
+                            {formatCurrencyBrl(selectedCardQuote.baseAmountCents)}
+                          </span>
+                        </div>
+                        {selectedCardQuote.passThroughApplied && (
+                          <div className="flex items-center justify-between gap-2 text-[#7A5106]">
+                            <span>
+                              Taxa / juros do cartão ({selectedCardQuote.installments}x •{' '}
+                              {formatPercentBr(selectedCardQuote.feeRatePercent)})
+                            </span>
+                            <span className="font-semibold">
+                              +{formatCurrencyBrl(selectedCardQuote.feeCents)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-2 border-t border-[#EFEAE4] pt-2 text-sm font-bold text-[#3E0049]">
+                          <span>
+                            Total a pagar ({selectedCardQuote.installments}x de{' '}
+                            {formatCurrencyBrl(selectedCardQuote.installmentAmountCents)})
+                          </span>
+                          <span>{formatCurrencyBrl(selectedCardQuote.totalAmountCents)}</span>
+                        </div>
+                        {selectedCardQuote.passThroughApplied && (
+                          <p className="pt-0.5 text-[11px] text-[#1C6445]">
+                            Dica: no <strong>Pix</strong> você paga{' '}
+                            <strong>{formatCurrencyBrl(subtotalCents)}</strong> à vista, sem taxas de
+                            cartão.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   {configuredGateways.length > 1 && (
                     <div className="space-y-1.5 pt-1">
                       <p className="text-xs font-semibold text-[#594E5C]">
@@ -1220,12 +1439,9 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                     Voltar
                   </Button>
                   <Button type="submit" fullWidth size="lg" loading={submitting}>
-                    Continuar para pagamento (
-                    {formatPriceWithCycle(
-                      selectedProduct.price_cents,
-                      selectedProduct.billing_cycle,
-                    )}
-                    )
+                    {paymentMethod === 'credit_card'
+                      ? `Pagar no Cartão — ${formatCurrencyBrl(selectedCardQuote.totalAmountCents)} (${selectedCardQuote.installments}x de ${formatCurrencyBrl(selectedCardQuote.installmentAmountCents)})`
+                      : `Continuar para pagamento (${formatCurrencyBrl(subtotalCents)})`}
                   </Button>
                 </div>
               </form>
@@ -1279,7 +1495,14 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
         title="Pagamento com Cartão de Crédito"
         subtitle={
           paymentOrder
-            ? `Valor: ${formatCurrencyBrl(paymentOrder.amountCents)}`
+            ? `Total: ${formatCurrencyBrl(paymentOrder.amountCents)}${
+                (paymentOrder.installments ?? 1) > 1
+                  ? ` (${paymentOrder.installments}x de ${formatCurrencyBrl(
+                      paymentOrder.installmentAmountCents ??
+                        Math.round(paymentOrder.amountCents / (paymentOrder.installments ?? 1)),
+                    )})`
+                  : ''
+              }`
             : undefined
         }
         maxWidthClass="md:max-w-lg"
@@ -1291,9 +1514,28 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                 publicKey={config.mercadoPagoPublicKey}
                 paymentId={paymentOrder.id}
                 amountCents={paymentOrder.amountCents}
+                baseAmountCents={paymentOrder.baseAmountCents ?? paymentOrder.amountCents}
+                initialInstallments={paymentOrder.installments ?? cardInstallments}
+                cardFeeConfig={cardFeeConfig}
                 defaultHolderName={user?.fullName || fullName}
                 defaultEmail={user?.email || email}
                 defaultCpf={cpf}
+                onInstallmentsChange={(quote) => {
+                  setCardInstallments(quote.installments);
+                  setPaymentOrder((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          amountCents: quote.totalAmountCents,
+                          baseAmountCents: quote.baseAmountCents,
+                          installments: quote.installments,
+                          installmentAmountCents: quote.installmentAmountCents,
+                          cardFeeCents: quote.feeCents,
+                          cardFeeRatePercent: quote.feeRatePercent,
+                        }
+                      : prev,
+                  );
+                }}
                 onApproved={async () => {
                   setCardModalOpen(false);
                   await refreshStatus();

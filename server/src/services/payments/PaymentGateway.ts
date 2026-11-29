@@ -20,6 +20,8 @@ export interface CreateGatewayCheckoutInput {
   customerEmail: string;
   customerCpf?: string;
   paymentMethod: PaymentMethod;
+  installments?: number;
+  maxInstallments?: number;
   successUrl: string;
   cancelUrl: string;
 }

@@ -69,6 +69,10 @@ interface PaymentRow {
   product_name: string;
   product_billing_cycle?: BillingCycle;
   amount_cents: number;
+  base_amount_cents?: number | null;
+  installments?: number;
+  card_fee_cents?: number;
+  card_fee_rate_percent?: number;
   currency: string;
   gateway: string;
   payment_method: string;
@@ -172,7 +176,10 @@ export function AdminFinancePage() {
         ? BILLING_CYCLE_LABELS[p.product_billing_cycle]
         : 'Plano / Mentoria',
       amountFormatted: formatCurrencyBrl(p.amount_cents),
-      paymentMethodLabel: METHOD_LABELS[p.payment_method] ?? p.payment_method,
+      paymentMethodLabel:
+        p.payment_method === 'credit_card' && (p.installments ?? 1) > 1
+          ? `${METHOD_LABELS[p.payment_method]} (${p.installments}x de ${formatCurrencyBrl(Math.round(p.amount_cents / (p.installments ?? 1)))})`
+          : (METHOD_LABELS[p.payment_method] ?? p.payment_method),
       gatewayLabel: GATEWAY_LABELS[p.gateway] ?? p.gateway,
       transactionId: p.id,
       gatewayTransactionId: p.provider_payment_id,
@@ -778,10 +785,36 @@ export function AdminFinancePage() {
                   <PaymentMethodIcon method={selectedPayment.payment_method} size={28} />
                 </div>
                 <div>
-                  <p className="text-xs font-medium text-[#665B69]">Valor total</p>
+                  <p className="text-xs font-medium text-[#665B69]">Valor total cobrado</p>
                   <p className="text-xl font-bold text-[#3E0049]">
                     {formatCurrencyBrl(selectedPayment.amount_cents)}
                   </p>
+                  {selectedPayment.payment_method === 'credit_card' &&
+                    ((selectedPayment.installments ?? 1) > 1 ||
+                      (selectedPayment.card_fee_cents ?? 0) > 0) && (
+                      <p className="mt-0.5 text-[11px] font-medium text-[#594E5C]">
+                        {selectedPayment.installments ?? 1}x de{' '}
+                        {formatCurrencyBrl(
+                          Math.round(
+                            selectedPayment.amount_cents / (selectedPayment.installments ?? 1),
+                          ),
+                        )}
+                        {(selectedPayment.card_fee_cents ?? 0) > 0 && (
+                          <span className="text-[#945D06]">
+                            {' '}
+                            • Plano{' '}
+                            {formatCurrencyBrl(
+                              selectedPayment.base_amount_cents ??
+                                selectedPayment.amount_cents - (selectedPayment.card_fee_cents ?? 0),
+                            )}{' '}
+                            + taxa {formatCurrencyBrl(selectedPayment.card_fee_cents ?? 0)}
+                            {selectedPayment.card_fee_rate_percent
+                              ? ` (${selectedPayment.card_fee_rate_percent.toFixed(2).replace('.', ',')}%)`
+                              : ''}
+                          </span>
+                        )}
+                      </p>
+                    )}
                 </div>
               </div>
               <div className="text-right">

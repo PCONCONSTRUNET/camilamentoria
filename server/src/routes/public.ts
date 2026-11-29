@@ -3,6 +3,7 @@ import type { DbClient } from '../db/connection.js';
 import { getPublicVapidKey } from '../services/notifications/WebPushService.js';
 import { listGatewayStatuses } from '../services/payments/PaymentService.js';
 import { validateAndCalculateCoupon } from '../services/payments/CouponService.js';
+import { normalizeCardFeeConfig } from '../services/payments/CardFeeService.js';
 import { createRateLimiter } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 
@@ -48,6 +49,7 @@ export function createPublicRouter(getDb: () => DbClient): Router {
         mentorshipJoinLeadMinutes: settings.mentorship_join_lead_minutes,
         activePaymentGateway: settings.active_payment_gateway,
         availableGateways: gateways,
+        cardFees: normalizeCardFeeConfig(settings),
         termsOfUse: settings.terms_of_use,
         privacyPolicy: settings.privacy_policy,
         refundPolicy: settings.refund_policy,

@@ -13,6 +13,7 @@ import {
   saveStoredGatewayConfig,
 } from '../../services/payments/PaymentService.js';
 import { MercadoPagoAdapter } from '../../services/payments/MercadoPagoAdapter.js';
+import { normalizeCardFeeConfig } from '../../services/payments/CardFeeService.js';
 import type { GatewayName } from '../../services/payments/PaymentGateway.js';
 import { createDatabaseBackup, listDatabaseBackups } from '../../db/backup.js';
 import { recordAuditLog } from '../../services/audit.js';
@@ -387,8 +388,13 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
   router.get('/gateways', async (req, res, next) => {
     try {
       const db = getDb();
-      const s = await db.get<{ active_payment_gateway: string }>(
-        'SELECT active_payment_gateway FROM platform_settings WHERE id = 1',
+      const s = await db.get<{
+        active_payment_gateway: string;
+        card_fee_passthrough_enabled: number;
+        card_max_installments: number;
+        card_fee_rates_json: string;
+      }>(
+        'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
       );
 
       const statuses = listGatewayStatuses();
@@ -424,8 +430,55 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
       res.json({
         activeGateway: s?.active_payment_gateway ?? 'none',
         productionWebhookUrl: `${runtimeBaseUrl.replace(/\/+$/, '')}/api/webhooks/mercadopago`,
+        cardFees: normalizeCardFeeConfig(s),
         gateways,
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const cardFeesUpdateSchema = z.object({
+    passThroughEnabled: z.boolean(),
+    maxInstallments: z.number().int().min(1).max(12),
+    ratesByInstallment: z.record(z.number().min(0).max(49.99)),
+  });
+
+  router.put('/gateways/card-fees', async (req, res, next) => {
+    try {
+      const parsed = cardFeesUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Configuração de taxas do cartão inválida.',
+        });
+        return;
+      }
+
+      const normalized = normalizeCardFeeConfig(parsed.data);
+      const db = getDb();
+      await db.run(
+        `UPDATE platform_settings
+         SET card_fee_passthrough_enabled = ?,
+             card_max_installments = ?,
+             card_fee_rates_json = ?,
+             updated_at = ?
+         WHERE id = 1`,
+        normalized.passThroughEnabled ? 1 : 0,
+        normalized.maxInstallments,
+        JSON.stringify(normalized.ratesByInstallment),
+        nowIso(),
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'gateway.card_fees_updated',
+        entityType: 'platform_settings',
+        summary: `Taxas de cartão atualizadas: repasse ${normalized.passThroughEnabled ? 'ATIVADO' : 'DESATIVADO'}, até ${normalized.maxInstallments}x.`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true, cardFees: normalized });
     } catch (err) {
       next(err);
     }

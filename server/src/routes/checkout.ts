@@ -11,6 +11,10 @@ import {
   getGatewayAdapter,
 } from '../services/payments/PaymentService.js';
 import { validateAndCalculateCoupon } from '../services/payments/CouponService.js';
+import {
+  calculateCardInstallmentOption,
+  normalizeCardFeeConfig,
+} from '../services/payments/CardFeeService.js';
 import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
 import { recordAuditLog } from '../services/audit.js';
 import type { GatewayName } from '../services/payments/PaymentGateway.js';
@@ -37,6 +41,7 @@ function isValidCpf(value: string): boolean {
 const checkoutSchema = z.object({
   productId: z.string().min(1),
   paymentMethod: z.enum(['pix', 'credit_card']),
+  installments: z.number().int().min(1).max(12).optional().default(1),
   gateway: z.enum(['efi', 'mercadopago', 'stripe']).optional(),
   couponCode: z.string().max(40).optional(),
   customer: z
@@ -76,8 +81,13 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           price_cents: number;
           currency: string;
         }>("SELECT * FROM products WHERE id = ? AND status = 'active' LIMIT 1", parsed.data.productId),
-        db.get<{ active_payment_gateway: string }>(
-          'SELECT active_payment_gateway FROM platform_settings WHERE id = 1',
+        db.get<{
+          active_payment_gateway: string;
+          card_fee_passthrough_enabled: number;
+          card_max_installments: number;
+          card_fee_rates_json: string;
+        }>(
+          'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
         ),
         useExistingMember
           ? db.get<{ cpf?: string | null }>('SELECT cpf FROM users WHERE id = ? LIMIT 1', req.user!.id)
@@ -192,8 +202,19 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       const adapter = getGatewayAdapter(selectedGateway);
       const adapterStatus = adapter.getStatus();
 
+      const cardFeeConfig = normalizeCardFeeConfig(settings);
+      if (
+        parsed.data.paymentMethod === 'credit_card' &&
+        parsed.data.installments > cardFeeConfig.maxInstallments
+      ) {
+        res.status(400).json({
+          error: `Parcelamento no cartão disponível em até ${cardFeeConfig.maxInstallments}x.`,
+        });
+        return;
+      }
+
       const now = nowIso();
-      let finalAmountCents = product.price_cents;
+      let subtotalCents = product.price_cents;
       let originalAmountCents: number | null = null;
       let discountCents = 0;
       let appliedCouponId: string | null = null;
@@ -214,8 +235,19 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         appliedCouponCode = couponRes.data.code;
         discountCents = couponRes.data.discountCents;
         originalAmountCents = couponRes.data.originalAmountCents;
-        finalAmountCents = couponRes.data.finalAmountCents;
+        subtotalCents = couponRes.data.finalAmountCents;
       }
+
+      const cardCharge =
+        parsed.data.paymentMethod === 'credit_card'
+          ? calculateCardInstallmentOption(subtotalCents, parsed.data.installments, cardFeeConfig)
+          : null;
+      const finalAmountCents = cardCharge ? cardCharge.totalAmountCents : subtotalCents;
+      const baseAmountCents = subtotalCents;
+      const selectedInstallments = cardCharge ? cardCharge.installments : 1;
+      const cardFeeCents = cardCharge ? cardCharge.feeCents : 0;
+      const cardFeeRatePercent = cardCharge ? cardCharge.feeRatePercent : 0;
+      const installmentAmountCents = cardCharge ? cardCharge.installmentAmountCents : subtotalCents;
 
       const paymentId = newId();
 
@@ -229,20 +261,27 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           customerEmail,
           customerCpf,
           paymentMethod: parsed.data.paymentMethod,
+          installments: selectedInstallments,
+          maxInstallments: cardFeeConfig.maxInstallments,
           successUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=retorno`,
           cancelUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=cancelado`,
         });
 
         await db.run(
           `INSERT INTO payments (
-            id, user_id, product_id, amount_cents, currency, gateway, payment_method,
+            id, user_id, product_id, amount_cents, base_amount_cents, installments,
+            card_fee_cents, card_fee_rate_percent, currency, gateway, payment_method,
             provider_payment_id, status, checkout_url, pix_copy_paste, pix_qr_code,
             coupon_id, coupon_code, discount_cents, original_amount_cents, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           paymentId,
           userId,
           product.id,
           finalAmountCents,
+          baseAmountCents,
+          selectedInstallments,
+          cardFeeCents,
+          cardFeeRatePercent,
           product.currency,
           selectedGateway,
           parsed.data.paymentMethod,
@@ -265,7 +304,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           action: 'checkout.initiated',
           entityType: 'payment',
           entityId: paymentId,
-          summary: `Novo pedido iniciado (${parsed.data.paymentMethod.toUpperCase()}): ${customerName} — ${product.name}${appliedCouponCode ? ` (Cupom ${appliedCouponCode})` : ''}`,
+          summary: `Novo pedido iniciado (${parsed.data.paymentMethod.toUpperCase()}${parsed.data.paymentMethod === 'credit_card' ? ` ${selectedInstallments}x` : ''}): ${customerName} — ${product.name}${appliedCouponCode ? ` (Cupom ${appliedCouponCode})` : ''}`,
           ipAddress: req.ip,
         });
 
@@ -277,6 +316,11 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
             gateway: selectedGateway,
             paymentMethod: parsed.data.paymentMethod,
             amountCents: finalAmountCents,
+            baseAmountCents,
+            installments: selectedInstallments,
+            installmentAmountCents,
+            cardFeeCents,
+            cardFeeRatePercent,
             originalAmountCents,
             discountCents,
             couponCode: appliedCouponCode,
@@ -293,14 +337,19 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       const providerPaymentId = `pending-${selectedGateway}-${paymentId.slice(0, 12)}`;
       await db.run(
         `INSERT INTO payments (
-          id, user_id, product_id, amount_cents, currency, gateway, payment_method,
+          id, user_id, product_id, amount_cents, base_amount_cents, installments,
+          card_fee_cents, card_fee_rate_percent, currency, gateway, payment_method,
           provider_payment_id, status, coupon_id, coupon_code, discount_cents, original_amount_cents,
           notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
         paymentId,
         userId,
         product.id,
         finalAmountCents,
+        baseAmountCents,
+        selectedInstallments,
+        cardFeeCents,
+        cardFeeRatePercent,
         product.currency,
         selectedGateway,
         parsed.data.paymentMethod,
@@ -320,7 +369,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         action: 'checkout.initiated',
         entityType: 'payment',
         entityId: paymentId,
-        summary: `Novo pedido pendente (${parsed.data.paymentMethod.toUpperCase()}): ${customerName} — ${product.name}${appliedCouponCode ? ` (Cupom ${appliedCouponCode})` : ''}`,
+        summary: `Novo pedido pendente (${parsed.data.paymentMethod.toUpperCase()}${parsed.data.paymentMethod === 'credit_card' ? ` ${selectedInstallments}x` : ''}): ${customerName} — ${product.name}${appliedCouponCode ? ` (Cupom ${appliedCouponCode})` : ''}`,
         ipAddress: req.ip,
       });
 
@@ -332,6 +381,11 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           gateway: selectedGateway,
           paymentMethod: parsed.data.paymentMethod,
           amountCents: finalAmountCents,
+          baseAmountCents,
+          installments: selectedInstallments,
+          installmentAmountCents,
+          cardFeeCents,
+          cardFeeRatePercent,
           originalAmountCents,
           discountCents,
           couponCode: appliedCouponCode,
@@ -356,7 +410,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
     token: z.string().min(8, 'Token do cartão inválido.'),
     paymentMethodId: z.string().min(1),
     issuerId: z.string().optional(),
-    installments: z.number().int().min(1).max(24).default(1),
+    installments: z.number().int().min(1).max(12).default(1),
     payerEmail: z.string().email().optional(),
     payerCpf: z.string().optional(),
   });
@@ -375,27 +429,37 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       }
 
       const db = getDb();
-      const payment = await db.get<{
-        id: string;
-        user_id: string;
-        product_id: string;
-        amount_cents: number;
-        status: string;
-        product_name: string;
-        full_name: string;
-        email: string;
-        cpf: string | null;
-      }>(
-        `SELECT p.id, p.user_id, p.product_id, p.amount_cents, p.status,
-                pr.name AS product_name, u.full_name, u.email, u.cpf
-         FROM payments p
-         JOIN products pr ON pr.id = p.product_id
-         JOIN users u ON u.id = p.user_id
-         WHERE p.id = ? AND p.user_id = ?
-         LIMIT 1`,
-        parsed.data.paymentId,
-        req.user.id,
-      );
+      const [payment, settings] = await Promise.all([
+        db.get<{
+          id: string;
+          user_id: string;
+          product_id: string;
+          amount_cents: number;
+          base_amount_cents: number | null;
+          status: string;
+          product_name: string;
+          full_name: string;
+          email: string;
+          cpf: string | null;
+        }>(
+          `SELECT p.id, p.user_id, p.product_id, p.amount_cents, p.base_amount_cents, p.status,
+                  pr.name AS product_name, u.full_name, u.email, u.cpf
+           FROM payments p
+           JOIN products pr ON pr.id = p.product_id
+           JOIN users u ON u.id = p.user_id
+           WHERE p.id = ? AND p.user_id = ?
+           LIMIT 1`,
+          parsed.data.paymentId,
+          req.user.id,
+        ),
+        db.get<{
+          card_fee_passthrough_enabled: number;
+          card_max_installments: number;
+          card_fee_rates_json: string;
+        }>(
+          'SELECT card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
+        ),
+      ]);
 
       if (!payment) {
         res.status(404).json({ error: 'Pedido não encontrado.' });
@@ -406,15 +470,30 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         return;
       }
 
+      const cardFeeConfig = normalizeCardFeeConfig(settings);
+      if (parsed.data.installments > cardFeeConfig.maxInstallments) {
+        res.status(400).json({
+          error: `Parcelamento no cartão disponível em até ${cardFeeConfig.maxInstallments}x.`,
+        });
+        return;
+      }
+
+      const baseAmountCents = payment.base_amount_cents ?? payment.amount_cents;
+      const cardCharge = calculateCardInstallmentOption(
+        baseAmountCents,
+        parsed.data.installments,
+        cardFeeConfig,
+      );
+
       const mpAdapter = getGatewayAdapter('mercadopago') as MercadoPagoAdapter;
       const result = await mpAdapter.createTransparentCardPayment({
         paymentId: payment.id,
-        amountCents: payment.amount_cents,
+        amountCents: cardCharge.totalAmountCents,
         productName: payment.product_name,
         token: parsed.data.token,
         paymentMethodId: parsed.data.paymentMethodId,
         issuerId: parsed.data.issuerId,
-        installments: parsed.data.installments,
+        installments: cardCharge.installments,
         customerName: payment.full_name,
         customerEmail: parsed.data.payerEmail ?? payment.email,
         customerCpf: parsed.data.payerCpf ?? payment.cpf ?? undefined,
@@ -422,8 +501,15 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
 
       await db.run(
         `UPDATE payments
-         SET provider_payment_id = ?, card_brand = ?, card_last4 = ?, updated_at = ?
+         SET amount_cents = ?, base_amount_cents = ?, installments = ?,
+             card_fee_cents = ?, card_fee_rate_percent = ?,
+             provider_payment_id = ?, card_brand = ?, card_last4 = ?, updated_at = ?
          WHERE id = ?`,
+        cardCharge.totalAmountCents,
+        baseAmountCents,
+        cardCharge.installments,
+        cardCharge.feeCents,
+        cardCharge.feeRatePercent,
         result.providerPaymentId,
         result.cardBrand ?? null,
         result.cardLast4 ?? null,
@@ -451,6 +537,12 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         status: result.status,
         statusDetail: result.statusDetail,
         accessUnlocked: result.status === 'approved',
+        amountCents: cardCharge.totalAmountCents,
+        baseAmountCents,
+        installments: cardCharge.installments,
+        installmentAmountCents: cardCharge.installmentAmountCents,
+        cardFeeCents: cardCharge.feeCents,
+        cardFeeRatePercent: cardCharge.feeRatePercent,
       });
     } catch (err) {
       next(err);
@@ -468,7 +560,8 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       const loadStatusRow = () =>
         db.get<Record<string, unknown>>(
           `SELECT p.id, p.status, p.gateway, p.payment_method, p.provider_payment_id,
-                  p.amount_cents, p.paid_at, p.checkout_url, p.pix_copy_paste,
+                  p.amount_cents, p.base_amount_cents, p.installments, p.card_fee_cents,
+                  p.card_fee_rate_percent, p.paid_at, p.checkout_url, p.pix_copy_paste,
                   p.pix_qr_code AS "pixQrCode", pr.name AS product_name,
                   e.id AS enrollment_id, e.expires_at
            FROM payments p

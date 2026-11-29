@@ -15,6 +15,11 @@ import {
   runSubscriptionExpirySweep,
 } from '../src/services/notifications/NotificationService.js';
 import { parseSaoPauloDateTime } from '../src/utils/timezone.js';
+import {
+  calculateCardInstallmentOption,
+  calculateCardInstallmentTable,
+  DEFAULT_CARD_FEE_CONFIG,
+} from '../src/services/payments/CardFeeService.js';
 import { env } from '../src/config/env.js';
 
 async function startTestServer() {
@@ -1188,6 +1193,193 @@ test('Post-certificate testimonial submission stays pending until admin approves
     };
     assert.equal(pubAfter.testimonials.some((t) => t.id === createdTesti.id), true);
   } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Credit card fee pass-through (1x-6x), gross-up accuracy, Mercado Pago card recalculation, and admin config', async () => {
+  // 1. Pure math verification on R$ 1.000,00
+  const table = calculateCardInstallmentTable(100_000, DEFAULT_CARD_FEE_CONFIG);
+  assert.equal(table.length, 6);
+  for (const row of table) {
+    assert.ok(row.totalAmountCents > 100_000);
+    assert.equal(row.feeCents, row.totalAmountCents - 100_000);
+    assert.ok(Math.abs(row.estimatedNetCents - 100_000) <= 1);
+  }
+  assert.equal(table[0].feeRatePercent, 4.98);
+  assert.equal(table[0].totalAmountCents, 105_241); // 100000 / (1 - 0.0498)
+  assert.equal(table[5].feeRatePercent, 15.12);
+  assert.equal(table[5].totalAmountCents, 117_813); // 100000 / (1 - 0.1512)
+
+  const disabledOpt = calculateCardInstallmentOption(100_000, 6, {
+    ...DEFAULT_CARD_FEE_CONFIG,
+    passThroughEnabled: false,
+  });
+  assert.equal(disabledOpt.totalAmountCents, 100_000);
+  assert.equal(disabledOpt.feeCents, 0);
+
+  const { db, server, baseUrl } = await startTestServer();
+  const prevMpToken = env.mercadoPagoAccessToken;
+  const prevFetch = globalThis.fetch;
+  env.mercadoPagoAccessToken = 'TEST-mp-card-fee-token';
+
+  try {
+    // 2. Public config exposes default cardFees (enabled, max 6x)
+    const cfgRes = await prevFetch(`${baseUrl}/api/public/config`);
+    assert.equal(cfgRes.status, 200);
+    const cfg = (await cfgRes.json()) as {
+      cardFees: {
+        passThroughEnabled: boolean;
+        maxInstallments: number;
+        ratesByInstallment: Record<string, number>;
+      };
+    };
+    assert.equal(cfg.cardFees.passThroughEnabled, true);
+    assert.equal(cfg.cardFees.maxInstallments, 6);
+    assert.equal(cfg.cardFees.ratesByInstallment['1'], 4.98);
+    assert.equal(cfg.cardFees.ratesByInstallment['6'], 15.12);
+
+    const prodsRes = await prevFetch(`${baseUrl}/api/public/products`);
+    const { products } = (await prodsRes.json()) as {
+      products: Array<{ id: string; price_cents: number }>;
+    };
+    const product = products[0];
+
+    let capturedPrefPayload: Record<string, unknown> | null = null;
+    let capturedCardPayload: Record<string, unknown> | null = null;
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      if (urlStr === 'https://api.mercadopago.com/checkout/preferences' && init?.method === 'POST') {
+        capturedPrefPayload = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: 'pref-card-fee-1',
+            sandbox_init_point: 'https://sandbox.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-card-fee-1',
+          }),
+          { status: 201 },
+        );
+      }
+      if (urlStr === 'https://api.mercadopago.com/v1/payments' && init?.method === 'POST') {
+        capturedCardPayload = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: 5544332211,
+            status: 'approved',
+            status_detail: 'accredited',
+            payment_method_id: 'master',
+            card: { last_four_digits: '4242' },
+          }),
+          { status: 201 },
+        );
+      }
+      return prevFetch(url, init);
+    }) as typeof fetch;
+
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    assert.equal(mariana.res.status, 200);
+
+    // 3. Rejects installments above maxInstallments (7x > 6x)
+    const tooManyRes = await prevFetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+      body: JSON.stringify({
+        productId: product.id,
+        paymentMethod: 'credit_card',
+        installments: 7,
+        gateway: 'mercadopago',
+      }),
+    });
+    assert.equal(tooManyRes.status, 400);
+
+    // 4. Initiate card checkout at 1x -> applies 4.98% gross-up and sets MP max installments=6
+    const initCardRes = await prevFetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+      body: JSON.stringify({
+        productId: product.id,
+        paymentMethod: 'credit_card',
+        installments: 1,
+        gateway: 'mercadopago',
+      }),
+    });
+    assert.equal(initCardRes.status, 201);
+    const initCardData = (await initCardRes.json()) as {
+      payment: {
+        id: string;
+        amountCents: number;
+        baseAmountCents: number;
+        installments: number;
+        cardFeeCents: number;
+        cardFeeRatePercent: number;
+      };
+    };
+    const expected1x = calculateCardInstallmentOption(product.price_cents, 1, DEFAULT_CARD_FEE_CONFIG);
+    assert.equal(initCardData.payment.baseAmountCents, product.price_cents);
+    assert.equal(initCardData.payment.amountCents, expected1x.totalAmountCents);
+    assert.equal(initCardData.payment.cardFeeCents, expected1x.feeCents);
+    assert.equal(initCardData.payment.cardFeeRatePercent, 4.98);
+    assert.equal(
+      (capturedPrefPayload?.payment_methods as { installments?: number } | undefined)?.installments,
+      6,
+    );
+
+    // 5. Customer switches to 6x in transparent card modal -> server recalculates from base_amount_cents (no compounding!)
+    const payCardRes = await prevFetch(`${baseUrl}/api/checkout/mercadopago-card`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+      body: JSON.stringify({
+        paymentId: initCardData.payment.id,
+        token: 'mp_card_tok_123456789',
+        paymentMethodId: 'master',
+        installments: 6,
+      }),
+    });
+    assert.equal(payCardRes.status, 200);
+    const payCardData = (await payCardRes.json()) as {
+      status: string;
+      accessUnlocked: boolean;
+      amountCents: number;
+      baseAmountCents: number;
+      installments: number;
+      cardFeeCents: number;
+      cardFeeRatePercent: number;
+    };
+    const expected6x = calculateCardInstallmentOption(product.price_cents, 6, DEFAULT_CARD_FEE_CONFIG);
+    assert.equal(payCardData.status, 'approved');
+    assert.equal(payCardData.accessUnlocked, true);
+    assert.equal(payCardData.baseAmountCents, product.price_cents);
+    assert.equal(payCardData.amountCents, expected6x.totalAmountCents);
+    assert.equal(payCardData.cardFeeCents, expected6x.feeCents);
+    assert.equal(payCardData.installments, 6);
+    assert.equal(capturedCardPayload?.installments, 6);
+    assert.equal(
+      capturedCardPayload?.transaction_amount,
+      Number((expected6x.totalAmountCents / 100).toFixed(2)),
+    );
+
+    // 6. Admin updates card fees -> reflected immediately in /api/public/config
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const updateFeesRes = await prevFetch(`${baseUrl}/api/admin/gateways/card-fees`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        passThroughEnabled: true,
+        maxInstallments: 4,
+        ratesByInstallment: { '1': 4.98, '2': 8.0, '3': 10.0, '4': 12.0 },
+      }),
+    });
+    assert.equal(updateFeesRes.status, 200);
+
+    const cfgAfter = (await (await prevFetch(`${baseUrl}/api/public/config`)).json()) as {
+      cardFees: { maxInstallments: number; ratesByInstallment: Record<string, number> };
+    };
+    assert.equal(cfgAfter.cardFees.maxInstallments, 4);
+    assert.equal(cfgAfter.cardFees.ratesByInstallment['4'], 12);
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.mercadoPagoAccessToken = prevMpToken;
     server.close();
     await db.close();
   }

@@ -888,6 +888,10 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         id: string;
         product_id: string;
         amount_cents: number;
+        base_amount_cents: number | null;
+        installments: number;
+        card_fee_cents: number;
+        card_fee_rate_percent: number;
         original_amount_cents: number | null;
         discount_cents: number;
         coupon_code: string | null;
@@ -904,7 +908,9 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         product_name: string;
         billing_cycle: string;
       }>(
-        `SELECT pay.id, pay.product_id, pay.amount_cents, pay.original_amount_cents,
+        `SELECT pay.id, pay.product_id, pay.amount_cents, pay.base_amount_cents,
+                pay.installments, pay.card_fee_cents, pay.card_fee_rate_percent,
+                pay.original_amount_cents,
                 pay.discount_cents, pay.coupon_code, pay.currency, pay.gateway, pay.payment_method,
                 pay.provider_payment_id, pay.card_brand, pay.card_last4, pay.notes,
                 pay.status, pay.paid_at, pay.created_at, pr.name AS product_name, pr.billing_cycle

@@ -76,6 +76,10 @@ interface PaymentWithRefund {
   product_name: string;
   billing_cycle?: BillingCycle;
   amount_cents: number;
+  base_amount_cents?: number | null;
+  installments?: number;
+  card_fee_cents?: number;
+  card_fee_rate_percent?: number;
   original_amount_cents?: number | null;
   discount_cents?: number;
   coupon_code?: string | null;
@@ -1105,11 +1109,33 @@ export function MemberProfilePage() {
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#665B69]">Valor:</span>
+                <span className="text-[#665B69]">Valor total:</span>
                 <span className="font-bold text-[#3E0049]">
                   {formatCurrencyBrl(selectedPayment.amount_cents)}
                 </span>
               </div>
+              {selectedPayment.payment_method === 'credit_card' &&
+                (selectedPayment.card_fee_cents ?? 0) > 0 && (
+                  <>
+                    <div className="flex justify-between gap-2 text-[#594E5C]">
+                      <span>Valor do plano:</span>
+                      <span className="font-semibold text-[#1F1722]">
+                        {formatCurrencyBrl(
+                          selectedPayment.base_amount_cents ??
+                            selectedPayment.amount_cents - (selectedPayment.card_fee_cents ?? 0),
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2 text-[#7A5106]">
+                      <span>
+                        Taxa / juros do cartão ({selectedPayment.installments ?? 1}x):
+                      </span>
+                      <span className="font-semibold">
+                        +{formatCurrencyBrl(selectedPayment.card_fee_cents ?? 0)}
+                      </span>
+                    </div>
+                  </>
+                )}
               {selectedPayment.coupon_code && (selectedPayment.discount_cents ?? 0) > 0 && (
                 <div className="flex justify-between gap-2 text-[#1C6445]">
                   <span>Cupom ({selectedPayment.coupon_code}):</span>
@@ -1125,8 +1151,12 @@ export function MemberProfilePage() {
                     ? 'Pix'
                     : selectedPayment.payment_method === 'credit_card'
                       ? `Cartão de Crédito${
+                          (selectedPayment.installments ?? 1) > 1
+                            ? ` (${selectedPayment.installments}x de ${formatCurrencyBrl(Math.round(selectedPayment.amount_cents / (selectedPayment.installments ?? 1)))})`
+                            : ''
+                        }${
                           selectedPayment.card_last4
-                            ? ` (${selectedPayment.card_brand ?? ''} **** ${selectedPayment.card_last4})`
+                            ? ` • ${selectedPayment.card_brand ?? ''} **** ${selectedPayment.card_last4}`
                             : ''
                         }`
                       : 'Manual'}

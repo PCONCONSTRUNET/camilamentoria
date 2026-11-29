@@ -103,6 +103,9 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   mentorship_join_lead_minutes INTEGER NOT NULL DEFAULT 15,
   reminder_offsets_json TEXT NOT NULL DEFAULT '[1440,60,15]',
   active_payment_gateway TEXT NOT NULL DEFAULT 'none',
+  card_fee_passthrough_enabled INTEGER NOT NULL DEFAULT 1,
+  card_max_installments INTEGER NOT NULL DEFAULT 6,
+  card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}',
   terms_of_use TEXT NOT NULL,
   privacy_policy TEXT NOT NULL,
   refund_policy TEXT NOT NULL DEFAULT '',
@@ -225,6 +228,10 @@ CREATE TABLE IF NOT EXISTS payments (
   pix_qr_code TEXT,
   card_brand TEXT,
   card_last4 TEXT,
+  base_amount_cents INTEGER,
+  installments INTEGER NOT NULL DEFAULT 1,
+  card_fee_cents INTEGER NOT NULL DEFAULT 0,
+  card_fee_rate_percent REAL NOT NULL DEFAULT 0,
   paid_at TEXT,
   refunded_at TEXT,
   notes TEXT DEFAULT '',
@@ -561,6 +568,18 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!paymentCols.includes('original_amount_cents')) {
       await db.exec('ALTER TABLE payments ADD COLUMN original_amount_cents INTEGER');
     }
+    if (!paymentCols.includes('base_amount_cents')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN base_amount_cents INTEGER');
+    }
+    if (!paymentCols.includes('installments')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN installments INTEGER NOT NULL DEFAULT 1');
+    }
+    if (!paymentCols.includes('card_fee_cents')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN card_fee_cents INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!paymentCols.includes('card_fee_rate_percent')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN card_fee_rate_percent REAL NOT NULL DEFAULT 0');
+    }
 
     const testimonialCols = (await db.all<{ name: string }>('PRAGMA table_info(testimonials)')).map((c) => c.name);
     if (!testimonialCols.includes('user_id')) {
@@ -596,6 +615,21 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!settingsCols.includes('mentor_photo_url')) {
       await db.exec("ALTER TABLE platform_settings ADD COLUMN mentor_photo_url TEXT NOT NULL DEFAULT ''");
     }
+    if (!settingsCols.includes('card_fee_passthrough_enabled')) {
+      await db.exec(
+        'ALTER TABLE platform_settings ADD COLUMN card_fee_passthrough_enabled INTEGER NOT NULL DEFAULT 1',
+      );
+    }
+    if (!settingsCols.includes('card_max_installments')) {
+      await db.exec(
+        'ALTER TABLE platform_settings ADD COLUMN card_max_installments INTEGER NOT NULL DEFAULT 6',
+      );
+    }
+    if (!settingsCols.includes('card_fee_rates_json')) {
+      await db.exec(
+        `ALTER TABLE platform_settings ADD COLUMN card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
+      );
+    }
   } else {
     await db.exec(POSTGRES_SCHEMA_SQL);
     await db.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS cpf TEXT DEFAULT ''");
@@ -607,6 +641,10 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS coupon_code TEXT');
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS discount_cents INTEGER NOT NULL DEFAULT 0');
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS original_amount_cents INTEGER');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS base_amount_cents INTEGER');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS installments INTEGER NOT NULL DEFAULT 1');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_fee_cents INTEGER NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_fee_rate_percent REAL NOT NULL DEFAULT 0');
     await db.exec('ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS user_id TEXT');
     await db.exec("ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'approved'");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS refund_policy TEXT NOT NULL DEFAULT ''");
@@ -616,6 +654,15 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS mentor_bio_title TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS mentor_bio_text TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS mentor_photo_url TEXT NOT NULL DEFAULT ''");
+    await db.exec(
+      'ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_fee_passthrough_enabled INTEGER NOT NULL DEFAULT 1',
+    );
+    await db.exec(
+      'ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_max_installments INTEGER NOT NULL DEFAULT 6',
+    );
+    await db.exec(
+      `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
+    );
   }
 
   const existingSettings = await db.get<{

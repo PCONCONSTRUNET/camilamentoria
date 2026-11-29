@@ -16,6 +16,12 @@ import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
+import {
+  calculateCardInstallmentOption,
+  calculateCardInstallmentTable,
+  DEFAULT_CARD_FEE_CONFIG,
+  formatPercentBr,
+} from '../../lib/cardFees';
 
 export interface RenewableSubscriptionInfo {
   productId: string;
@@ -38,6 +44,11 @@ interface RenewalOrderState {
   gateway: string;
   paymentMethod: 'pix' | 'credit_card';
   amountCents: number;
+  baseAmountCents?: number;
+  installments?: number;
+  installmentAmountCents?: number;
+  cardFeeCents?: number;
+  cardFeeRatePercent?: number;
   checkoutUrl: string | null;
   pixCopyPaste: string | null;
   pixQrCode?: string | null;
@@ -54,16 +65,26 @@ export function RenewalCheckoutModal({
   const { config } = useConfig();
   const { showToast } = useToast();
 
+  const cardFeeConfig = config?.cardFees ?? DEFAULT_CARD_FEE_CONFIG;
   const [method, setMethod] = useState<'pix' | 'credit_card'>('pix');
+  const [cardInstallments, setCardInstallments] = useState(1);
   const [creating, setCreating] = useState(false);
   const [order, setOrder] = useState<RenewalOrderState | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     setMethod('pix');
+    setCardInstallments(1);
     setOrder(null);
     setError('');
   }, [subscription?.productId]);
+
+  const cardOptions = subscription
+    ? calculateCardInstallmentTable(subscription.priceCents, cardFeeConfig)
+    : [];
+  const selectedCardQuote = subscription
+    ? calculateCardInstallmentOption(subscription.priceCents, cardInstallments, cardFeeConfig)
+    : null;
 
   useEffect(() => {
     if (!order || order.status !== 'pending') return;
@@ -100,6 +121,7 @@ export function RenewalCheckoutModal({
         body: JSON.stringify({
           productId: subscription.productId,
           paymentMethod: method,
+          installments: method === 'credit_card' ? (selectedCardQuote?.installments ?? 1) : 1,
           gateway: 'mercadopago',
         }),
       });
@@ -253,8 +275,27 @@ export function RenewalCheckoutModal({
                   publicKey={config.mercadoPagoPublicKey}
                   paymentId={order.id}
                   amountCents={order.amountCents}
+                  baseAmountCents={order.baseAmountCents ?? subscription.priceCents}
+                  initialInstallments={order.installments ?? cardInstallments}
+                  cardFeeConfig={cardFeeConfig}
                   defaultHolderName={user?.fullName}
                   defaultEmail={user?.email}
+                  onInstallmentsChange={(quote) => {
+                    setCardInstallments(quote.installments);
+                    setOrder((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            amountCents: quote.totalAmountCents,
+                            baseAmountCents: quote.baseAmountCents,
+                            installments: quote.installments,
+                            installmentAmountCents: quote.installmentAmountCents,
+                            cardFeeCents: quote.feeCents,
+                            cardFeeRatePercent: quote.feeRatePercent,
+                          }
+                        : prev,
+                    );
+                  }}
                   onApproved={async () => {
                     setOrder((prev) => (prev ? { ...prev, status: 'approved' } : prev));
                     await onRenewed();
@@ -323,7 +364,7 @@ export function RenewalCheckoutModal({
                   <button
                     type="button"
                     onClick={() => setMethod('pix')}
-                    className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3.5 text-xs font-semibold transition ${
+                    className={`flex flex-col items-center gap-1 rounded-2xl border p-3.5 text-xs font-semibold transition ${
                       method === 'pix'
                         ? 'border-[#3E0049] bg-[#FAF5FC] text-[#3E0049] ring-1 ring-[#3E0049]'
                         : 'border-[#DFD4CA] bg-white text-[#564D58] hover:border-[#B69BC0]'
@@ -331,11 +372,12 @@ export function RenewalCheckoutModal({
                   >
                     <PaymentMethodIcon method="pix" size={26} />
                     <span>Pix Instantâneo</span>
+                    <span className="text-[10px] font-medium text-[#1C6445]">Sem taxas</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setMethod('credit_card')}
-                    className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3.5 text-xs font-semibold transition ${
+                    className={`flex flex-col items-center gap-1 rounded-2xl border p-3.5 text-xs font-semibold transition ${
                       method === 'credit_card'
                         ? 'border-[#3E0049] bg-[#FAF5FC] text-[#3E0049] ring-1 ring-[#3E0049]'
                         : 'border-[#DFD4CA] bg-white text-[#564D58] hover:border-[#B69BC0]'
@@ -343,8 +385,67 @@ export function RenewalCheckoutModal({
                   >
                     <CreditCard className="h-6 w-6 text-[#3E0049]" />
                     <span>Cartão de Crédito</span>
+                    <span className="text-[10px] font-medium text-[#665B69]">
+                      Até {cardFeeConfig.maxInstallments}x
+                      {cardFeeConfig.passThroughEnabled ? ' c/ taxa' : ''}
+                    </span>
                   </button>
                 </div>
+
+                {method === 'credit_card' && selectedCardQuote && (
+                  <div className="space-y-2.5 rounded-2xl border border-[#DFD2E3] bg-[#FCF9FD] p-3">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#3E0049]">
+                      Parcelamento no cartão (1x a {cardFeeConfig.maxInstallments}x)
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {cardOptions.map((opt) => {
+                        const active = selectedCardQuote.installments === opt.installments;
+                        return (
+                          <button
+                            key={opt.installments}
+                            type="button"
+                            onClick={() => setCardInstallments(opt.installments)}
+                            className={`rounded-xl border px-2.5 py-2 text-left text-[11px] transition ${
+                              active
+                                ? 'border-[#3E0049] bg-[#F4ECF6] ring-1 ring-[#3E0049]'
+                                : 'border-[#E6DFD6] bg-white hover:border-[#C7B7CA]'
+                            }`}
+                          >
+                            <p className="font-bold text-[#3E0049]">
+                              {opt.installments}x de {formatCurrencyBrl(opt.installmentAmountCents)}
+                            </p>
+                            <p className="text-[10px] text-[#594E5C]">
+                              Total {formatCurrencyBrl(opt.totalAmountCents)}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="space-y-1 rounded-xl border border-[#E6DFD6] bg-white p-2.5 text-[11px]">
+                      <div className="flex justify-between gap-2 text-[#594E5C]">
+                        <span>Mensalidade</span>
+                        <span className="font-semibold text-[#1F1722]">
+                          {formatCurrencyBrl(selectedCardQuote.baseAmountCents)}
+                        </span>
+                      </div>
+                      {selectedCardQuote.passThroughApplied && (
+                        <div className="flex justify-between gap-2 text-[#7A5106]">
+                          <span>
+                            Taxa / juros ({selectedCardQuote.installments}x •{' '}
+                            {formatPercentBr(selectedCardQuote.feeRatePercent)})
+                          </span>
+                          <span className="font-semibold">
+                            +{formatCurrencyBrl(selectedCardQuote.feeCents)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-2 border-t border-[#EFEAE4] pt-1 font-bold text-[#3E0049]">
+                        <span>Total no cartão</span>
+                        <span>{formatCurrencyBrl(selectedCardQuote.totalAmountCents)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {error && (
@@ -355,7 +456,9 @@ export function RenewalCheckoutModal({
 
               <Button type="button" fullWidth size="lg" loading={creating} onClick={handleInitiate}>
                 <RefreshCw className="h-4 w-4" />
-                Pagar {formatCurrencyBrl(subscription.priceCents)} e renovar
+                {method === 'credit_card' && selectedCardQuote
+                  ? `Pagar ${formatCurrencyBrl(selectedCardQuote.totalAmountCents)} (${selectedCardQuote.installments}x de ${formatCurrencyBrl(selectedCardQuote.installmentAmountCents)})`
+                  : `Pagar ${formatCurrencyBrl(subscription.priceCents)} e renovar`}
               </Button>
 
               <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#665B69]">

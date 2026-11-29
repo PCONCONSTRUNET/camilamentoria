@@ -196,7 +196,15 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
         },
         payment_methods: {
           excluded_payment_types: [{ id: 'ticket' }, { id: 'atm' }, { id: 'bank_transfer' }],
-          installments: 12,
+          installments: Math.max(1, Math.min(12, input.maxInstallments ?? 6)),
+          ...(input.installments && input.installments > 1
+            ? {
+                default_installments: Math.max(
+                  1,
+                  Math.min(input.maxInstallments ?? 6, input.installments),
+                ),
+              }
+            : {}),
         },
         back_urls: {
           success: input.successUrl,

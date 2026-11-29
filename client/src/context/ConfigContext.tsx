@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
+import type { CardFeeConfig } from '../lib/cardFees';
 
 export interface PublicConfig {
   platformName: string;
@@ -24,6 +25,7 @@ export interface PublicConfig {
     configured: boolean;
     supportedMethods: ('pix' | 'credit_card')[];
   }>;
+  cardFees?: CardFeeConfig;
   termsOfUse: string;
   privacyPolicy: string;
   refundPolicy: string;

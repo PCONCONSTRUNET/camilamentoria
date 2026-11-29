@@ -1,8 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CreditCard, Lock } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
+import {
+  calculateCardInstallmentOption,
+  calculateCardInstallmentTable,
+  DEFAULT_CARD_FEE_CONFIG,
+  formatPercentBr,
+  type CardFeeConfig,
+  type CardInstallmentOption,
+} from '../../lib/cardFees';
 
 interface MercadoPagoSdkInstance {
   getPaymentMethods: (args: { bin: string }) => Promise<{
@@ -29,9 +37,13 @@ interface TransparentCardFormProps {
   publicKey: string;
   paymentId: string;
   amountCents: number;
+  baseAmountCents?: number;
+  initialInstallments?: number;
+  cardFeeConfig?: CardFeeConfig;
   defaultHolderName?: string;
   defaultEmail?: string;
   defaultCpf?: string;
+  onInstallmentsChange?: (quote: CardInstallmentOption) => void;
   onApproved: () => Promise<void> | void;
   onPendingOrRefused: (status: string, detail?: string) => void;
 }
@@ -55,20 +67,49 @@ export function TransparentCardForm({
   publicKey,
   paymentId,
   amountCents,
+  baseAmountCents,
+  initialInstallments = 1,
+  cardFeeConfig,
   defaultHolderName = '',
   defaultEmail = '',
   defaultCpf = '',
+  onInstallmentsChange,
   onApproved,
   onPendingOrRefused,
 }: TransparentCardFormProps) {
+  const effectiveConfig = cardFeeConfig ?? DEFAULT_CARD_FEE_CONFIG;
+  const effectiveBaseCents = baseAmountCents ?? amountCents;
+  const clampedInitial = Math.max(
+    1,
+    Math.min(effectiveConfig.maxInstallments, Math.round(initialInstallments || 1)),
+  );
+
   const [sdkReady, setSdkReady] = useState(Boolean(typeof window !== 'undefined' && window.MercadoPago));
   const [cardNumber, setCardNumber] = useState('');
   const [holderName, setHolderName] = useState(defaultHolderName);
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
-  const [installments, setInstallments] = useState(1);
+  const [installments, setInstallments] = useState(clampedInitial);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setInstallments(clampedInitial);
+  }, [clampedInitial, paymentId]);
+
+  const installmentOptions = useMemo(
+    () => calculateCardInstallmentTable(effectiveBaseCents, effectiveConfig),
+    [effectiveBaseCents, effectiveConfig],
+  );
+
+  const selectedQuote = useMemo(
+    () => calculateCardInstallmentOption(effectiveBaseCents, installments, effectiveConfig),
+    [effectiveBaseCents, installments, effectiveConfig],
+  );
+
+  useEffect(() => {
+    onInstallmentsChange?.(selectedQuote);
+  }, [selectedQuote.installments, selectedQuote.totalAmountCents, selectedQuote.feeCents]);
 
   useEffect(() => {
     if (window.MercadoPago) {
@@ -147,7 +188,7 @@ export function TransparentCardForm({
           token: tokenRes.id,
           paymentMethodId: pm.id,
           issuerId: pm.issuer?.id ? String(pm.issuer.id) : undefined,
-          installments,
+          installments: selectedQuote.installments,
           payerEmail: defaultEmail || undefined,
           payerCpf: cleanCpf || undefined,
         }),
@@ -219,16 +260,52 @@ export function TransparentCardForm({
       </div>
 
       <Select
-        label="Parcelamento"
-        value={String(installments)}
+        label={`Parcelamento (até ${effectiveConfig.maxInstallments}x)`}
+        value={String(selectedQuote.installments)}
         onChange={(e) => setInstallments(Number(e.target.value))}
       >
-        {[1, 2, 3, 4, 5, 6, 10, 12].map((n) => (
-          <option key={n} value={n}>
-            {n}x de {formatCurrencyBrl(Math.round(amountCents / n))} {n === 1 ? '(à vista)' : ''}
+        {installmentOptions.map((opt) => (
+          <option key={opt.installments} value={opt.installments}>
+            {opt.installments}x de {formatCurrencyBrl(opt.installmentAmountCents)} — Total{' '}
+            {formatCurrencyBrl(opt.totalAmountCents)}
+            {opt.passThroughApplied
+              ? opt.installments === 1
+                ? ` (à vista • taxa ${formatPercentBr(opt.feeRatePercent)})`
+                : ` (com juros/taxa)`
+              : opt.installments === 1
+                ? ' (à vista)'
+                : ' (sem juros)'}
           </option>
         ))}
       </Select>
+
+      {/* Live Transparent Breakdown */}
+      <div className="space-y-1.5 rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] p-3.5 text-xs">
+        <div className="flex items-center justify-between gap-2 text-[#594E5C]">
+          <span>Valor do plano</span>
+          <span className="font-semibold text-[#1F1722]">
+            {formatCurrencyBrl(selectedQuote.baseAmountCents)}
+          </span>
+        </div>
+        {selectedQuote.passThroughApplied && (
+          <div className="flex items-center justify-between gap-2 text-[#7A5106]">
+            <span>
+              Taxa / juros do cartão ({selectedQuote.installments}x •{' '}
+              {formatPercentBr(selectedQuote.feeRatePercent)})
+            </span>
+            <span className="font-semibold">+{formatCurrencyBrl(selectedQuote.feeCents)}</span>
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 border-t border-[#DFD2E3] pt-2 text-sm font-bold text-[#3E0049]">
+          <span>
+            Total a pagar{' '}
+            <span className="text-xs font-semibold text-[#594E5C]">
+              ({selectedQuote.installments}x de {formatCurrencyBrl(selectedQuote.installmentAmountCents)})
+            </span>
+          </span>
+          <span>{formatCurrencyBrl(selectedQuote.totalAmountCents)}</span>
+        </div>
+      </div>
 
       {error && (
         <div className="rounded-xl border border-[#F2CAD0] bg-[#FDF0F2] px-3.5 py-2.5 text-xs text-[#942435]">
@@ -238,7 +315,13 @@ export function TransparentCardForm({
 
       <Button type="submit" fullWidth size="lg" loading={processing} disabled={!sdkReady}>
         <CreditCard className="h-4 w-4" />
-        {sdkReady ? `Pagar ${formatCurrencyBrl(amountCents)}` : 'Carregando ambiente seguro...'}
+        {sdkReady
+          ? `Pagar ${formatCurrencyBrl(selectedQuote.totalAmountCents)}${
+              selectedQuote.installments > 1
+                ? ` (${selectedQuote.installments}x de ${formatCurrencyBrl(selectedQuote.installmentAmountCents)})`
+                : ''
+            }`
+          : 'Carregando ambiente seguro...'}
       </Button>
     </form>
   );
