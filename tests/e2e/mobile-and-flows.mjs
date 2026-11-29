@@ -395,6 +395,14 @@ async function run() {
     await aPage.getByRole('button', { name: /Confirmar exclusão/i }).click();
     await aPage.waitForSelector('text=Pacote excluído definitivamente.');
 
+    // Admin Coupons & Instagram Campaigns (/studio-elo-7k9m/produtos?aba=cupons)
+    await aPage.getByRole('button', { name: /Cupons & Campanhas/i }).click();
+    await aPage.getByRole('button', { name: /Novo cupom/i }).click();
+    await aPage.locator('[role="dialog"] input').nth(0).fill('INSTA10');
+    await aPage.getByRole('button', { name: /Criar cupom/i }).click();
+    await aPage.waitForSelector('text=INSTA10');
+    await aPage.waitForSelector('text=10% OFF');
+
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/mentorias`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Recorrentes');
     await aPage.getByRole('button', { name: /^Agendar mentoria$/i }).click();

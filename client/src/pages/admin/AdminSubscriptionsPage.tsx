@@ -409,6 +409,24 @@ export function AdminSubscriptionsPage() {
                       </Button>
                     </Link>
                   )}
+                  {sub.billing_cycle === 'mensal' && digitsPhone && (
+                    <a
+                      href={`https://wa.me/${digitsPhone.startsWith('55') ? digitsPhone : `55${digitsPhone}`}?text=${encodeURIComponent(
+                        `Olá ${sub.client_name.split(' ')[0]}! Aqui é da Mentoria ELO. Sua assinatura mensal (${sub.product_name}) ${
+                          sub.expires_at
+                            ? `vence em ${formatDateTimeSp(sub.expires_at).date}`
+                            : 'está próxima da renovação'
+                        }. Para renovar em 1 clique via Pix ou Cartão (+30 dias e +2 sessões), acesse: ${window.location.origin}/app/perfil?renovar=1`,
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block"
+                    >
+                      <Button size="sm" variant="gold" fullWidth className="whitespace-nowrap text-xs">
+                        Aviso renovação
+                      </Button>
+                    </a>
+                  )}
                   <Link to={`/studio-elo-7k9m/clientes/${sub.user_id}`} className="block sm:ml-auto">
                     <Button size="sm" variant="ghost" fullWidth className="whitespace-nowrap text-xs">
                       Gerenciar

@@ -86,10 +86,12 @@ export interface MentorCertificate {
 
 export interface TestimonialItem {
   id: string;
+  user_id?: string | null;
   author_name: string;
   author_role: string;
   quote: string;
   rating: number;
+  status?: 'pending' | 'approved' | 'rejected';
   featured?: boolean;
   sort_order: number;
 }

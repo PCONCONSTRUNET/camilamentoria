@@ -146,6 +146,21 @@ export function createAdminCertificatesRouter(getDb: () => DbClient): Router {
         metadata: { certificateId: id, certificateCode },
       });
 
+      const existingTestimonial = await db.get<{ id: string }>(
+        'SELECT id FROM testimonials WHERE user_id = ? LIMIT 1',
+        member.id,
+      );
+      if (!existingTestimonial) {
+        await createNotification(db, {
+          userId: member.id,
+          type: 'testimonial_invite',
+          title: 'Parabéns! Que tal avaliar sua jornada?',
+          body: 'Você concluiu seu ciclo e recebeu o certificado. Deixe uma nota e um breve depoimento sobre sua experiência na Mentoria ELO!',
+          linkUrl: '/app?avaliar=1',
+          metadata: { certificateId: id },
+        });
+      }
+
       await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',

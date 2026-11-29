@@ -11,6 +11,7 @@ import {
   getMemberActiveEnrollments,
 } from '../services/access/AccessService.js';
 import { recordAuditLog } from '../services/audit.js';
+import { runSubscriptionExpirySweep } from '../services/notifications/NotificationService.js';
 import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { uploadExerciseAttachment, uploadPublicImage } from '../utils/uploads.js';
@@ -145,6 +146,52 @@ export function createMemberRouter(getDb: () => DbClient): Router {
       remaining: Math.max(0, granted - completed),
       certificateRequired: 6,
       certificateEligible: completed >= 6,
+    };
+  }
+
+  async function getMemberTestimonialPrompt(
+    db: DbClient,
+    userId: string,
+    completedSessions?: number,
+    certificatesCount?: number,
+  ) {
+    const [completedCount, certsCount, existingTestimonial] = await Promise.all([
+      completedSessions !== undefined
+        ? Promise.resolve(completedSessions)
+        : db
+            .get<{ cnt: number }>(
+              "SELECT COUNT(*) AS cnt FROM mentorships WHERE user_id = ? AND status = 'completed'",
+              userId,
+            )
+            .then((r) => Number(r?.cnt ?? 0)),
+      certificatesCount !== undefined
+        ? Promise.resolve(certificatesCount)
+        : db
+            .get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM certificates WHERE user_id = ?', userId)
+            .then((r) => Number(r?.cnt ?? 0)),
+      db.get<{
+        id: string;
+        rating: number;
+        author_role: string;
+        quote: string;
+        status: string;
+        featured: number;
+        created_at: string;
+      }>(
+        'SELECT id, rating, author_role, quote, status, featured, created_at FROM testimonials WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
+        userId,
+      ),
+    ]);
+
+    return {
+      eligible: completedCount >= 6 || certsCount > 0,
+      hasCertificate: certsCount > 0,
+      submitted: existingTestimonial
+        ? {
+            ...existingTestimonial,
+            featured: existingTestimonial.featured === 1,
+          }
+        : null,
     };
   }
 
@@ -341,6 +388,13 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         userId,
       );
 
+      const sessionsSummary = await getMemberSessionsSummary(db, userId);
+      const testimonialPrompt = await getMemberTestimonialPrompt(db, userId, sessionsSummary.completed);
+
+      void runSubscriptionExpirySweep(db).catch(() => {
+        // Never block member home load
+      });
+
       res.json({
         firstName,
         continueLesson,
@@ -349,7 +403,8 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         announcements,
         unreadNotificationsCount: Number(unreadNotifications?.count ?? 0),
         joinLeadMinutes: leadMin,
-        sessionsSummary: await getMemberSessionsSummary(db, userId),
+        sessionsSummary,
+        testimonialPrompt,
       });
     } catch (err) {
       next(err);
@@ -833,6 +888,9 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         id: string;
         product_id: string;
         amount_cents: number;
+        original_amount_cents: number | null;
+        discount_cents: number;
+        coupon_code: string | null;
         currency: string;
         gateway: string;
         payment_method: string;
@@ -846,7 +904,8 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         product_name: string;
         billing_cycle: string;
       }>(
-        `SELECT pay.id, pay.product_id, pay.amount_cents, pay.currency, pay.gateway, pay.payment_method,
+        `SELECT pay.id, pay.product_id, pay.amount_cents, pay.original_amount_cents,
+                pay.discount_cents, pay.coupon_code, pay.currency, pay.gateway, pay.payment_method,
                 pay.provider_payment_id, pay.card_brand, pay.card_last4, pay.notes,
                 pay.status, pay.paid_at, pay.created_at, pr.name AS product_name, pr.billing_cycle
          FROM payments pay
@@ -941,6 +1000,12 @@ export function createMemberRouter(getDb: () => DbClient): Router {
           };
         })(),
         certificates,
+        testimonialPrompt: await getMemberTestimonialPrompt(
+          db,
+          userId,
+          Number(completedSessionsRow?.cnt ?? 0),
+          certificates.length,
+        ),
       });
     } catch (err) {
       next(err);
@@ -1056,6 +1121,83 @@ export function createMemberRouter(getDb: () => DbClient): Router {
 
       const created = await db.get('SELECT * FROM refund_requests WHERE id = ?', id);
       res.status(201).json({ refundRequest: created });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const memberTestimonialSchema = z.object({
+    rating: z.number().int().min(1).max(5).default(5),
+    authorRole: z.string().max(100).optional().default(''),
+    quote: z
+      .string()
+      .min(10, 'Compartilhe pelo menos 10 caracteres sobre sua experiência.')
+      .max(800, 'Limite de 800 caracteres.'),
+  });
+
+  // Member satisfaction survey + testimonial submission (unlocked after 6 sessions or certificate)
+  router.post('/testimonial', async (req, res, next) => {
+    try {
+      const parsed = memberTestimonialSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const userId = req.user!.id;
+      const promptInfo = await getMemberTestimonialPrompt(db, userId);
+
+      if (!promptInfo.eligible) {
+        res.status(403).json({
+          error:
+            'A pesquisa de satisfação e depoimento é liberada após concluir 6 sessões ou receber seu certificado.',
+        });
+        return;
+      }
+
+      if (promptInfo.submitted) {
+        res.status(409).json({
+          error: 'Você já enviou sua avaliação da Mentoria ELO. Obrigada por compartilhar!',
+        });
+        return;
+      }
+
+      const id = newId();
+      const now = nowIso();
+      const d = parsed.data;
+      await db.run(
+        `INSERT INTO testimonials (
+          id, user_id, author_name, author_role, quote, rating, status, featured, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)`,
+        id,
+        userId,
+        req.user!.fullName,
+        d.authorRole.trim() || 'Aluna Mentoria ELO',
+        d.quote.trim(),
+        d.rating,
+        now,
+        now,
+      );
+
+      await recordAuditLog(db, {
+        actorId: userId,
+        actorRole: 'member',
+        action: 'testimonial.submitted',
+        entityType: 'testimonial',
+        entityId: id,
+        summary: `${req.user!.fullName} enviou avaliação (${d.rating}★) e depoimento para aprovação.`,
+        metadata: { rating: d.rating },
+        ipAddress: req.ip,
+      });
+
+      const created = await db.get<Record<string, unknown>>(
+        'SELECT id, rating, author_role, quote, status, featured, created_at FROM testimonials WHERE id = ?',
+        id,
+      );
+      res.status(201).json({
+        testimonial: created ? { ...created, featured: created.featured === 1 } : null,
+      });
     } catch (err) {
       next(err);
     }

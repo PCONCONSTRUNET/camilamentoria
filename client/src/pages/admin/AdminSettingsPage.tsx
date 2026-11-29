@@ -56,6 +56,7 @@ export function AdminSettingsPage() {
 
   const [tab, setTab] = useState<SettingsTab>(() => {
     if (searchParams.get('google') || searchParams.get('integracao') === 'google') return 'google';
+    if (searchParams.get('secao') === 'depoimentos') return 'sobre';
     const qTab = searchParams.get('tab');
     if (
       qTab === 'geral' ||
@@ -376,6 +377,35 @@ export function AdminSettingsPage() {
     }
   }
 
+  async function handleTestimonialModeration(
+    t: TestimonialItem,
+    nextStatus: 'approved' | 'rejected',
+  ) {
+    try {
+      await apiFetch(`/api/admin/testimonials/${t.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          authorName: t.author_name,
+          authorRole: t.author_role,
+          quote: t.quote,
+          rating: t.rating,
+          status: nextStatus,
+          featured: nextStatus === 'approved',
+          sortOrder: t.sort_order ?? 0,
+        }),
+      });
+      showToast(
+        nextStatus === 'approved'
+          ? 'Depoimento aprovado e publicado na Home!'
+          : 'Depoimento marcado como oculto/recusado.',
+        nextStatus === 'approved' ? 'success' : 'info',
+      );
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao moderar depoimento.', 'error');
+    }
+  }
+
   async function connectGoogle() {
     try {
       const res = await apiFetch<{ url: string }>('/api/admin/integrations/google/auth-url');
@@ -631,9 +661,15 @@ export function AdminSettingsPage() {
                             )}
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <Badge tone={t.featured !== false ? 'success' : 'neutral'}>
-                              {t.featured !== false ? 'Na Home' : 'Oculto'}
-                            </Badge>
+                            {t.status === 'pending' ? (
+                              <Badge tone="warning">Aguardando aprovação</Badge>
+                            ) : t.status === 'rejected' ? (
+                              <Badge tone="danger">Recusado</Badge>
+                            ) : (
+                              <Badge tone={t.featured !== false ? 'success' : 'neutral'}>
+                                {t.featured !== false ? 'Na Home' : 'Oculto'}
+                              </Badge>
+                            )}
                             <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#A86F05]">
                               <Star className="h-3 w-3 fill-[#C98C0E] text-[#C98C0E]" />
                               {t.rating}
@@ -641,7 +677,29 @@ export function AdminSettingsPage() {
                           </div>
                         </div>
                         <p className="text-xs leading-relaxed text-[#433946]">“{t.quote}”</p>
-                        <div className="flex items-center gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {t.status === 'pending' && (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                onClick={() => void handleTestimonialModeration(t, 'approved')}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Aprovar e publicar
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="text-[#942435]"
+                                onClick={() => void handleTestimonialModeration(t, 'rejected')}
+                              >
+                                Recusar
+                              </Button>
+                            </>
+                          )}
                           <Button
                             type="button"
                             size="sm"

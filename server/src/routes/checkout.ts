@@ -10,6 +10,7 @@ import {
   expireStalePendingPayments,
   getGatewayAdapter,
 } from '../services/payments/PaymentService.js';
+import { validateAndCalculateCoupon } from '../services/payments/CouponService.js';
 import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
 import { recordAuditLog } from '../services/audit.js';
 import type { GatewayName } from '../services/payments/PaymentGateway.js';
@@ -37,6 +38,7 @@ const checkoutSchema = z.object({
   productId: z.string().min(1),
   paymentMethod: z.enum(['pix', 'credit_card']),
   gateway: z.enum(['efi', 'mercadopago', 'stripe']).optional(),
+  couponCode: z.string().max(40).optional(),
   customer: z
     .object({
       fullName: z.string().min(2, 'Informe seu nome completo.'),
@@ -190,13 +192,37 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       const adapter = getGatewayAdapter(selectedGateway);
       const adapterStatus = adapter.getStatus();
 
-      const paymentId = newId();
       const now = nowIso();
+      let finalAmountCents = product.price_cents;
+      let originalAmountCents: number | null = null;
+      let discountCents = 0;
+      let appliedCouponId: string | null = null;
+      let appliedCouponCode: string | null = null;
+
+      if (parsed.data.couponCode && parsed.data.couponCode.trim()) {
+        const couponRes = await validateAndCalculateCoupon(
+          db,
+          parsed.data.couponCode,
+          product.price_cents,
+          now,
+        );
+        if (!couponRes.ok) {
+          res.status(400).json({ error: couponRes.error });
+          return;
+        }
+        appliedCouponId = couponRes.data.couponId;
+        appliedCouponCode = couponRes.data.code;
+        discountCents = couponRes.data.discountCents;
+        originalAmountCents = couponRes.data.originalAmountCents;
+        finalAmountCents = couponRes.data.finalAmountCents;
+      }
+
+      const paymentId = newId();
 
       if (adapterStatus.configured) {
         const gatewayResult = await adapter.createCheckout({
           paymentId,
-          amountCents: product.price_cents,
+          amountCents: finalAmountCents,
           currency: product.currency,
           productName: product.name,
           customerName,
@@ -210,12 +236,13 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         await db.run(
           `INSERT INTO payments (
             id, user_id, product_id, amount_cents, currency, gateway, payment_method,
-            provider_payment_id, status, checkout_url, pix_copy_paste, pix_qr_code, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            provider_payment_id, status, checkout_url, pix_copy_paste, pix_qr_code,
+            coupon_id, coupon_code, discount_cents, original_amount_cents, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           paymentId,
           userId,
           product.id,
-          product.price_cents,
+          finalAmountCents,
           product.currency,
           selectedGateway,
           parsed.data.paymentMethod,
@@ -224,6 +251,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           gatewayResult.checkoutUrl ?? null,
           gatewayResult.pixCopyPaste ?? null,
           gatewayResult.pixQrCode ?? null,
+          appliedCouponId,
+          appliedCouponCode,
+          discountCents,
+          originalAmountCents,
           now,
           now,
         );
@@ -234,7 +265,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           action: 'checkout.initiated',
           entityType: 'payment',
           entityId: paymentId,
-          summary: `Novo pedido iniciado (${parsed.data.paymentMethod.toUpperCase()}): ${customerName} — ${product.name}`,
+          summary: `Novo pedido iniciado (${parsed.data.paymentMethod.toUpperCase()}): ${customerName} — ${product.name}${appliedCouponCode ? ` (Cupom ${appliedCouponCode})` : ''}`,
           ipAddress: req.ip,
         });
 
@@ -245,7 +276,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
             status: gatewayResult.status,
             gateway: selectedGateway,
             paymentMethod: parsed.data.paymentMethod,
-            amountCents: product.price_cents,
+            amountCents: finalAmountCents,
+            originalAmountCents,
+            discountCents,
+            couponCode: appliedCouponCode,
             checkoutUrl: gatewayResult.checkoutUrl ?? null,
             pixCopyPaste: gatewayResult.pixCopyPaste ?? null,
             pixQrCode: gatewayResult.pixQrCode ?? null,
@@ -260,16 +294,21 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       await db.run(
         `INSERT INTO payments (
           id, user_id, product_id, amount_cents, currency, gateway, payment_method,
-          provider_payment_id, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+          provider_payment_id, status, coupon_id, coupon_code, discount_cents, original_amount_cents,
+          notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
         paymentId,
         userId,
         product.id,
-        product.price_cents,
+        finalAmountCents,
         product.currency,
         selectedGateway,
         parsed.data.paymentMethod,
         providerPaymentId,
+        appliedCouponId,
+        appliedCouponCode,
+        discountCents,
+        originalAmountCents,
         `Gateway ${selectedGateway} aguardando configuração de credenciais`,
         now,
         now,
@@ -281,7 +320,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         action: 'checkout.initiated',
         entityType: 'payment',
         entityId: paymentId,
-        summary: `Novo pedido pendente (${parsed.data.paymentMethod.toUpperCase()}): ${customerName} — ${product.name}`,
+        summary: `Novo pedido pendente (${parsed.data.paymentMethod.toUpperCase()}): ${customerName} — ${product.name}${appliedCouponCode ? ` (Cupom ${appliedCouponCode})` : ''}`,
         ipAddress: req.ip,
       });
 
@@ -292,7 +331,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           status: 'pending',
           gateway: selectedGateway,
           paymentMethod: parsed.data.paymentMethod,
-          amountCents: product.price_cents,
+          amountCents: finalAmountCents,
+          originalAmountCents,
+          discountCents,
+          couponCode: appliedCouponCode,
           checkoutUrl: null,
           pixCopyPaste: null,
           pixQrCode: null,

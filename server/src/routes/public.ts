@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { DbClient } from '../db/connection.js';
 import { getPublicVapidKey } from '../services/notifications/WebPushService.js';
 import { listGatewayStatuses } from '../services/payments/PaymentService.js';
+import { validateAndCalculateCoupon } from '../services/payments/CouponService.js';
 import { createRateLimiter } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 
@@ -120,10 +121,41 @@ export function createPublicRouter(getDb: () => DbClient): Router {
       const rows = await db.all<Record<string, unknown>>(
         `SELECT id, author_name, author_role, quote, rating, sort_order
          FROM testimonials
-         WHERE featured = 1
+         WHERE featured = 1 AND status = 'approved'
          ORDER BY sort_order ASC, created_at DESC`,
       );
       res.json({ testimonials: rows });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/coupons/validate', async (req, res, next) => {
+    try {
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      const productId = typeof req.body?.productId === 'string' ? req.body.productId : '';
+      if (!code.trim() || !productId.trim()) {
+        res.status(400).json({ error: 'Informe o cupom e o plano selecionado.' });
+        return;
+      }
+
+      const db = getDb();
+      const product = await db.get<{ id: string; price_cents: number }>(
+        "SELECT id, price_cents FROM products WHERE id = ? AND status = 'active' LIMIT 1",
+        productId.trim(),
+      );
+      if (!product) {
+        res.status(404).json({ error: 'Produto não encontrado.' });
+        return;
+      }
+
+      const check = await validateAndCalculateCoupon(db, code, product.price_cents);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+
+      res.json({ valid: true, coupon: check.data });
     } catch (err) {
       next(err);
     }

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Package,
   Plus,
   Sparkles,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
@@ -17,6 +19,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
+import { AdminCouponsPanel } from '../../components/admin/AdminCouponsPanel';
 import {
   apiFetch,
   ApiError,
@@ -74,6 +77,8 @@ const SESSION_QUICK_COUNTS = [1, 2, 4, 6, 12];
 
 export function AdminProductsPage() {
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const adminTab: 'pacotes' | 'cupons' = searchParams.get('aba') === 'cupons' ? 'cupons' : 'pacotes';
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [modules, setModules] = useState<Array<{ id: string; title: string }>>([]);
   const [loading, setLoading] = useState(true);
@@ -333,18 +338,54 @@ export function AdminProductsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
-            Pacotes, Cursos & Mentorias
+            Pacotes, Cursos & Cupons
           </h1>
           <p className="text-sm text-[#433946]">
-            Crie, edite ou exclua pacotes de cursos e mentorias — com quantidade de sessões (Mensal,
-            6 sessões) ou acesso Anual / Contínuo somente aos conteúdos, sem sessões.
+            {adminTab === 'pacotes'
+              ? 'Crie, edite ou exclua pacotes de cursos e mentorias — com quantidade de sessões ou acesso somente aos conteúdos.'
+              : 'Gerencie cupons de desconto (% ou R$) para campanhas de Instagram, lançamentos e ex-alunas.'}
           </p>
         </div>
-        <Button onClick={openNew}>
-          <Plus className="h-4 w-4" />
-          Criar pacote / plano
-        </Button>
+        {adminTab === 'pacotes' && (
+          <Button onClick={openNew}>
+            <Plus className="h-4 w-4" />
+            Criar pacote / plano
+          </Button>
+        )}
       </div>
+
+      {/* Section Switcher */}
+      <div className="grid grid-cols-2 gap-2 sm:max-w-md">
+        <button
+          type="button"
+          onClick={() => setSearchParams({}, { replace: true })}
+          className={`flex min-h-[42px] items-center justify-center gap-2 rounded-xl border-[1.5px] px-3 text-xs font-semibold transition sm:text-sm ${
+            adminTab === 'pacotes'
+              ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
+              : 'border-[#D4C4D8] bg-white text-[#564D58] hover:border-[#3E0049]'
+          }`}
+        >
+          <Package className="h-4 w-4" />
+          Pacotes & Planos
+        </button>
+        <button
+          type="button"
+          onClick={() => setSearchParams({ aba: 'cupons' }, { replace: true })}
+          className={`flex min-h-[42px] items-center justify-center gap-2 rounded-xl border-[1.5px] px-3 text-xs font-semibold transition sm:text-sm ${
+            adminTab === 'cupons'
+              ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
+              : 'border-[#D4C4D8] bg-white text-[#564D58] hover:border-[#3E0049]'
+          }`}
+        >
+          <Tag className="h-4 w-4" />
+          Cupons & Campanhas
+        </button>
+      </div>
+
+      {adminTab === 'cupons' ? (
+        <AdminCouponsPanel />
+      ) : (
+        <>
 
       {/* Filter Tabs */}
       <div className="no-scrollbar -mx-3.5 flex gap-1.5 overflow-x-auto px-3.5 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
@@ -492,6 +533,8 @@ export function AdminProductsPage() {
             onShowAll={productsPage.showAll}
             itemLabel="pacotes"
           />
+        </>
+      )}
         </>
       )}
 

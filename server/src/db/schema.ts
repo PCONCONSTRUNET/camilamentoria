@@ -407,6 +407,32 @@ CREATE TABLE IF NOT EXISTS mentorship_reminders_sent (
   UNIQUE(kind, mentorship_id, user_id, offset_minutes)
 );
 
+CREATE TABLE IF NOT EXISTS subscription_reminders_sent (
+  id TEXT PRIMARY KEY,
+  enrollment_id TEXT NOT NULL REFERENCES enrollments(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reminder_stage TEXT NOT NULL CHECK(reminder_stage IN ('3_days', 'due_today')),
+  sent_at TEXT NOT NULL,
+  UNIQUE(enrollment_id, reminder_stage)
+);
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  campaign_source TEXT NOT NULL DEFAULT '',
+  discount_type TEXT NOT NULL CHECK(discount_type IN ('percent', 'fixed')),
+  discount_value INTEGER NOT NULL CHECK(discount_value > 0),
+  max_uses INTEGER,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons(code);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,
   actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -456,10 +482,12 @@ CREATE INDEX IF NOT EXISTS idx_mentor_certificates_order ON mentor_certificates(
 
 CREATE TABLE IF NOT EXISTS testimonials (
   id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   author_name TEXT NOT NULL,
   author_role TEXT NOT NULL DEFAULT '',
   quote TEXT NOT NULL,
   rating INTEGER NOT NULL DEFAULT 5 CHECK(rating >= 1 AND rating <= 5),
+  status TEXT NOT NULL DEFAULT 'approved' CHECK(status IN ('pending', 'approved', 'rejected')),
   featured INTEGER NOT NULL DEFAULT 1,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -520,6 +548,28 @@ export async function initializeSchema(db: DbClient): Promise<void> {
       await db.exec("ALTER TABLE mentorships ADD COLUMN meeting_channel TEXT NOT NULL DEFAULT 'meet'");
     }
 
+    const paymentCols = (await db.all<{ name: string }>('PRAGMA table_info(payments)')).map((c) => c.name);
+    if (!paymentCols.includes('coupon_id')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN coupon_id TEXT');
+    }
+    if (!paymentCols.includes('coupon_code')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN coupon_code TEXT');
+    }
+    if (!paymentCols.includes('discount_cents')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!paymentCols.includes('original_amount_cents')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN original_amount_cents INTEGER');
+    }
+
+    const testimonialCols = (await db.all<{ name: string }>('PRAGMA table_info(testimonials)')).map((c) => c.name);
+    if (!testimonialCols.includes('user_id')) {
+      await db.exec('ALTER TABLE testimonials ADD COLUMN user_id TEXT');
+    }
+    if (!testimonialCols.includes('status')) {
+      await db.exec("ALTER TABLE testimonials ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'");
+    }
+
     const settingsCols = (await db.all<{ name: string }>('PRAGMA table_info(platform_settings)')).map(
       (c) => c.name,
     );
@@ -553,6 +603,12 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec("ALTER TABLE products ADD COLUMN IF NOT EXISTS mentorship_format TEXT NOT NULL DEFAULT 'hibrida'");
     await db.exec('ALTER TABLE products ADD COLUMN IF NOT EXISTS show_on_landing INTEGER NOT NULL DEFAULT 1');
     await db.exec("ALTER TABLE mentorships ADD COLUMN IF NOT EXISTS meeting_channel TEXT NOT NULL DEFAULT 'meet'");
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS coupon_id TEXT');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS coupon_code TEXT');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS discount_cents INTEGER NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS original_amount_cents INTEGER');
+    await db.exec('ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS user_id TEXT');
+    await db.exec("ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'approved'");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS refund_policy TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_title TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_description TEXT NOT NULL DEFAULT ''");

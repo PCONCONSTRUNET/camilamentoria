@@ -10,7 +10,10 @@ import { seedDevelopmentData } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
 import { createDatabaseBackup } from '../src/db/backup.js';
 import { GoogleCalendarMeetProvider } from '../src/services/conference/GoogleCalendarMeetProvider.js';
-import { runReminderSweep } from '../src/services/notifications/NotificationService.js';
+import {
+  runReminderSweep,
+  runSubscriptionExpirySweep,
+} from '../src/services/notifications/NotificationService.js';
 import { parseSaoPauloDateTime } from '../src/utils/timezone.js';
 import { env } from '../src/config/env.js';
 
@@ -962,6 +965,229 @@ test('Monthly subscription expiration & renewal extends validity and adds +2 ses
     assert.ok(new Date(homeAfterRenew.sessionsSummary.expiresAt).getTime() > Date.now() + 25 * 86_400_000);
   } finally {
     env.mercadoPagoWebhookSecret = prevMpSecret;
+    server.close();
+    await db.close();
+  }
+});
+
+test('Monthly expiry sweep notifies 3 days before and on due date with /app/perfil?renovar=1 without duplicates', async () => {
+  const { db, server } = await startTestServer();
+  try {
+    const monthlyProduct = await db.get<{ id: string }>(
+      "SELECT id FROM products WHERE billing_cycle = 'mensal' LIMIT 1",
+    );
+    const beatriz = await db.get<{ id: string }>(
+      "SELECT id FROM users WHERE email = 'beatriz@exemplo.com' LIMIT 1",
+    );
+    assert.ok(monthlyProduct && beatriz);
+
+    const nowMs = Date.now();
+    const inTwoDaysIso = new Date(nowMs + 48 * 3_600_000).toISOString();
+    const enrollId = 'enroll-expiry-probe';
+    await db.run(
+      `INSERT INTO enrollments (
+        id, user_id, product_id, source, status,
+        individual_mentorships_granted, group_mentorships_access, granted_at, expires_at, created_at, updated_at
+      ) VALUES (?, ?, ?, 'manual', 'active', 2, 0, ?, ?, ?, ?)`,
+      enrollId,
+      beatriz.id,
+      monthlyProduct.id,
+      new Date(nowMs - 28 * 86_400_000).toISOString(),
+      inTwoDaysIso,
+      new Date(nowMs - 28 * 86_400_000).toISOString(),
+      new Date(nowMs - 28 * 86_400_000).toISOString(),
+    );
+
+    const sent3d = await runSubscriptionExpirySweep(db, new Date(nowMs));
+    assert.equal(sent3d, 1);
+
+    // Repeat sweep immediately -> deduplicated
+    const sentRepeat = await runSubscriptionExpirySweep(db, new Date(nowMs));
+    assert.equal(sentRepeat, 0);
+
+    // Fast forward to expiration day -> sends due_today alert
+    const sentDue = await runSubscriptionExpirySweep(db, new Date(nowMs + 49 * 3_600_000));
+    assert.equal(sentDue, 1);
+
+    const notifs = await db.all<{ link_url: string; type: string }>(
+      "SELECT link_url, type FROM notifications WHERE user_id = ? AND type = 'subscription_expiring'",
+      beatriz.id,
+    );
+    assert.equal(notifs.length, 2);
+    assert.equal(notifs[0]?.link_url, '/app/perfil?renovar=1');
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Discount coupons CRUD, validation, checkout discount, and approval usage count', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevMpSecret = env.mercadoPagoWebhookSecret;
+  env.mercadoPagoWebhookSecret = 'mp-coupon-secret-123';
+
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    assert.equal(admin.res.status, 200);
+
+    const createRes = await fetch(`${baseUrl}/api/admin/coupons`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        code: 'insta20',
+        description: 'Campanha Stories Instagram 20% OFF',
+        campaignSource: 'Instagram',
+        discountType: 'percent',
+        discountValue: 20,
+        maxUses: 2,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createdCoupon = ((await createRes.json()) as { coupon: { code: string } }).coupon;
+    assert.equal(createdCoupon.code, 'INSTA20');
+
+    const product = await db.get<{ id: string; price_cents: number }>(
+      "SELECT id, price_cents FROM products WHERE status = 'active' LIMIT 1",
+    );
+    assert.ok(product);
+
+    const valRes = await fetch(`${baseUrl}/api/public/coupons/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'INSTA20', productId: product.id }),
+    });
+    assert.equal(valRes.status, 200);
+    const valJson = (await valRes.json()) as {
+      coupon: { discountCents: number; finalAmountCents: number };
+    };
+    const expectedDiscount = Math.round((product.price_cents * 20) / 100);
+    assert.equal(valJson.coupon.discountCents, expectedDiscount);
+    assert.equal(valJson.coupon.finalAmountCents, product.price_cents - expectedDiscount);
+
+    const beatriz = await loginAs(baseUrl, 'beatriz@exemplo.com', 'Mentoria@2026', 'member');
+    const initRes = await fetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: beatriz.cookie },
+      body: JSON.stringify({
+        productId: product.id,
+        paymentMethod: 'pix',
+        gateway: 'mercadopago',
+        couponCode: 'insta20',
+      }),
+    });
+    assert.equal(initRes.status, 201);
+    const payBody = (await initRes.json()) as {
+      payment: { id: string; providerPaymentId: string; amountCents: number; couponCode: string };
+    };
+    assert.equal(payBody.payment.couponCode, 'INSTA20');
+    assert.equal(payBody.payment.amountCents, product.price_cents - expectedDiscount);
+
+    const ts = String(Math.floor(Date.now() / 1000));
+    const reqId = 'coupon-wh-1';
+    const v1 = crypto
+      .createHmac('sha256', env.mercadoPagoWebhookSecret)
+      .update(`id:${payBody.payment.providerPaymentId};request-id:${reqId};ts:${ts};`)
+      .digest('hex');
+
+    const wh = await fetch(`${baseUrl}/api/webhooks/mercadopago`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-request-id': reqId,
+        'x-signature': `ts=${ts},v1=${v1}`,
+      },
+      body: JSON.stringify({
+        type: 'payment',
+        data: { id: payBody.payment.providerPaymentId, status: 'approved' },
+      }),
+    });
+    assert.equal(wh.status, 200);
+
+    const couponRow = await db.get<{ used_count: number }>(
+      "SELECT used_count FROM coupons WHERE code = 'INSTA20'",
+    );
+    assert.equal(couponRow?.used_count, 1);
+  } finally {
+    env.mercadoPagoWebhookSecret = prevMpSecret;
+    server.close();
+    await db.close();
+  }
+});
+
+test('Post-certificate testimonial submission stays pending until admin approves for Landing Page', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const marianaLogin = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    assert.equal(marianaLogin.res.status, 200);
+
+    // Blocked before 6 completed sessions / certificate
+    const blockedRes = await fetch(`${baseUrl}/api/member/testimonial`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: marianaLogin.cookie },
+      body: JSON.stringify({ rating: 5, quote: 'Experiência transformadora na mentoria!' }),
+    });
+    assert.equal(blockedRes.status, 403);
+
+    // Admin issues certificate -> sends testimonial invite & unlocks submission
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const marianaRow = await db.get<{ id: string }>(
+      "SELECT id FROM users WHERE email = 'mariana@exemplo.com'",
+    );
+    assert.ok(marianaRow);
+
+    const certRes = await fetch(`${baseUrl}/api/admin/certificates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        userId: marianaRow.id,
+        participantName: 'Mariana Costa',
+        programName: 'Mentoria ELO',
+        workloadHours: 12,
+        completionDate: '2026-11-28',
+      }),
+    });
+    assert.equal(certRes.status, 201);
+
+    // Member submits testimonial -> pending (not visible on public Landing Page yet)
+    const submitRes = await fetch(`${baseUrl}/api/member/testimonial`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: marianaLogin.cookie },
+      body: JSON.stringify({
+        rating: 5,
+        authorRole: 'Psicóloga',
+        quote: 'As sessões individuais transformaram minha prática profissional.',
+      }),
+    });
+    assert.equal(submitRes.status, 201);
+    const createdTesti = ((await submitRes.json()) as { testimonial: { id: string; status: string } }).testimonial;
+    assert.equal(createdTesti.status, 'pending');
+
+    const pubBefore = (await (await fetch(`${baseUrl}/api/public/testimonials`)).json()) as {
+      testimonials: Array<{ id: string }>;
+    };
+    assert.equal(pubBefore.testimonials.some((t) => t.id === createdTesti.id), false);
+
+    // Admin approves -> appears on Landing Page
+    const approveRes = await fetch(`${baseUrl}/api/admin/testimonials/${createdTesti.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        authorName: 'Mariana Costa',
+        authorRole: 'Psicóloga',
+        quote: 'As sessões individuais transformaram minha prática profissional.',
+        rating: 5,
+        status: 'approved',
+        featured: true,
+        sortOrder: 0,
+      }),
+    });
+    assert.equal(approveRes.status, 200);
+
+    const pubAfter = (await (await fetch(`${baseUrl}/api/public/testimonials`)).json()) as {
+      testimonials: Array<{ id: string }>;
+    };
+    assert.equal(pubAfter.testimonials.some((t) => t.id === createdTesti.id), true);
+  } finally {
     server.close();
     await db.close();
   }

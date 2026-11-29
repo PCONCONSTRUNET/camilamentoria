@@ -161,6 +161,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           product_id: string;
           amount_cents: number;
           gateway: string;
+          coupon_id?: string | null;
           status: NormalizedPaymentStatus;
         }>('SELECT * FROM payments WHERE id = ?', input.paymentId)
       : await tx.get<{
@@ -169,6 +170,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           product_id: string;
           amount_cents: number;
           gateway: string;
+          coupon_id?: string | null;
           status: NormalizedPaymentStatus;
         }>('SELECT * FROM payments WHERE provider_payment_id = ? LIMIT 1', input.providerPaymentId ?? '');
 
@@ -301,6 +303,14 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           );
 
           enrollmentCreated = true;
+
+          if (payment.coupon_id) {
+            await tx.run(
+              'UPDATE coupons SET used_count = used_count + 1, updated_at = ? WHERE id = ?',
+              now,
+              payment.coupon_id,
+            );
+          }
 
           await createNotification(tx, {
             userId: payment.user_id,

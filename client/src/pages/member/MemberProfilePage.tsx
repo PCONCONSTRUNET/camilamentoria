@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,6 +19,7 @@ import {
   Shield,
   ShoppingBag,
   Sparkles,
+  Star,
   User,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
@@ -32,6 +33,10 @@ import {
   RenewalCheckoutModal,
   type RenewableSubscriptionInfo,
 } from '../../components/member/RenewalCheckoutModal';
+import {
+  TestimonialPromptModal,
+  type MemberTestimonialPrompt,
+} from '../../components/member/TestimonialPromptModal';
 import {
   downloadCertificatePdf,
   type CertificateRenderInput,
@@ -71,6 +76,9 @@ interface PaymentWithRefund {
   product_name: string;
   billing_cycle?: BillingCycle;
   amount_cents: number;
+  original_amount_cents?: number | null;
+  discount_cents?: number;
+  coupon_code?: string | null;
   gateway: string;
   payment_method: string;
   provider_payment_id?: string | null;
@@ -135,6 +143,7 @@ interface ProfileData {
     completion_date: string;
     issued_at: string;
   }>;
+  testimonialPrompt?: MemberTestimonialPrompt;
 }
 
 const PAY_STATUS_LABEL: Record<
@@ -175,6 +184,7 @@ export function MemberProfilePage() {
   const { config } = useConfig();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [section, setSection] = useState<ProfileSection>('hub');
   const [profile, setProfile] = useState<ProfileData | null>(null);
@@ -195,6 +205,7 @@ export function MemberProfilePage() {
 
   // Monthly renewal checkout modal
   const [renewTarget, setRenewTarget] = useState<RenewableSubscriptionInfo | null>(null);
+  const [evalModalOpen, setEvalModalOpen] = useState(false);
 
   const [pushSupported] = useState(
     () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window,
@@ -211,6 +222,23 @@ export function MemberProfilePage() {
   useEffect(() => {
     void loadProfile();
   }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    if (searchParams.get('renovar') === '1') {
+      const monthly =
+        profile.enrollments.find((en) => en.billing_cycle === 'mensal' && en.status !== 'revoked') ??
+        null;
+      if (monthly) {
+        openRenewalModal(monthly);
+      } else {
+        setSection('purchases');
+      }
+      const next = new URLSearchParams(searchParams);
+      next.delete('renovar');
+      setSearchParams(next, { replace: true });
+    }
+  }, [profile, searchParams]);
 
   useEffect(() => {
     if (!pushSupported) return;
@@ -893,6 +921,49 @@ export function MemberProfilePage() {
               </p>
             )}
           </Card>
+
+          {profile.testimonialPrompt?.eligible && (
+            <Card className="border-[#DFC6E7] bg-white p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[#3E0049]">
+                  Pesquisa de Satisfação & Depoimento
+                </p>
+                {profile.testimonialPrompt.submitted && (
+                  <Badge
+                    tone={
+                      profile.testimonialPrompt.submitted.status === 'approved'
+                        ? 'success'
+                        : profile.testimonialPrompt.submitted.status === 'rejected'
+                          ? 'danger'
+                          : 'warning'
+                    }
+                  >
+                    {profile.testimonialPrompt.submitted.status === 'approved'
+                      ? 'Publicado'
+                      : profile.testimonialPrompt.submitted.status === 'rejected'
+                        ? 'Recusado'
+                        : 'Aguardando aprovação'}
+                  </Badge>
+                )}
+              </div>
+              {profile.testimonialPrompt.submitted ? (
+                <p className="text-xs leading-relaxed text-[#564D58]">
+                  “{profile.testimonialPrompt.submitted.quote}” (
+                  {profile.testimonialPrompt.submitted.rating}/5 ★)
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-[#594E5C]">
+                    Compartilhe sua experiência após concluir sua jornada.
+                  </p>
+                  <Button size="sm" variant="primary" onClick={() => setEvalModalOpen(true)}>
+                    <Star className="h-4 w-4 fill-[#F6D37E] text-[#F6D37E]" />
+                    Avaliar e enviar depoimento
+                  </Button>
+                </div>
+              )}
+            </Card>
+          )}
         </div>
       )}
 
@@ -1039,6 +1110,14 @@ export function MemberProfilePage() {
                   {formatCurrencyBrl(selectedPayment.amount_cents)}
                 </span>
               </div>
+              {selectedPayment.coupon_code && (selectedPayment.discount_cents ?? 0) > 0 && (
+                <div className="flex justify-between gap-2 text-[#1C6445]">
+                  <span>Cupom ({selectedPayment.coupon_code}):</span>
+                  <span className="font-semibold">
+                    -{formatCurrencyBrl(selectedPayment.discount_cents ?? 0)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between gap-2">
                 <span className="text-[#665B69]">Forma de pagamento:</span>
                 <span className="font-semibold text-[#1F1722]">
@@ -1208,6 +1287,12 @@ export function MemberProfilePage() {
         subscription={renewTarget}
         onClose={() => setRenewTarget(null)}
         onRenewed={loadProfile}
+      />
+
+      <TestimonialPromptModal
+        open={evalModalOpen}
+        onClose={() => setEvalModalOpen(false)}
+        onSubmitted={loadProfile}
       />
     </div>
   );

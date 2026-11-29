@@ -1,6 +1,8 @@
 import type { DbExecutor } from '../../db/connection.js';
+import { env } from '../../config/env.js';
 import { newId } from '../../utils/crypto.js';
 import { nowIso, formatDateTimeBr } from '../../utils/timezone.js';
+import { sendEmail } from '../email/mailer.js';
 import { dispatchPushToUser } from './WebPushService.js';
 import { getAuthorizedGroupMentorshipMemberIds } from '../access/AccessService.js';
 
@@ -13,6 +15,8 @@ export type NotificationType =
   | 'mentorship_canceled'
   | 'mentorship_reminder'
   | 'group_mentorship_created'
+  | 'subscription_expiring'
+  | 'testimonial_invite'
   | 'admin_announcement';
 
 export interface CreateNotificationInput {
@@ -189,6 +193,128 @@ export async function runReminderSweep(db: DbExecutor, referenceNow = new Date()
         }
       }
     }
+  }
+
+  sentCount += await runSubscriptionExpirySweep(db, referenceNow);
+  return sentCount;
+}
+
+/**
+ * Checks active monthly subscriptions approaching expiration (<= 3 days) or due today
+ * and dispatches in-app bell + Web Push + optional SMTP email alerts with direct renewal links.
+ */
+export async function runSubscriptionExpirySweep(
+  db: DbExecutor,
+  referenceNow = new Date(),
+): Promise<number> {
+  const nowMs = referenceNow.getTime();
+  const minWindowIso = new Date(nowMs - 48 * 3_600_000).toISOString();
+  const maxWindowIso = new Date(nowMs + 74 * 3_600_000).toISOString();
+  const nowStr = referenceNow.toISOString();
+
+  const monthlyEnrollments = await db.all<{
+    enrollment_id: string;
+    user_id: string;
+    product_id: string;
+    product_name: string;
+    expires_at: string;
+    full_name: string;
+    email: string;
+  }>(
+    `SELECT e.id AS enrollment_id, e.user_id, e.product_id, p.name AS product_name,
+            e.expires_at, u.full_name, u.email
+     FROM enrollments e
+     JOIN products p ON p.id = e.product_id
+     JOIN users u ON u.id = e.user_id
+     WHERE e.status = 'active'
+       AND u.status = 'active'
+       AND p.billing_cycle = 'mensal'
+       AND e.expires_at IS NOT NULL
+       AND e.expires_at >= ?
+       AND e.expires_at <= ?`,
+    minWindowIso,
+    maxWindowIso,
+  );
+
+  let sentCount = 0;
+  for (const en of monthlyEnrollments) {
+    const newerRenewal = await db.get<{ id: string }>(
+      `SELECT id FROM enrollments
+       WHERE user_id = ? AND product_id = ? AND id != ? AND status = 'active'
+         AND (expires_at IS NULL OR expires_at > ?)
+       LIMIT 1`,
+      en.user_id,
+      en.product_id,
+      en.enrollment_id,
+      maxWindowIso,
+    );
+    if (newerRenewal) continue;
+
+    const diffHours = (new Date(en.expires_at).getTime() - nowMs) / 3_600_000;
+    const stage: '3_days' | 'due_today' | null =
+      diffHours <= 0 && diffHours >= -48
+        ? 'due_today'
+        : diffHours > 0 && diffHours <= 72
+          ? '3_days'
+          : null;
+
+    if (!stage) continue;
+
+    const already = await db.get(
+      `SELECT 1 FROM subscription_reminders_sent
+       WHERE enrollment_id = ? AND reminder_stage = ?`,
+      en.enrollment_id,
+      stage,
+    );
+    if (already) continue;
+
+    const when = formatDateTimeBr(en.expires_at);
+    const renewPath = '/app/perfil?renovar=1';
+    const renewUrl = `${env.appUrl}${renewPath}`;
+    const firstName = en.full_name.split(' ')[0];
+
+    const title =
+      stage === 'due_today'
+        ? 'Sua mensalidade vence hoje — Renove agora'
+        : 'Sua mensalidade vence em 3 dias';
+    const body =
+      stage === 'due_today'
+        ? `Olá ${firstName}, sua assinatura "${en.product_name}" venceu em ${when.date}. Toque aqui para renovar via Pix ou Cartão (+30 dias e +2 sessões).`
+        : `Olá ${firstName}, sua assinatura "${en.product_name}" vence em ${when.date}. Garanta a renovação para o próximo mês e +2 sessões.`;
+
+    await createNotification(db, {
+      userId: en.user_id,
+      type: 'subscription_expiring',
+      title,
+      body,
+      linkUrl: renewPath,
+      metadata: {
+        enrollmentId: en.enrollment_id,
+        productId: en.product_id,
+        stage,
+        expiresAt: en.expires_at,
+      },
+    });
+
+    await db.run(
+      `INSERT INTO subscription_reminders_sent (id, enrollment_id, user_id, reminder_stage, sent_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      newId(),
+      en.enrollment_id,
+      en.user_id,
+      stage,
+      nowStr,
+    );
+
+    void sendEmail({
+      to: en.email,
+      subject: `${title} — Mentoria ELO`,
+      text: `${body}\n\nLink direto para renovação:\n${renewUrl}`,
+    }).catch(() => {
+      // Optional SMTP email never breaks sweep
+    });
+
+    sentCount += 1;
   }
 
   return sentCount;

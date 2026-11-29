@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   Calendar,
   ChevronRight,
   Megaphone,
   Play,
   Sparkles,
+  Star,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -17,6 +19,10 @@ import {
   SessionsSummaryCard,
   type SessionsSummaryData,
 } from '../../components/member/SessionsSummaryCard';
+import {
+  TestimonialPromptModal,
+  type MemberTestimonialPrompt,
+} from '../../components/member/TestimonialPromptModal';
 import { PwaInstallBanner } from '../../components/brand/PwaInstallBanner';
 import { useConfig } from '../../context/ConfigContext';
 import { apiFetch, formatCountdown, formatDateTimeSp } from '../../lib/api';
@@ -60,13 +66,16 @@ interface HomeData {
     published_at: string;
   }>;
   sessionsSummary?: SessionsSummaryData;
+  testimonialPrompt?: MemberTestimonialPrompt;
 }
 
 export function MemberHomePage() {
   const { config } = useConfig();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState<HomeData | null>(null);
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [evalModalOpen, setEvalModalOpen] = useState(false);
 
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
   const scheduleWaHref = cleanWhatsApp
@@ -75,11 +84,24 @@ export function MemberHomePage() {
       )}`
     : '';
 
+  async function loadHome() {
+    const res = await apiFetch<HomeData>('/api/member/home');
+    setData(res);
+  }
+
   useEffect(() => {
-    apiFetch<HomeData>('/api/member/home')
-      .then(setData)
-      .finally(() => setLoading(false));
+    void loadHome().finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!data?.testimonialPrompt?.eligible || data.testimonialPrompt.submitted) return;
+    if (searchParams.get('avaliar') === '1') {
+      setEvalModalOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('avaliar');
+      setSearchParams(next, { replace: true });
+    }
+  }, [data?.testimonialPrompt, searchParams]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -183,6 +205,38 @@ export function MemberHomePage() {
 
       {/* Sessions Summary */}
       {sessions && <SessionsSummaryCard summary={sessions} eyebrow="Controle das suas Sessões" />}
+
+      {/* Automatic Post-Certificate Satisfaction Survey & Testimonial Prompt */}
+      {data?.testimonialPrompt?.eligible && !data.testimonialPrompt.submitted && (
+        <Card className="border-[#E5C57B] bg-gradient-to-br from-[#FFFDF7] via-[#FCF6E8] to-[#F9EED4] p-4 shadow-[0_8px_24px_rgba(168,111,5,0.08)] sm:p-5">
+          <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Badge tone="gold">
+                  <Award className="mr-1 inline h-3 w-3" />
+                  Ciclo Concluído
+                </Badge>
+              </div>
+              <h2 className="font-display text-xl font-semibold text-[#3E0049]">
+                Parabéns! Como foi sua experiência na Mentoria ELO?
+              </h2>
+              <p className="text-xs leading-relaxed text-[#433946] sm:text-sm">
+                Deixe sua avaliação e um breve depoimento para a Camila — após aprovado, ele pode
+                inspirar outras alunas na página oficial.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              className="shrink-0"
+              onClick={() => setEvalModalOpen(true)}
+            >
+              <Star className="h-4 w-4 fill-[#F6D37E] text-[#F6D37E]" />
+              Avaliar Mentoria
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {/* Continue studying */}
       {data?.continueLesson && (
@@ -423,6 +477,12 @@ export function MemberHomePage() {
           </div>
         </section>
       )}
+
+      <TestimonialPromptModal
+        open={evalModalOpen}
+        onClose={() => setEvalModalOpen(false)}
+        onSubmitted={loadHome}
+      />
     </div>
   );
 }

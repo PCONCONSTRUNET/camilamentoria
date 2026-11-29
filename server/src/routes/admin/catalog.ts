@@ -6,6 +6,7 @@ import { nowIso } from '../../utils/timezone.js';
 import { uploadLessonMedia, uploadPublicImage } from '../../utils/uploads.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { notifyUsers } from '../../services/notifications/NotificationService.js';
+import { normalizeCouponCode } from '../../services/payments/CouponService.js';
 import { createPresignedUpload, type UploadScope } from '../../services/storage/R2StorageService.js';
 
 const presignSchema = z.object({
@@ -731,6 +732,165 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
   router.delete('/lessons/:id', async (req, res, next) => {
     try {
       await getDb().run('DELETE FROM lessons WHERE id = ?', req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Discount Coupons & Instagram Campaign Codes
+  // ---------------------------------------------------------------------------
+  const couponSchema = z.object({
+    code: z.string().min(2, 'Informe o código do cupom.').max(32),
+    description: z.string().max(180).optional().default(''),
+    campaignSource: z.string().max(80).optional().default(''),
+    discountType: z.enum(['percent', 'fixed']),
+    discountValue: z.number().int().positive('Informe um valor de desconto válido.'),
+    maxUses: z.number().int().positive().nullable().optional(),
+    expiresAt: z.string().nullable().optional(),
+    active: z.boolean().optional().default(true),
+  });
+
+  router.get('/coupons', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        'SELECT * FROM coupons ORDER BY created_at DESC',
+      );
+      res.json({
+        coupons: rows.map((r) => ({ ...r, active: r.active === 1 })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/coupons', async (req, res, next) => {
+    try {
+      const parsed = couponSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const d = parsed.data;
+      if (d.discountType === 'percent' && (d.discountValue < 1 || d.discountValue > 95)) {
+        res.status(400).json({ error: 'Desconto percentual deve ficar entre 1% e 95%.' });
+        return;
+      }
+
+      const db = getDb();
+      const code = normalizeCouponCode(d.code);
+      const exists = await db.get<{ id: string }>('SELECT id FROM coupons WHERE code = ?', code);
+      if (exists) {
+        res.status(409).json({ error: `Já existe um cupom com o código ${code}.` });
+        return;
+      }
+
+      const id = newId();
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO coupons (
+          id, code, description, campaign_source, discount_type, discount_value,
+          max_uses, used_count, expires_at, active, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        id,
+        code,
+        d.description.trim(),
+        d.campaignSource.trim(),
+        d.discountType,
+        d.discountValue,
+        d.maxUses ?? null,
+        d.expiresAt?.trim() || null,
+        d.active ? 1 : 0,
+        now,
+        now,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'coupon.created',
+        entityType: 'coupon',
+        entityId: id,
+        summary: `Cupom ${code} criado (${d.discountType === 'percent' ? `${d.discountValue}%` : `R$ ${(d.discountValue / 100).toFixed(2)}`}).`,
+        ipAddress: req.ip,
+      });
+
+      const created = await db.get<Record<string, unknown>>(
+        'SELECT * FROM coupons WHERE id = ?',
+        id,
+      );
+      res.status(201).json({ coupon: created ? { ...created, active: created.active === 1 } : null });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/coupons/:id', async (req, res, next) => {
+    try {
+      const patchSchema = couponSchema.partial();
+      const parsed = patchSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const existing = await db.get<Record<string, unknown>>(
+        'SELECT * FROM coupons WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Cupom não encontrado.' });
+        return;
+      }
+
+      const d = parsed.data;
+      const nextCode = d.code ? normalizeCouponCode(d.code) : String(existing.code);
+      const nextType = d.discountType ?? (existing.discount_type as 'percent' | 'fixed');
+      const nextVal = d.discountValue ?? Number(existing.discount_value);
+      if (nextType === 'percent' && (nextVal < 1 || nextVal > 95)) {
+        res.status(400).json({ error: 'Desconto percentual deve ficar entre 1% e 95%.' });
+        return;
+      }
+
+      await db.run(
+        `UPDATE coupons
+         SET code = ?, description = ?, campaign_source = ?, discount_type = ?,
+             discount_value = ?, max_uses = ?, expires_at = ?, active = ?, updated_at = ?
+         WHERE id = ?`,
+        nextCode,
+        d.description !== undefined ? d.description.trim() : String(existing.description ?? ''),
+        d.campaignSource !== undefined
+          ? d.campaignSource.trim()
+          : String(existing.campaign_source ?? ''),
+        nextType,
+        nextVal,
+        d.maxUses !== undefined ? d.maxUses : (existing.max_uses as number | null),
+        d.expiresAt !== undefined
+          ? (d.expiresAt?.trim() || null)
+          : (existing.expires_at as string | null),
+        d.active !== undefined ? (d.active ? 1 : 0) : Number(existing.active),
+        nowIso(),
+        req.params.id,
+      );
+
+      const updated = await db.get<Record<string, unknown>>(
+        'SELECT * FROM coupons WHERE id = ?',
+        req.params.id,
+      );
+      res.json({ coupon: updated ? { ...updated, active: updated.active === 1 } : null });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/coupons/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      await db.run('DELETE FROM coupons WHERE id = ?', req.params.id);
       res.json({ ok: true });
     } catch (err) {
       next(err);

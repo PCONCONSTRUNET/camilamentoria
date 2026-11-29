@@ -575,6 +575,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
     authorRole: z.string().max(120).optional().default(''),
     quote: z.string().min(10, 'Escreva o depoimento (mínimo 10 caracteres).').max(800),
     rating: z.number().int().min(1).max(5).optional().default(5),
+    status: z.enum(['pending', 'approved', 'rejected']).optional().default('approved'),
     featured: z.boolean().optional().default(true),
     sortOrder: z.number().int().min(0).max(9999).optional().default(0),
   });
@@ -583,7 +584,8 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
     try {
       const db = getDb();
       const rows = await db.all<Record<string, unknown>>(
-        'SELECT * FROM testimonials ORDER BY sort_order ASC, created_at DESC',
+        `SELECT * FROM testimonials
+         ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, sort_order ASC, created_at DESC`,
       );
       res.json({
         testimonials: rows.map((r) => ({ ...r, featured: r.featured === 1 })),
@@ -663,13 +665,14 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
       const d = parsed.data;
       await db.run(
         `UPDATE testimonials
-         SET author_name = ?, author_role = ?, quote = ?, rating = ?, featured = ?, sort_order = ?, updated_at = ?
+         SET author_name = ?, author_role = ?, quote = ?, rating = ?, status = ?, featured = ?, sort_order = ?, updated_at = ?
          WHERE id = ?`,
         d.authorName.trim(),
         d.authorRole.trim(),
         d.quote.trim(),
         d.rating,
-        d.featured ? 1 : 0,
+        d.status,
+        d.status === 'approved' ? (d.featured ? 1 : 0) : 0,
         d.sortOrder,
         nowIso(),
         existing.id,

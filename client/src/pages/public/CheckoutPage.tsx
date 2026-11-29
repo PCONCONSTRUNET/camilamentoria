@@ -10,6 +10,8 @@ import {
   Lock,
   ShieldCheck,
   Sparkles,
+  Tag,
+  X,
   XCircle,
 } from 'lucide-react';
 import { BrandLogo } from '../../components/brand/BrandLogo';
@@ -85,6 +87,19 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [cardModalOpen, setCardModalOpen] = useState(false);
+
+  const [couponInput, setCouponInput] = useState(() =>
+    (searchParams.get('cupom') ?? '').trim().toUpperCase(),
+  );
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    description: string;
+    originalAmountCents: number;
+    discountCents: number;
+    finalAmountCents: number;
+  } | null>(null);
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponError, setCouponError] = useState('');
 
   const [paymentOrder, setPaymentOrder] = useState<{
     id: string;
@@ -219,6 +234,54 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
   const isDirectLinkMode = Boolean(activeSlug && directProduct && selectedProduct?.id === directProduct.id);
   const configuredGateways = (config?.availableGateways ?? []).filter((g) => g.configured);
 
+  async function validateCouponCode(rawCode: string, productIdTarget: string, silent = false) {
+    const clean = rawCode.trim().toUpperCase();
+    if (!clean) {
+      setAppliedCoupon(null);
+      setCouponError('');
+      return;
+    }
+    setCouponLoading(true);
+    setCouponError('');
+    try {
+      const res = await apiFetch<{
+        valid: boolean;
+        coupon: {
+          code: string;
+          description: string;
+          originalAmountCents: number;
+          discountCents: number;
+          finalAmountCents: number;
+        };
+      }>('/api/public/coupons/validate', {
+        method: 'POST',
+        body: JSON.stringify({ code: clean, productId: productIdTarget }),
+      });
+      setAppliedCoupon(res.coupon);
+      setCouponInput(res.coupon.code);
+      if (!silent) {
+        showToast(`Cupom ${res.coupon.code} aplicado!`, 'success');
+      }
+    } catch (err) {
+      setAppliedCoupon(null);
+      if (!silent) {
+        setCouponError(err instanceof ApiError ? err.message : 'Cupom inválido.');
+      }
+    } finally {
+      setCouponLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedProduct) return;
+    const codeToCheck = appliedCoupon?.code || couponInput;
+    if (codeToCheck.trim()) {
+      void validateCouponCode(codeToCheck, selectedProduct.id, true);
+    } else {
+      setAppliedCoupon(null);
+    }
+  }, [selectedProduct?.id]);
+
   function handleAdvanceToPayment(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -264,6 +327,9 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
       };
       if (selectedGateway) {
         payload.gateway = selectedGateway;
+      }
+      if (appliedCoupon?.code) {
+        payload.couponCode = appliedCoupon.code;
       }
       if (shouldCollectCustomerData) {
         payload.customer = {
@@ -984,12 +1050,74 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                         {user ? user.email : `${fullName} • ${email}`}
                       </p>
                     </div>
-                    <span className="shrink-0 text-sm font-bold text-[#3E0049]">
-                      {formatPriceWithCycle(
-                        selectedProduct.price_cents,
-                        selectedProduct.billing_cycle,
+                    <div className="shrink-0 text-right">
+                      {appliedCoupon && (
+                        <p className="text-[11px] text-[#746978] line-through">
+                          {formatCurrencyBrl(appliedCoupon.originalAmountCents)}
+                        </p>
                       )}
-                    </span>
+                      <span className="text-sm font-bold text-[#3E0049]">
+                        {appliedCoupon
+                          ? formatCurrencyBrl(appliedCoupon.finalAmountCents)
+                          : formatPriceWithCycle(
+                              selectedProduct.price_cents,
+                              selectedProduct.billing_cycle,
+                            )}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Coupon Box */}
+                  <div className="border-t border-[#E3D0E8]/70 pt-2.5">
+                    {appliedCoupon ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C5E4D3] bg-[#F4FBF7] px-3 py-2 text-xs text-[#17553B]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <Tag className="h-3.5 w-3.5" />
+                          Cupom <strong>{appliedCoupon.code}</strong> aplicado (-
+                          {formatCurrencyBrl(appliedCoupon.discountCents)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppliedCoupon(null);
+                            setCouponInput('');
+                            setCouponError('');
+                          }}
+                          aria-label="Remover cupom"
+                          className="rounded-md p-1 text-[#594E5C] hover:bg-white hover:text-[#942435]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Possui cupom de desconto? Ex.: INSTA10"
+                            value={couponInput}
+                            onChange={(e) => {
+                              setCouponInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''));
+                              setCouponError('');
+                            }}
+                            className="min-h-[38px] flex-1 rounded-xl border border-[#D8CCDC] bg-white px-3 text-xs font-medium text-[#1F1722] outline-none focus:border-[#3E0049]"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            loading={couponLoading}
+                            disabled={!couponInput.trim()}
+                            onClick={() => void validateCouponCode(couponInput, selectedProduct.id)}
+                          >
+                            Aplicar
+                          </Button>
+                        </div>
+                        {couponError && (
+                          <p className="text-[11px] font-medium text-[#942435]">{couponError}</p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </Card>
 

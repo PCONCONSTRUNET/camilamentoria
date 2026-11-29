@@ -104,6 +104,13 @@ function getEntityDestination(item: AdminNotificationRow): { label: string; to: 
     case 'gateway':
     case 'platform_settings':
       return { label: 'Abrir Gateways', to: '/studio-elo-7k9m/gateways' };
+    case 'coupon':
+      return { label: 'Abrir Cupons & Pacotes', to: '/studio-elo-7k9m/produtos?aba=cupons' };
+    case 'testimonial':
+      return {
+        label: 'Aprovar Depoimento',
+        to: '/studio-elo-7k9m/configuracoes?secao=depoimentos',
+      };
     case 'user':
     case 'client':
       return item.entity_id
