@@ -12,15 +12,16 @@ import {
   MessageCircle,
   Sparkles,
   User,
+  X,
 } from 'lucide-react';
 import { BrandLogo } from '../components/brand/BrandLogo';
 import { FloatingNavbar } from '../components/ui/FloatingNavbar';
-import { BottomSheet } from '../components/ui/BottomSheet';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { useConfig } from '../context/ConfigContext';
 import { useToast } from '../context/ToastContext';
 import { apiFetch, ApiError, formatDateTimeSp } from '../lib/api';
+import { useBodyScrollLock } from '../lib/scrollLock';
 
 const MEMBER_NAV = [
   { to: '/app', label: 'Início', icon: Home, end: true },
@@ -49,6 +50,17 @@ export function MemberLayout() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [loadingNotifs, setLoadingNotifs] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
+
+  useBodyScrollLock(notifOpen);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setNotifOpen(false);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [notifOpen]);
 
   const unreadCount = notifications.filter((n) => !n.read_at).length;
 
@@ -231,131 +243,155 @@ export function MemberLayout() {
         </div>
       </nav>
 
-      {/* Beautiful Notifications Modal triggered by the Bell Button */}
-      <BottomSheet
-        open={notifOpen}
-        onClose={() => setNotifOpen(false)}
-        title="Notificações"
-        subtitle={
-          unreadCount > 0
-            ? `${unreadCount} ${unreadCount === 1 ? 'nova notificação' : 'novas notificações'}`
-            : 'Tudo atualizado por aqui'
-        }
-        maxWidthClass="md:max-w-lg"
-      >
-        <div className="space-y-3.5">
-          {unreadCount > 0 && (
-            <div className="flex justify-end">
-              <Button size="sm" variant="secondary" loading={markingAll} onClick={markAllRead}>
-                <CheckCheck className="h-4 w-4" />
-                Marcar todas como lidas
-              </Button>
-            </div>
-          )}
-
-          {loadingNotifs ? (
-            <div className="space-y-2.5">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-20 animate-pulse rounded-2xl bg-[#FAF8F5]" />
-              ))}
-            </div>
-          ) : notifications.length === 0 ? (
-            <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] px-4 py-8 text-center">
-              <div className="mx-auto mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4ECF6] text-[#3E0049]">
-                <Bell className="h-5 w-5" />
+      {/* Top-Anchored Floating Notifications Panel right below Navbar */}
+      {notifOpen && (
+        <div
+          className="animate-backdrop-in fixed inset-0 z-50 flex items-start justify-center bg-[#1E0F24]/45 px-3 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px] sm:px-6 md:justify-start md:pl-[17rem] md:pt-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Notificações"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNotifOpen(false);
+          }}
+        >
+          <div className="animate-fade-slide flex max-h-[74dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-[#DFD2E3] bg-white shadow-[0_20px_50px_rgba(41,0,49,0.28)]">
+            <div className="h-1 w-full shrink-0 bg-gradient-to-r from-[#3E0049] via-[#7E22CE] to-[#C98C0E]" />
+            <div className="flex items-start justify-between gap-3 border-b border-[#EFEAE4] px-5 py-3.5">
+              <div className="min-w-0">
+                <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                  Notificações
+                </h2>
+                <p className="mt-0.5 text-xs text-[#665B69]">
+                  {unreadCount > 0
+                    ? `${unreadCount} ${unreadCount === 1 ? 'nova notificação' : 'novas notificações'}`
+                    : 'Tudo atualizado por aqui'}
+                </p>
               </div>
-              <p className="text-sm font-semibold text-[#1F1722]">Tudo em dia</p>
-              <p className="mt-1 text-xs leading-relaxed text-[#594E5C]">
-                Você receberá avisos aqui sobre liberações, mentorias e novos conteúdos.
-              </p>
+              <button
+                type="button"
+                onClick={() => setNotifOpen(false)}
+                aria-label="Fechar"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E8E1D9] text-[#594E5C] transition hover:bg-[#FAF6F1]"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
-          ) : (
-            <div className="space-y-2.5">
-              {notifications.slice(0, 20).map((n) => {
-                const isUnread = !n.read_at;
-                const Icon =
-                  n.type === 'announcement'
-                    ? Megaphone
-                    : n.type.includes('mentorship')
-                      ? Calendar
-                      : Sparkles;
-                return (
-                  <div
-                    key={n.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => void handleOpenNotification(n)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        void handleOpenNotification(n);
-                      }
-                    }}
-                    className={`group cursor-pointer rounded-2xl border p-3.5 transition ${
-                      isUnread
-                        ? 'border-[#DFC6E7] bg-gradient-to-br from-[#FAF5FC] to-white shadow-xs hover:border-[#3E0049]'
-                        : 'border-[#EFEAE4] bg-white hover:border-[#C7B7CA]'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <span
-                        className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+
+            <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-3.5 sm:px-5">
+              {unreadCount > 0 && (
+                <div className="flex justify-end">
+                  <Button size="sm" variant="secondary" loading={markingAll} onClick={markAllRead}>
+                    <CheckCheck className="h-4 w-4" />
+                    Marcar todas como lidas
+                  </Button>
+                </div>
+              )}
+
+              {loadingNotifs ? (
+                <div className="space-y-2.5">
+                  {[1, 2, 3].map((i) => (
+                    <div key={i} className="h-20 animate-pulse rounded-2xl bg-[#FAF8F5]" />
+                  ))}
+                </div>
+              ) : notifications.length === 0 ? (
+                <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] px-4 py-8 text-center">
+                  <div className="mx-auto mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4ECF6] text-[#3E0049]">
+                    <Bell className="h-5 w-5" />
+                  </div>
+                  <p className="text-sm font-semibold text-[#1F1722]">Tudo em dia</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#594E5C]">
+                    Você receberá avisos aqui sobre liberações, mentorias e novos conteúdos.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {notifications.slice(0, 20).map((n) => {
+                    const isUnread = !n.read_at;
+                    const Icon =
+                      n.type === 'announcement'
+                        ? Megaphone
+                        : n.type.includes('mentorship')
+                          ? Calendar
+                          : Sparkles;
+                    return (
+                      <div
+                        key={n.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => void handleOpenNotification(n)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void handleOpenNotification(n);
+                          }
+                        }}
+                        className={`group cursor-pointer rounded-2xl border p-3.5 transition ${
                           isUnread
-                            ? 'bg-[#3E0049] text-[#F6D37E]'
-                            : 'bg-[#F4ECF6] text-[#3E0049]'
+                            ? 'border-[#DFC6E7] bg-gradient-to-br from-[#FAF5FC] to-white shadow-xs hover:border-[#3E0049]'
+                            : 'border-[#EFEAE4] bg-white hover:border-[#C7B7CA]'
                         }`}
                       >
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="text-sm font-semibold text-[#1F1722]">{n.title}</p>
-                            {isUnread && <Badge tone="gold">Nova</Badge>}
+                        <div className="flex items-start gap-3">
+                          <span
+                            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                              isUnread
+                                ? 'bg-[#3E0049] text-[#F6D37E]'
+                                : 'bg-[#F4ECF6] text-[#3E0049]'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-sm font-semibold text-[#1F1722]">{n.title}</p>
+                                {isUnread && <Badge tone="gold">Nova</Badge>}
+                              </div>
+                              {isUnread ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void markOneRead(n.id);
+                                  }}
+                                  aria-label="Marcar como lida"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#DFD2E3] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#3E0049] hover:bg-[#F4ECF6]"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  Lida
+                                </button>
+                              ) : (
+                                <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#8C7F91] transition group-hover:translate-x-0.5 group-hover:text-[#3E0049]" />
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs leading-relaxed text-[#564D58]">{n.body}</p>
+                            <p className="mt-1.5 text-[11px] font-medium text-[#746978]">
+                              {formatDateTimeSp(n.created_at).full}
+                            </p>
                           </div>
-                          {isUnread ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void markOneRead(n.id);
-                              }}
-                              aria-label="Marcar como lida"
-                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#DFD2E3] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#3E0049] hover:bg-[#F4ECF6]"
-                            >
-                              <Check className="h-3 w-3" />
-                              Lida
-                            </button>
-                          ) : (
-                            <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#8C7F91] transition group-hover:translate-x-0.5 group-hover:text-[#3E0049]" />
-                          )}
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-[#564D58]">{n.body}</p>
-                        <p className="mt-1.5 text-[11px] font-medium text-[#746978]">
-                          {formatDateTimeSp(n.created_at).full}
-                        </p>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
 
-              {notifications.length > 20 && (
-                <div className="pt-1 text-center">
-                  <Link
-                    to="/app/notificacoes"
-                    onClick={() => setNotifOpen(false)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E0049] underline"
-                  >
-                    Ver todas ({notifications.length}) notificações
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </Link>
+                  {notifications.length > 20 && (
+                    <div className="pt-1 text-center">
+                      <Link
+                        to="/app/notificacoes"
+                        onClick={() => setNotifOpen(false)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E0049] underline"
+                      >
+                        Ver todas ({notifications.length}) notificações
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
+          </div>
         </div>
-      </BottomSheet>
+      )}
     </div>
   );
 }
