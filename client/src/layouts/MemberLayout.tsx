@@ -1,16 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { NavLink, Outlet, Link } from 'react-router-dom';
+import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
   BookOpen,
   Calendar,
+  Check,
+  CheckCheck,
+  ChevronRight,
   Home,
+  Megaphone,
   MessageCircle,
+  Sparkles,
   User,
 } from 'lucide-react';
 import { BrandLogo } from '../components/brand/BrandLogo';
+import { FloatingNavbar } from '../components/ui/FloatingNavbar';
+import { BottomSheet } from '../components/ui/BottomSheet';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
 import { useConfig } from '../context/ConfigContext';
-import { apiFetch } from '../lib/api';
+import { useToast } from '../context/ToastContext';
+import { apiFetch, ApiError, formatDateTimeSp } from '../lib/api';
 
 const MEMBER_NAV = [
   { to: '/app', label: 'Início', icon: Home, end: true },
@@ -20,22 +30,89 @@ const MEMBER_NAV = [
   { to: '/app/perfil', label: 'Perfil', icon: User, end: false },
 ];
 
+interface MemberNotificationItem {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  link_url: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
 export function MemberLayout() {
   const { config } = useConfig();
-  const [unreadCount, setUnreadCount] = useState(0);
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+
+  const [notifications, setNotifications] = useState<MemberNotificationItem[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [loadingNotifs, setLoadingNotifs] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
+
+  const unreadCount = notifications.filter((n) => !n.read_at).length;
+
+  async function loadNotifications() {
+    if (notifications.length === 0) setLoadingNotifs(true);
+    try {
+      const res = await apiFetch<{ notifications: MemberNotificationItem[] }>(
+        '/api/member/notifications',
+      );
+      setNotifications(res.notifications);
+    } catch {
+      // ignore transient error
+    } finally {
+      setLoadingNotifs(false);
+    }
+  }
 
   useEffect(() => {
-    let active = true;
-    apiFetch<{ notifications: Array<{ read_at: string | null }> }>('/api/member/notifications')
-      .then((res) => {
-        if (!active) return;
-        setUnreadCount(res.notifications.filter((n) => !n.read_at).length);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+    void loadNotifications();
+    const onSync = () => void loadNotifications();
+    window.addEventListener('cim:member-notifications-updated', onSync);
+    return () => window.removeEventListener('cim:member-notifications-updated', onSync);
   }, []);
+
+  function openNotificationsModal() {
+    setNotifOpen(true);
+    void loadNotifications();
+  }
+
+  async function markOneRead(id: string) {
+    try {
+      await apiFetch(`/api/member/notifications/${id}/read`, { method: 'POST' });
+      const ts = new Date().toISOString();
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, read_at: n.read_at || ts } : n)),
+      );
+    } catch {
+      // ignore silently
+    }
+  }
+
+  async function markAllRead() {
+    setMarkingAll(true);
+    try {
+      await apiFetch('/api/member/notifications/read-all', { method: 'POST' });
+      const ts = new Date().toISOString();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read_at: n.read_at || ts })));
+      showToast('Todas as notificações marcadas como lidas.', 'success');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao marcar como lidas.', 'error');
+    } finally {
+      setMarkingAll(false);
+    }
+  }
+
+  async function handleOpenNotification(item: MemberNotificationItem) {
+    if (!item.read_at) {
+      await markOneRead(item.id);
+    }
+    setNotifOpen(false);
+    if (item.link_url) {
+      navigate(item.link_url);
+    }
+  }
 
   return (
     <div className="min-h-dvh overflow-x-clip bg-[#FAF8F5] text-[#1F1722] md:flex">
@@ -66,9 +143,10 @@ export function MemberLayout() {
           ))}
         </nav>
         <div className="mt-auto border-t border-[#EFEAE4] pt-4">
-          <Link
-            to="/app/notificacoes"
-            className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-medium text-[#594E5C] hover:bg-[#FAF6F1]"
+          <button
+            type="button"
+            onClick={openNotificationsModal}
+            className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-3.5 text-sm font-medium text-[#594E5C] transition hover:bg-[#FAF6F1] hover:text-[#1F1722]"
           >
             <span className="flex items-center gap-3">
               <Bell className="h-[18px] w-[18px]" />
@@ -79,32 +157,34 @@ export function MemberLayout() {
                 {unreadCount}
               </span>
             )}
-          </Link>
+          </button>
         </div>
       </aside>
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-[#E8E1D9] bg-white/95 backdrop-blur-md pt-safe md:hidden">
-          <div className="flex h-14 items-center justify-between px-4">
-            <Link to="/app" className="flex items-center">
-              <BrandLogo variant="transparent" size="sm" />
-            </Link>
-            <Link
-              to="/app/notificacoes"
+        {/* Mobile Floating Ultraviolet Frosted Glass Navbar */}
+        <FloatingNavbar className="md:hidden">
+          <Link to="/app" className="relative z-10 flex items-center">
+            <BrandLogo variant="transparent" size="sm" />
+          </Link>
+          <div className="relative z-10 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openNotificationsModal}
               aria-label="Notificações"
-              className="relative flex h-11 w-11 items-center justify-center rounded-xl text-[#3E0049] hover:bg-[#F4ECF6]"
+              aria-expanded={notifOpen}
+              className="relative flex h-10 w-10 items-center justify-center rounded-full border border-[#A855F7]/50 bg-white/65 text-[#3E0049] shadow-[0_0_12px_rgba(168,85,247,0.2)] backdrop-blur-md transition hover:border-[#7E22CE] hover:bg-white/85 active:scale-95"
             >
               <Bell className="h-5 w-5" />
               {unreadCount > 0 && (
-                <span className="absolute right-2 top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#C98C0E] px-1 text-[10px] font-bold text-white">
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#C98C0E] px-1 text-[10px] font-bold text-white shadow-xs">
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
-            </Link>
+            </button>
           </div>
-        </header>
+        </FloatingNavbar>
 
         <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-5 bottom-nav-spacer md:px-8 md:py-8 md:pb-10">
           <Outlet />
@@ -150,6 +230,132 @@ export function MemberLayout() {
           ))}
         </div>
       </nav>
+
+      {/* Beautiful Notifications Modal triggered by the Bell Button */}
+      <BottomSheet
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        title="Notificações"
+        subtitle={
+          unreadCount > 0
+            ? `${unreadCount} ${unreadCount === 1 ? 'nova notificação' : 'novas notificações'}`
+            : 'Tudo atualizado por aqui'
+        }
+        maxWidthClass="md:max-w-lg"
+      >
+        <div className="space-y-3.5">
+          {unreadCount > 0 && (
+            <div className="flex justify-end">
+              <Button size="sm" variant="secondary" loading={markingAll} onClick={markAllRead}>
+                <CheckCheck className="h-4 w-4" />
+                Marcar todas como lidas
+              </Button>
+            </div>
+          )}
+
+          {loadingNotifs ? (
+            <div className="space-y-2.5">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-20 animate-pulse rounded-2xl bg-[#FAF8F5]" />
+              ))}
+            </div>
+          ) : notifications.length === 0 ? (
+            <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] px-4 py-8 text-center">
+              <div className="mx-auto mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4ECF6] text-[#3E0049]">
+                <Bell className="h-5 w-5" />
+              </div>
+              <p className="text-sm font-semibold text-[#1F1722]">Tudo em dia</p>
+              <p className="mt-1 text-xs leading-relaxed text-[#594E5C]">
+                Você receberá avisos aqui sobre liberações, mentorias e novos conteúdos.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {notifications.slice(0, 20).map((n) => {
+                const isUnread = !n.read_at;
+                const Icon =
+                  n.type === 'announcement'
+                    ? Megaphone
+                    : n.type.includes('mentorship')
+                      ? Calendar
+                      : Sparkles;
+                return (
+                  <div
+                    key={n.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => void handleOpenNotification(n)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void handleOpenNotification(n);
+                      }
+                    }}
+                    className={`group cursor-pointer rounded-2xl border p-3.5 transition ${
+                      isUnread
+                        ? 'border-[#DFC6E7] bg-gradient-to-br from-[#FAF5FC] to-white shadow-xs hover:border-[#3E0049]'
+                        : 'border-[#EFEAE4] bg-white hover:border-[#C7B7CA]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                          isUnread
+                            ? 'bg-[#3E0049] text-[#F6D37E]'
+                            : 'bg-[#F4ECF6] text-[#3E0049]'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-semibold text-[#1F1722]">{n.title}</p>
+                            {isUnread && <Badge tone="gold">Nova</Badge>}
+                          </div>
+                          {isUnread ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void markOneRead(n.id);
+                              }}
+                              aria-label="Marcar como lida"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#DFD2E3] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#3E0049] hover:bg-[#F4ECF6]"
+                            >
+                              <Check className="h-3 w-3" />
+                              Lida
+                            </button>
+                          ) : (
+                            <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#8C7F91] transition group-hover:translate-x-0.5 group-hover:text-[#3E0049]" />
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-[#564D58]">{n.body}</p>
+                        <p className="mt-1.5 text-[11px] font-medium text-[#746978]">
+                          {formatDateTimeSp(n.created_at).full}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {notifications.length > 20 && (
+                <div className="pt-1 text-center">
+                  <Link
+                    to="/app/notificacoes"
+                    onClick={() => setNotifOpen(false)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E0049] underline"
+                  >
+                    Ver todas ({notifications.length}) notificações
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </BottomSheet>
     </div>
   );
 }

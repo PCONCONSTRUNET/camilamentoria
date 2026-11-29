@@ -2,17 +2,24 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowLeft,
   Award,
   BellRing,
+  CalendarClock,
   Camera,
   CheckCircle2,
+  ChevronRight,
   CreditCard,
   Download,
   Eye,
   LogOut,
   Package,
+  RefreshCw,
   RotateCcw,
   Shield,
+  ShoppingBag,
+  Sparkles,
+  User,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -22,21 +29,29 @@ import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
 import { CertificatePreviewModal } from '../../components/certificates/CertificatePreviewModal';
 import {
+  RenewalCheckoutModal,
+  type RenewableSubscriptionInfo,
+} from '../../components/member/RenewalCheckoutModal';
+import {
   downloadCertificatePdf,
   type CertificateRenderInput,
 } from '../../lib/certificateGenerator';
 import {
   apiFetch,
   ApiError,
+  BILLING_CYCLE_LABELS,
   formatCurrencyBrl,
   formatDateTimeSp,
   formatPhoneBrMask,
   urlBase64ToUint8Array,
+  type BillingCycle,
 } from '../../lib/api';
 import { uploadFileSmart } from '../../lib/r2Upload';
 import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
+
+type ProfileSection = 'hub' | 'purchases' | 'certificates' | 'personal' | 'security';
 
 interface RefundRequestInfo {
   id: string;
@@ -52,10 +67,16 @@ interface RefundRequestInfo {
 
 interface PaymentWithRefund {
   id: string;
+  product_id?: string;
   product_name: string;
+  billing_cycle?: BillingCycle;
   amount_cents: number;
   gateway: string;
   payment_method: string;
+  provider_payment_id?: string | null;
+  card_brand?: string | null;
+  card_last4?: string | null;
+  notes?: string | null;
   status: string;
   paid_at: string | null;
   created_at: string;
@@ -69,6 +90,23 @@ interface PaymentWithRefund {
   refundRequest: RefundRequestInfo | null;
 }
 
+interface EnrollmentRow {
+  id: string;
+  product_id: string;
+  product_name: string;
+  product_slug?: string;
+  billing_cycle?: BillingCycle;
+  price_cents?: number;
+  access_duration_days?: number | null;
+  individual_mentorships_count?: number;
+  individual_mentorships_granted?: number;
+  payment_id: string | null;
+  status: string;
+  is_expired?: boolean;
+  expires_at: string | null;
+  granted_at: string;
+}
+
 interface ProfileData {
   user: {
     id: string;
@@ -78,18 +116,13 @@ interface ProfileData {
     avatarUrl: string | null;
     status: string;
   };
-  enrollments: Array<{
-    id: string;
-    product_name: string;
-    payment_id: string | null;
-    status: string;
-    expires_at: string | null;
-    granted_at: string;
-  }>;
+  enrollments: EnrollmentRow[];
   payments: PaymentWithRefund[];
   sessionsProgress?: {
+    granted?: number;
     completed: number;
     scheduled: number;
+    remaining?: number;
     requiredForCertificate: number;
     eligible: boolean;
   };
@@ -124,12 +157,26 @@ const REFUND_STATUS_LABEL: Record<
   rejected: { label: 'Reembolso recusado', tone: 'danger' },
 };
 
+const GATEWAY_LABELS: Record<string, string> = {
+  mercadopago: 'Mercado Pago',
+  efi: 'Efí Bank',
+  stripe: 'Stripe',
+  manual: 'Manual / Administração',
+};
+
+function daysUntilExpiry(expiresAt: string | null): number | null {
+  if (!expiresAt) return null;
+  const diff = new Date(expiresAt).getTime() - Date.now();
+  return Math.ceil(diff / 86_400_000);
+}
+
 export function MemberProfilePage() {
   const { refreshUser, logout } = useAuth();
   const { config } = useConfig();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
+  const [section, setSection] = useState<ProfileSection>('hub');
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -140,10 +187,14 @@ export function MemberProfilePage() {
   const [changingPass, setChangingPass] = useState(false);
   const [previewCert, setPreviewCert] = useState<CertificateRenderInput | null>(null);
 
-  // Subtle detail/refund modal state
+  // Transaction detail & nested refund modal
   const [selectedPayment, setSelectedPayment] = useState<PaymentWithRefund | null>(null);
+  const [refundModalOpen, setRefundModalOpen] = useState(false);
   const [refundReason, setRefundReason] = useState('');
   const [submittingRefund, setSubmittingRefund] = useState(false);
+
+  // Monthly renewal checkout modal
+  const [renewTarget, setRenewTarget] = useState<RenewableSubscriptionInfo | null>(null);
 
   const [pushSupported] = useState(
     () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window,
@@ -178,6 +229,7 @@ export function MemberProfilePage() {
         body: JSON.stringify({ fullName, phone }),
       });
       await refreshUser();
+      await loadProfile();
       showToast('Dados atualizados com sucesso.', 'success');
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Erro ao atualizar perfil.', 'error');
@@ -207,7 +259,14 @@ export function MemberProfilePage() {
       await refreshUser();
       showToast('Foto de perfil atualizada.', 'success');
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro ao enviar foto.'), 'error');
+      showToast(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Erro ao enviar foto.',
+        'error',
+      );
     }
   }
 
@@ -270,6 +329,7 @@ export function MemberProfilePage() {
         }),
       });
       showToast('Solicitação de reembolso enviada para nossa central de análise.', 'success');
+      setRefundModalOpen(false);
       setSelectedPayment(null);
       setRefundReason('');
       await loadProfile();
@@ -285,377 +345,657 @@ export function MemberProfilePage() {
 
   async function handleLogout() {
     await logout();
-    navigate('/login');
+    navigate('/membros/login');
+  }
+
+  function openRenewalModal(en: EnrollmentRow) {
+    setRenewTarget({
+      productId: en.product_id,
+      productName: en.product_name,
+      priceCents: en.price_cents ?? 59700,
+      sessionsPerCycle: en.individual_mentorships_count || 2,
+      durationDays: en.access_duration_days || 30,
+      isExpired: Boolean(en.is_expired || en.status === 'expired'),
+    });
   }
 
   if (!profile) {
-    return <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />;
+    return (
+      <div className="space-y-4">
+        <div className="h-28 animate-pulse rounded-3xl border border-[#E8E1D9] bg-white" />
+        <div className="h-36 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
+      </div>
+    );
   }
 
-  const paymentById = new Map(profile.payments.map((p) => [p.id, p]));
+  const primarySubscription =
+    profile.enrollments.find((en) => en.status === 'active' && !en.is_expired) ??
+    profile.enrollments.find((en) => en.status !== 'revoked') ??
+    null;
+
+  const isMonthlySub = primarySubscription?.billing_cycle === 'mensal';
+  const subExpired = Boolean(
+    primarySubscription && (primarySubscription.is_expired || primarySubscription.status === 'expired'),
+  );
+  const expiryDays = primarySubscription ? daysUntilExpiry(primarySubscription.expires_at) : null;
+  const certCount = profile.certificates?.length ?? 0;
+
+  function renderSubHeader(title: string, subtitle: string) {
+    return (
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setSection('hub')}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD2E3] bg-white px-3 py-1.5 text-xs font-semibold text-[#3E0049] transition hover:bg-[#FAF5FC]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Voltar para Meu Perfil
+        </button>
+        <div>
+          <h1 className="font-display text-3xl font-semibold text-[#3E0049]">{title}</h1>
+          <p className="text-xs text-[#594E5C] sm:text-sm">{subtitle}</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 animate-fade-slide">
-      <h1 className="font-display text-3xl font-semibold text-[#3E0049]">Meu Perfil</h1>
-
-      {/* Avatar + Basic Identity */}
-      <Card className="flex items-center gap-4">
-        <div className="relative">
-          {profile.user.avatarUrl ? (
-            <img
-              src={profile.user.avatarUrl}
-              alt={profile.user.fullName}
-              className="h-16 w-16 rounded-full object-cover border border-[#E8E1D9]"
+      {section === 'hub' && (
+        <>
+          {/* Luxury Identity Hero */}
+          <Card className="relative overflow-hidden border-[#5D136B]/25 bg-gradient-to-br from-[#3E0049] via-[#4C0659] to-[#2B0033] p-5 text-white shadow-[0_16px_36px_rgba(41,0,49,0.18)]">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-[#C98C0E]/20 blur-2xl"
             />
-          ) : (
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#F4ECF6] font-display text-2xl font-bold text-[#3E0049]">
-              {profile.user.fullName.charAt(0).toUpperCase()}
-            </div>
-          )}
-          <label
-            aria-label="Alterar foto de perfil"
-            className="absolute -bottom-1 -right-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white bg-[#3E0049] text-white shadow"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <input type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
-          </label>
-        </div>
-        <div className="min-w-0">
-          <p className="truncate text-base font-semibold text-[#1F1722]">{profile.user.fullName}</p>
-          <p className="truncate text-xs text-[#665B69]">{profile.user.email}</p>
-          <Badge tone="success" className="mt-1">
-            Conta ativa
-          </Badge>
-        </div>
-      </Card>
-
-      {/* Editable Personal Info */}
-      <Card>
-        <h2 className="font-display text-2xl font-semibold text-[#3E0049]">Dados Pessoais</h2>
-        <form onSubmit={handleSaveProfile} className="mt-3 space-y-3.5">
-          <Input
-            label="Nome completo"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            required
-          />
-          <Input label="E-mail" value={profile.user.email} disabled />
-          <Input
-            label="Telefone / WhatsApp"
-            type="tel"
-            placeholder="(11) 99999-9999"
-            maxLength={19}
-            value={phone}
-            onChange={(e) => setPhone(formatPhoneBrMask(e.target.value))}
-          />
-          <Button type="submit" loading={savingProfile}>
-            Salvar alterações
-          </Button>
-        </form>
-      </Card>
-
-      {/* Certificates & 6-Sessions Milestone */}
-      <Card className="space-y-3.5 border-[#E2C275] bg-[#FFFDF8]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Award className="h-5 w-5 text-[#A86F05]" />
-            <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
-              Certificado de Conclusão
-            </h2>
-          </div>
-          {profile.sessionsProgress && (
-            <Badge tone={profile.sessionsProgress.eligible ? 'success' : 'gold'}>
-              {profile.sessionsProgress.completed} / {profile.sessionsProgress.requiredForCertificate}{' '}
-              sessões realizadas
-            </Badge>
-          )}
-        </div>
-
-        {profile.sessionsProgress && (
-          <div className="space-y-1.5">
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFEAE4]">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  profile.sessionsProgress.eligible ? 'bg-[#1C6445]' : 'bg-[#C98C0E]'
-                }`}
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.round(
-                      (profile.sessionsProgress.completed /
-                        profile.sessionsProgress.requiredForCertificate) *
-                        100,
-                    ),
-                  )}%`,
-                }}
-              />
-            </div>
-            <p className="text-xs text-[#594E5C]">
-              {profile.sessionsProgress.eligible
-                ? 'Você completou as 6 sessões individuais da Mentoria ELO!'
-                : `Ao concluir ${profile.sessionsProgress.requiredForCertificate} sessões individuais realizadas, seu certificado oficial ficará disponível para emissão pela Camila.`}
-            </p>
-          </div>
-        )}
-
-        {profile.certificates && profile.certificates.length > 0 ? (
-          <div className="space-y-2.5 pt-1">
-            {profile.certificates.map((cert) => {
-              const renderInput: CertificateRenderInput = {
-                participantName: cert.participant_name,
-                workloadHours: cert.workload_hours,
-                completionDate: cert.completion_date,
-                certificateCode: cert.certificate_code,
-              };
-              const dateBr = cert.completion_date.split('-').reverse().join('/');
-              return (
-                <div
-                  key={cert.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-[#D4C4D8] bg-white p-3.5 sm:flex-row sm:items-center"
+            <div className="relative z-10 flex items-center gap-4">
+              <div className="relative shrink-0">
+                {profile.user.avatarUrl ? (
+                  <img
+                    src={profile.user.avatarUrl}
+                    alt={profile.user.fullName}
+                    className="h-16 w-16 rounded-full border-2 border-[#F0DCAD]/60 object-cover"
+                  />
+                ) : (
+                  <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-[#F0DCAD]/50 bg-white/15 font-display text-2xl font-bold text-[#F6D37E]">
+                    {profile.user.fullName.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <label
+                  aria-label="Alterar foto de perfil"
+                  className="absolute -bottom-1 -right-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/80 bg-[#C98C0E] text-white shadow transition hover:bg-[#A86F05]"
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="gold">{cert.certificate_code}</Badge>
-                      <span className="text-xs font-medium text-[#594E5C]">
-                        {cert.workload_hours}h • Concluído em {dateBr}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-sm font-semibold text-[#3E0049]">
-                      {cert.program_name} — {cert.participant_name}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => void downloadCertificatePdf(renderInput)}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Baixar PDF
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setPreviewCert(renderInput)}
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      Visualizar
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="text-xs text-[#594E5C]">
-            Nenhum certificado emitido ainda para sua conta.
-          </p>
-        )}
-      </Card>
+                  <Camera className="h-3.5 w-3.5" />
+                  <input type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
+                </label>
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#4ADE80]/40 bg-[#1C6445]/35 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#86EFAC]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#4ADE80]" />
+                  Conta ativa
+                </span>
+                <h1 className="mt-1.5 truncate font-display text-2xl font-semibold text-white">
+                  {profile.user.fullName}
+                </h1>
+                <p className="truncate text-xs text-white/75">{profile.user.email}</p>
+              </div>
+            </div>
+          </Card>
 
-      {/* Acquired Products */}
-      <Card className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Package className="h-5 w-5 text-[#3E0049]" />
-          <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
-            Produtos Adquiridos
-          </h2>
-        </div>
-        {profile.enrollments.length === 0 ? (
-          <p className="text-sm text-[#665B69]">Nenhum produto ativo no momento.</p>
-        ) : (
-          <div className="space-y-2.5">
-            {profile.enrollments.map((en) => {
-              const linkedPayment = en.payment_id ? paymentById.get(en.payment_id) : undefined;
-              return (
-                <div
-                  key={en.id}
-                  onClick={() => {
-                    if (linkedPayment) {
-                      setRefundReason('');
-                      setSelectedPayment(linkedPayment);
-                    }
-                  }}
-                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5 ${
-                    linkedPayment ? 'cursor-pointer transition hover:border-[#D4C4D8]' : ''
-                  }`}
-                >
+          {/* Active Subscription Showcase Card */}
+          <Card className="border-[#E4D8C6] bg-gradient-to-b from-[#FFFDF9] to-white p-4 shadow-[0_10px_28px_rgba(41,0,49,0.05)] sm:p-5">
+            {primarySubscription ? (
+              <div className="space-y-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p className="text-sm font-semibold text-[#1F1722]">{en.product_name}</p>
-                    <p className="text-xs text-[#665B69]">
-                      Prazo de acesso:{' '}
-                      {en.expires_at
-                        ? `até ${formatDateTimeSp(en.expires_at).date}`
-                        : 'Acesso contínuo'}
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A86F05]">
+                      Sua Assinatura
                     </p>
+                    <h2 className="mt-0.5 font-display text-xl font-semibold text-[#3E0049]">
+                      {primarySubscription.product_name}
+                    </h2>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Badge tone={en.status === 'active' ? 'success' : 'neutral'}>
-                      {en.status === 'active'
-                        ? 'Ativo'
-                        : en.status === 'revoked'
-                          ? 'Revogado'
-                          : en.status}
-                    </Badge>
-                    {linkedPayment && (
-                      <span className="text-[11px] font-medium text-[#7B7080] underline">
-                        Detalhes
-                      </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {primarySubscription.billing_cycle && (
+                      <Badge tone="plum">
+                        {BILLING_CYCLE_LABELS[primarySubscription.billing_cycle] ??
+                          primarySubscription.billing_cycle}
+                      </Badge>
                     )}
+                    <Badge tone={subExpired ? 'danger' : 'success'}>
+                      {subExpired ? 'Expirado' : 'Ativo'}
+                    </Badge>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
 
-      {/* Payment History (with discreet detail/refund trigger) */}
-      <Card className="space-y-3">
-        <div className="flex items-center gap-2">
-          <CreditCard className="h-5 w-5 text-[#3E0049]" />
-          <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
-            Histórico de Pagamentos
-          </h2>
-        </div>
-        {profile.payments.length === 0 ? (
-          <p className="text-sm text-[#665B69]">Sem registros financeiros.</p>
-        ) : (
-          <div className="space-y-2.5">
-            {profile.payments.map((pay) => {
-              const st = PAY_STATUS_LABEL[pay.status] ?? {
-                label: pay.status,
-                tone: 'neutral' as const,
-              };
-              const rr = pay.refundRequest;
-              return (
-                <div
-                  key={pay.id}
-                  onClick={() => {
-                    if (pay.status === 'approved' || pay.status === 'refunded' || rr) {
-                      setRefundReason('');
-                      setSelectedPayment(pay);
-                    }
-                  }}
-                  className={`flex items-center justify-between gap-3 rounded-xl border border-[#EFEAE4] p-3.5 ${
-                    pay.status === 'approved' || pay.status === 'refunded' || rr
-                      ? 'cursor-pointer transition hover:border-[#D4C4D8] hover:bg-[#FCF9FD]'
-                      : ''
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#EFEAE4] bg-[#FAF8F5]">
-                      <PaymentMethodIcon method={pay.payment_method} size={22} />
+                <div className="grid gap-2 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3 text-xs sm:grid-cols-2">
+                  <div className="flex items-center gap-2">
+                    <CalendarClock
+                      className={`h-4 w-4 shrink-0 ${subExpired ? 'text-[#942435]' : 'text-[#A86F05]'}`}
+                    />
+                    <div>
+                      <p className="text-[11px] text-[#665B69]">
+                        {subExpired ? 'Expiração' : 'Validade do acesso'}
+                      </p>
+                      <p className="font-semibold text-[#1F1722]">
+                        {primarySubscription.expires_at
+                          ? `${subExpired ? 'Expirou em' : 'Até'} ${formatDateTimeSp(primarySubscription.expires_at).date}${
+                              !subExpired && expiryDays !== null && expiryDays > 0
+                                ? ` (${expiryDays} dia${expiryDays === 1 ? '' : 's'})`
+                                : ''
+                            }`
+                          : 'Acesso contínuo'}
+                      </p>
                     </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#1F1722]">
-                        {pay.product_name}
+                  </div>
+                  {profile.sessionsProgress && (
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 shrink-0 text-[#3E0049]" />
+                      <div>
+                        <p className="text-[11px] text-[#665B69]">Sessões 1:1</p>
+                        <p className="font-semibold text-[#1F1722]">
+                          {profile.sessionsProgress.completed} realizadas •{' '}
+                          {profile.sessionsProgress.remaining ?? 0} disponíveis
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {isMonthlySub && (
+                  <div className="space-y-2 border-t border-[#EFEAE4] pt-3">
+                    {subExpired ? (
+                      <div className="rounded-xl border border-[#F2CAD0] bg-[#FDF0F2] px-3 py-2 text-xs text-[#942435]">
+                        Sua mensalidade expirou. Renove via Pix ou Cartão para liberar mais{' '}
+                        {primarySubscription.access_duration_days || 30} dias e contabilizar{' '}
+                        <strong>+{primarySubscription.individual_mentorships_count || 2} sessões</strong>.
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#594E5C]">
+                        Plano mensal: ao renovar para o próximo mês, você soma{' '}
+                        <strong>+{primarySubscription.individual_mentorships_count || 2} sessões</strong>{' '}
+                        e estende sua validade em {primarySubscription.access_duration_days || 30} dias.
                       </p>
-                      <p className="text-xs text-[#665B69]">
-                        {formatDateTimeSp(pay.created_at).date} •{' '}
-                        {pay.payment_method === 'pix'
-                          ? 'Pix'
-                          : pay.payment_method === 'credit_card'
-                            ? 'Cartão'
-                            : 'Manual'}
-                      </p>
-                      {rr && (
-                        <div className="mt-1">
-                          <Badge tone={REFUND_STATUS_LABEL[rr.status].tone}>
-                            {REFUND_STATUS_LABEL[rr.status].label}
-                          </Badge>
+                    )}
+                    <Button
+                      fullWidth
+                      variant={subExpired ? 'primary' : 'secondary'}
+                      onClick={() => openRenewalModal(primarySubscription)}
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                      {subExpired
+                        ? 'Renovar assinatura agora (Pix ou Cartão)'
+                        : 'Renovar para o próximo mês (+2 sessões)'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A86F05]">
+                    Sua Assinatura
+                  </p>
+                  <p className="mt-0.5 text-sm font-semibold text-[#1F1722]">
+                    Nenhum plano ativo vinculado no momento
+                  </p>
+                </div>
+                <Link to="/checkout">
+                  <Button size="sm" variant="primary">
+                    Ver planos
+                  </Button>
+                </Link>
+              </div>
+            )}
+          </Card>
+
+          {/* Clean Navigation Menu Buttons */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setSection('purchases')}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#E5DCE7] bg-white p-4 text-left shadow-xs transition hover:border-[#3E0049] hover:shadow-[0_6px_18px_rgba(41,0,49,0.08)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#F4ECF6] text-[#3E0049]">
+                  <ShoppingBag className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1F1722]">Compras & Transações</p>
+                  <p className="text-xs text-[#665B69]">
+                    Planos ativos, pagamentos, comprovantes e renovações
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {profile.payments.length > 0 && (
+                  <Badge tone="plum">{profile.payments.length}</Badge>
+                )}
+                <ChevronRight className="h-4 w-4 text-[#746978]" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('certificates')}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#E5DCE7] bg-white p-4 text-left shadow-xs transition hover:border-[#3E0049] hover:shadow-[0_6px_18px_rgba(41,0,49,0.08)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#FBF4E3] text-[#A86F05]">
+                  <Award className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1F1722]">Certificado de Conclusão</p>
+                  <p className="text-xs text-[#665B69]">
+                    {profile.sessionsProgress
+                      ? `${profile.sessionsProgress.completed}/${profile.sessionsProgress.requiredForCertificate} sessões • ${certCount} emitido(s)`
+                      : 'Acompanhe sua meta e baixe certificados'}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#746978]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('personal')}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#E5DCE7] bg-white p-4 text-left shadow-xs transition hover:border-[#3E0049] hover:shadow-[0_6px_18px_rgba(41,0,49,0.08)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#ECF7F1] text-[#1C6445]">
+                  <User className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1F1722]">Dados Pessoais</p>
+                  <p className="text-xs text-[#665B69]">
+                    Editar nome completo e telefone / WhatsApp
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#746978]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('security')}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#E5DCE7] bg-white p-4 text-left shadow-xs transition hover:border-[#3E0049] hover:shadow-[0_6px_18px_rgba(41,0,49,0.08)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#F3EFEA] text-[#433946]">
+                  <Shield className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1F1722]">Segurança, Senha & Alertas</p>
+                  <p className="text-xs text-[#665B69]">
+                    Notificações push, troca de senha e políticas LGPD
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#746978]" />
+            </button>
+          </div>
+
+          <Button variant="danger" fullWidth onClick={handleLogout}>
+            <LogOut className="h-4 w-4" />
+            Sair da conta
+          </Button>
+        </>
+      )}
+
+      {/* SUB-TAB 1: Compras & Transações */}
+      {section === 'purchases' && (
+        <div className="space-y-5">
+          {renderSubHeader(
+            'Compras & Transações',
+            'Veja seus planos contratados, detalhes dos pagamentos e opções de renovação.',
+          )}
+
+          {/* Acquired Subscriptions / Plans */}
+          <Card className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Package className="h-5 w-5 text-[#3E0049]" />
+              <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                Planos & Mentorias
+              </h2>
+            </div>
+            {profile.enrollments.length === 0 ? (
+              <p className="text-sm text-[#665B69]">Nenhum plano vinculado no momento.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {profile.enrollments.map((en) => {
+                  const isExp = Boolean(en.is_expired || en.status === 'expired');
+                  const isMonthly = en.billing_cycle === 'mensal';
+                  return (
+                    <div
+                      key={en.id}
+                      className="space-y-2.5 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-[#1F1722]">{en.product_name}</p>
+                          <p className="mt-0.5 text-xs text-[#665B69]">
+                            {en.expires_at
+                              ? `${isExp ? 'Expirado em' : 'Válido até'} ${formatDateTimeSp(en.expires_at).date}`
+                              : 'Acesso contínuo'}
+                            {typeof en.individual_mentorships_granted === 'number' &&
+                            en.individual_mentorships_granted > 0
+                              ? ` • ${en.individual_mentorships_granted} sessões liberadas neste ciclo`
+                              : ''}
+                          </p>
                         </div>
+                        <Badge tone={isExp ? 'danger' : en.status === 'active' ? 'success' : 'neutral'}>
+                          {isExp
+                            ? 'Expirado'
+                            : en.status === 'active'
+                              ? 'Ativo'
+                              : en.status === 'revoked'
+                                ? 'Revogado'
+                                : en.status}
+                        </Badge>
+                      </div>
+                      {isMonthly && en.status !== 'revoked' && (
+                        <Button
+                          size="sm"
+                          variant={isExp ? 'primary' : 'outline'}
+                          className="bg-white"
+                          onClick={() => openRenewalModal(en)}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          {isExp ? 'Renovar assinatura agora' : 'Renovar próximo mês (+2 sessões)'}
+                        </Button>
                       )}
                     </div>
-                  </div>
-                  <div className="text-right shrink-0 space-y-1">
-                    <p className="text-sm font-bold text-[#3E0049]">
-                      {formatCurrencyBrl(pay.amount_cents)}
-                    </p>
-                    <Badge tone={st.tone}>{st.label}</Badge>
-                    {(pay.status === 'approved' || rr) && (
-                      <div>
-                        <span className="text-[11px] font-medium text-[#7B7080] underline">
-                          Ver detalhes
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
-
-      {/* Security & Push */}
-      <Card className="space-y-4">
-        <div className="flex items-center gap-2">
-          <Shield className="h-5 w-5 text-[#3E0049]" />
-          <h2 className="font-display text-2xl font-semibold text-[#3E0049]">Segurança e Alertas</h2>
-        </div>
-
-        {pushSupported && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#1F1722]">Notificações no dispositivo</p>
-              <p className="text-xs text-[#665B69]">
-                Receba lembretes de mentorias e novos conteúdos via PWA.
-              </p>
-            </div>
-            {pushActive ? (
-              <Badge tone="success">
-                <CheckCircle2 className="h-3 w-3" />
-                Ativo
-              </Badge>
-            ) : (
-              <Button size="sm" variant="secondary" onClick={enablePushNotifications}>
-                <BellRing className="h-4 w-4" />
-                Ativar
-              </Button>
+                  );
+                })}
+              </div>
             )}
-          </div>
-        )}
+          </Card>
 
-        <form onSubmit={handlePasswordChange} className="space-y-3 border-t border-[#EFEAE4] pt-4">
-          <p className="text-sm font-semibold text-[#1F1722]">Alterar senha</p>
-          <Input
-            label="Senha atual"
-            type="password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            required
-          />
-          <Input
-            label="Nova senha (mínimo 8 caracteres)"
-            type="password"
-            minLength={8}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            required
-          />
-          <Button type="submit" variant="outline" loading={changingPass}>
-            Atualizar senha
-          </Button>
-        </form>
+          {/* Clean Transactions List (No refund trigger exposed directly on list row) */}
+          <Card className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CreditCard className="h-5 w-5 text-[#3E0049]" />
+                <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                  Transações
+                </h2>
+              </div>
+              <span className="text-[11px] text-[#665B69]">Toque para ver detalhes</span>
+            </div>
 
-        <div className="flex flex-wrap gap-4 border-t border-[#EFEAE4] pt-3 text-xs text-[#665B69]">
-          <Link to="/termos" className="hover:text-[#3E0049] underline">
-            Termos de Uso
-          </Link>
-          <Link to="/privacidade" className="hover:text-[#3E0049] underline">
-            Política de Privacidade (LGPD)
-          </Link>
-          <Link to="/reembolso" className="hover:text-[#3E0049] underline">
-            Política de Reembolso (7 dias)
-          </Link>
+            {profile.payments.length === 0 ? (
+              <p className="text-sm text-[#665B69]">Nenhuma transação registrada.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {profile.payments.map((pay) => {
+                  const st = PAY_STATUS_LABEL[pay.status] ?? {
+                    label: pay.status,
+                    tone: 'neutral' as const,
+                  };
+                  const rr = pay.refundRequest;
+                  return (
+                    <button
+                      key={pay.id}
+                      type="button"
+                      onClick={() => {
+                        setRefundModalOpen(false);
+                        setRefundReason('');
+                        setSelectedPayment(pay);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#E5DCE7] bg-white p-3.5 text-left transition hover:border-[#3E0049] hover:bg-[#FCF9FD]"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#EFEAE4] bg-[#FAF8F5]">
+                          <PaymentMethodIcon method={pay.payment_method} size={22} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[#1F1722]">
+                            {pay.product_name}
+                          </p>
+                          <p className="text-xs text-[#665B69]">
+                            {formatDateTimeSp(pay.created_at).date} •{' '}
+                            {pay.payment_method === 'pix'
+                              ? 'Pix'
+                              : pay.payment_method === 'credit_card'
+                                ? 'Cartão de Crédito'
+                                : 'Manual'}
+                          </p>
+                          {rr && (
+                            <div className="mt-1">
+                              <Badge tone={REFUND_STATUS_LABEL[rr.status].tone}>
+                                {REFUND_STATUS_LABEL[rr.status].label}
+                              </Badge>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right space-y-1">
+                        <p className="text-sm font-bold text-[#3E0049]">
+                          {formatCurrencyBrl(pay.amount_cents)}
+                        </p>
+                        <div className="flex items-center justify-end gap-1">
+                          <Badge tone={st.tone}>{st.label}</Badge>
+                          <ChevronRight className="h-3.5 w-3.5 text-[#746978]" />
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
         </div>
-      </Card>
+      )}
 
-      <Button variant="danger" fullWidth onClick={handleLogout}>
-        <LogOut className="h-4 w-4" />
-        Sair da conta
-      </Button>
+      {/* SUB-TAB 2: Certificados */}
+      {section === 'certificates' && (
+        <div className="space-y-5">
+          {renderSubHeader(
+            'Certificado de Conclusão',
+            'Acompanhe o cumprimento das 6 sessões individuais e baixe seu certificado oficial.',
+          )}
+
+          <Card className="space-y-4 border-[#E2C275] bg-[#FFFDF8]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Award className="h-5 w-5 text-[#A86F05]" />
+                <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                  Meta do Certificado
+                </h2>
+              </div>
+              {profile.sessionsProgress && (
+                <Badge tone={profile.sessionsProgress.eligible ? 'success' : 'gold'}>
+                  {profile.sessionsProgress.completed} /{' '}
+                  {profile.sessionsProgress.requiredForCertificate} sessões realizadas
+                </Badge>
+              )}
+            </div>
+
+            {profile.sessionsProgress && (
+              <div className="space-y-1.5">
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EFEAE4]">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      profile.sessionsProgress.eligible ? 'bg-[#1C6445]' : 'bg-[#C98C0E]'
+                    }`}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (profile.sessionsProgress.completed /
+                            profile.sessionsProgress.requiredForCertificate) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <p className="text-xs text-[#594E5C]">
+                  {profile.sessionsProgress.eligible
+                    ? 'Você completou as 6 sessões individuais da Mentoria ELO!'
+                    : `Ao concluir ${profile.sessionsProgress.requiredForCertificate} sessões individuais realizadas, seu certificado oficial ficará disponível para emissão pela Camila.`}
+                </p>
+              </div>
+            )}
+
+            {profile.certificates && profile.certificates.length > 0 ? (
+              <div className="space-y-2.5 pt-1">
+                {profile.certificates.map((cert) => {
+                  const renderInput: CertificateRenderInput = {
+                    participantName: cert.participant_name,
+                    workloadHours: cert.workload_hours,
+                    completionDate: cert.completion_date,
+                    certificateCode: cert.certificate_code,
+                  };
+                  const dateBr = cert.completion_date.split('-').reverse().join('/');
+                  return (
+                    <div
+                      key={cert.id}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-[#D4C4D8] bg-white p-3.5 sm:flex-row sm:items-center"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone="gold">{cert.certificate_code}</Badge>
+                          <span className="text-xs font-medium text-[#594E5C]">
+                            {cert.workload_hours}h • Concluído em {dateBr}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-semibold text-[#3E0049]">
+                          {cert.program_name} — {cert.participant_name}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => void downloadCertificatePdf(renderInput)}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Baixar PDF
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setPreviewCert(renderInput)}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          Visualizar
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#594E5C]">
+                Nenhum certificado emitido ainda para sua conta.
+              </p>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: Dados Pessoais */}
+      {section === 'personal' && (
+        <div className="space-y-5">
+          {renderSubHeader('Dados Pessoais', 'Mantenha seus dados de contato sempre atualizados.')}
+          <Card>
+            <form onSubmit={handleSaveProfile} className="space-y-3.5">
+              <Input
+                label="Nome completo"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+              />
+              <Input label="E-mail" value={profile.user.email} disabled />
+              <Input
+                label="Telefone / WhatsApp"
+                type="tel"
+                placeholder="(11) 99999-9999"
+                maxLength={19}
+                value={phone}
+                onChange={(e) => setPhone(formatPhoneBrMask(e.target.value))}
+              />
+              <Button type="submit" loading={savingProfile}>
+                Salvar alterações
+              </Button>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* SUB-TAB 4: Segurança & Alertas */}
+      {section === 'security' && (
+        <div className="space-y-5">
+          {renderSubHeader(
+            'Segurança, Senha & Alertas',
+            'Gerencie suas notificações, senha de acesso e documentos legais.',
+          )}
+          <Card className="space-y-4">
+            {pushSupported && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1F1722]">
+                    Notificações no dispositivo
+                  </p>
+                  <p className="text-xs text-[#665B69]">
+                    Receba lembretes de mentorias e novos conteúdos via PWA.
+                  </p>
+                </div>
+                {pushActive ? (
+                  <Badge tone="success">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Ativo
+                  </Badge>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={enablePushNotifications}>
+                    <BellRing className="h-4 w-4" />
+                    Ativar
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <form
+              onSubmit={handlePasswordChange}
+              className="space-y-3 border-t border-[#EFEAE4] pt-4"
+            >
+              <p className="text-sm font-semibold text-[#1F1722]">Alterar senha</p>
+              <Input
+                label="Senha atual"
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+              <Input
+                label="Nova senha (mínimo 8 caracteres)"
+                type="password"
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+              <Button type="submit" variant="outline" loading={changingPass}>
+                Atualizar senha
+              </Button>
+            </form>
+
+            <div className="flex flex-wrap gap-4 border-t border-[#EFEAE4] pt-3 text-xs text-[#665B69]">
+              <Link to="/termos" className="underline hover:text-[#3E0049]">
+                Termos de Uso
+              </Link>
+              <Link to="/privacidade" className="underline hover:text-[#3E0049]">
+                Política de Privacidade (LGPD)
+              </Link>
+              <Link to="/reembolso" className="underline hover:text-[#3E0049]">
+                Política de Reembolso (7 dias)
+              </Link>
+            </div>
+          </Card>
+        </div>
+      )}
 
       <CertificatePreviewModal
         open={Boolean(previewCert)}
@@ -663,11 +1003,11 @@ export function MemberProfilePage() {
         certificate={previewCert}
       />
 
-      {/* Transaction Detail & Discreet 7-Day Legal Refund Sheet */}
+      {/* Transaction Full Details Modal (Discreet "Solicitar reembolso" button at bottom) */}
       <BottomSheet
-        open={Boolean(selectedPayment)}
+        open={Boolean(selectedPayment) && !refundModalOpen}
         onClose={() => setSelectedPayment(null)}
-        title="Detalhes da Compra"
+        title="Detalhes da Transação"
         subtitle={
           selectedPayment
             ? `${selectedPayment.product_name} • ${formatCurrencyBrl(selectedPayment.amount_cents)}`
@@ -676,25 +1016,77 @@ export function MemberProfilePage() {
       >
         {selectedPayment && (
           <div className="space-y-4">
-            <div className="space-y-2 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5 text-xs">
+            <div className="space-y-2.5 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-4 text-xs">
               <div className="flex justify-between gap-2">
-                <span className="text-[#665B69]">Data da compra:</span>
+                <span className="text-[#665B69]">Status:</span>
+                <Badge
+                  tone={
+                    (PAY_STATUS_LABEL[selectedPayment.status] ?? { tone: 'neutral' }).tone
+                  }
+                >
+                  {(PAY_STATUS_LABEL[selectedPayment.status] ?? { label: selectedPayment.status }).label}
+                </Badge>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">Plano / Produto:</span>
+                <span className="text-right font-semibold text-[#1F1722]">
+                  {selectedPayment.product_name}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">Valor:</span>
+                <span className="font-bold text-[#3E0049]">
+                  {formatCurrencyBrl(selectedPayment.amount_cents)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">Forma de pagamento:</span>
                 <span className="font-semibold text-[#1F1722]">
-                  {formatDateTimeSp(selectedPayment.refundWindow.purchaseDateAt).full}
+                  {selectedPayment.payment_method === 'pix'
+                    ? 'Pix'
+                    : selectedPayment.payment_method === 'credit_card'
+                      ? `Cartão de Crédito${
+                          selectedPayment.card_last4
+                            ? ` (${selectedPayment.card_brand ?? ''} **** ${selectedPayment.card_last4})`
+                            : ''
+                        }`
+                      : 'Manual'}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#665B69]">Status do pagamento:</span>
-                <span className="font-semibold text-[#3E0049]">
-                  {PAY_STATUS_LABEL[selectedPayment.status]?.label ?? selectedPayment.status}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#665B69]">Garantia legal (7 dias):</span>
+                <span className="text-[#665B69]">Gateway:</span>
                 <span className="font-semibold text-[#1F1722]">
-                  até {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}
+                  {GATEWAY_LABELS[selectedPayment.gateway] ?? selectedPayment.gateway}
                 </span>
               </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">Data do pedido:</span>
+                <span className="font-semibold text-[#1F1722]">
+                  {formatDateTimeSp(selectedPayment.created_at).full}
+                </span>
+              </div>
+              {selectedPayment.paid_at && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#665B69]">Confirmado em:</span>
+                  <span className="font-semibold text-[#1C6445]">
+                    {formatDateTimeSp(selectedPayment.paid_at).full}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-[#665B69]">ID interno:</span>
+                <span className="font-mono text-[11px] text-[#433946]">
+                  #{selectedPayment.id.slice(0, 12).toUpperCase()}
+                </span>
+              </div>
+              {selectedPayment.provider_payment_id && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#665B69]">Ref. Gateway:</span>
+                  <span className="truncate font-mono text-[11px] text-[#433946]">
+                    {selectedPayment.provider_payment_id}
+                  </span>
+                </div>
+              )}
             </div>
 
             {selectedPayment.refundRequest ? (
@@ -706,7 +1098,7 @@ export function MemberProfilePage() {
                   </Badge>
                 </div>
                 <p className="text-xs text-[#433946]">
-                  <strong>Seu motivo:</strong> {selectedPayment.refundRequest.reason}
+                  <strong>Motivo informado:</strong> {selectedPayment.refundRequest.reason}
                 </p>
                 {selectedPayment.refundRequest.admin_notes && (
                   <p className="rounded-xl bg-white p-2.5 text-xs text-[#1F1722]">
@@ -717,37 +1109,77 @@ export function MemberProfilePage() {
               </div>
             ) : selectedPayment.status === 'refunded' ? (
               <div className="rounded-2xl border border-[#C5E4D3] bg-[#F4FBF7] p-3.5 text-xs text-[#17553B]">
-                Esta compra já foi reembolsada.
+                Esta transação já foi reembolsada.
               </div>
-            ) : !selectedPayment.refundWindow.within7Days ? (
-              <div className="space-y-2 rounded-2xl border border-[#F2CAD0] bg-[#FDF0F2] p-4 text-xs leading-relaxed text-[#942435]">
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE4] pt-3">
+              {selectedPayment.status === 'approved' && !selectedPayment.refundRequest ? (
+                <button
+                  type="button"
+                  onClick={() => setRefundModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7B7080] underline hover:text-[#942435]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Solicitar reembolso
+                </button>
+              ) : (
+                <span />
+              )}
+              <Button variant="outline" size="sm" onClick={() => setSelectedPayment(null)}>
+                Fechar
+              </Button>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Dedicated Refund Reason Modal (opens only when user clicks "Solicitar reembolso") */}
+      <BottomSheet
+        open={Boolean(selectedPayment) && refundModalOpen}
+        onClose={() => setRefundModalOpen(false)}
+        title="Solicitar Reembolso"
+        subtitle={
+          selectedPayment
+            ? `${selectedPayment.product_name} • ${formatCurrencyBrl(selectedPayment.amount_cents)}`
+            : undefined
+        }
+      >
+        {selectedPayment && (
+          <div className="space-y-4">
+            {!selectedPayment.refundWindow.within7Days ? (
+              <div className="space-y-2.5 rounded-2xl border border-[#F2CAD0] bg-[#FDF0F2] p-4 text-xs leading-relaxed text-[#942435]">
                 <p className="flex items-center gap-1.5 font-bold">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
-                  Prazo de reembolso expirado (passaram-se mais de 7 dias da compra)
+                  Prazo legal de 7 dias encerrado
                 </p>
                 <p>
                   Conforme o Art. 49 do Código de Defesa do Consumidor e nossa{' '}
-                  <Link to="/reembolso" className="underline font-semibold">
+                  <Link to="/reembolso" className="font-semibold underline">
                     Política de Reembolso
                   </Link>
-                  , a solicitação de reembolso é permitida exclusivamente dentro de{' '}
-                  <strong>7 dias corridos após a compra</strong> (encerrado em{' '}
-                  {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}). Após este
-                  prazo não há direito ao reembolso.
+                  , solicitações podem ser feitas em até <strong>7 dias corridos</strong> após a
+                  compra (encerrado em{' '}
+                  {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}).
                 </p>
+                <div className="pt-1">
+                  <Button size="sm" variant="outline" onClick={() => setRefundModalOpen(false)}>
+                    Voltar aos detalhes
+                  </Button>
+                </div>
               </div>
             ) : (
-              <form onSubmit={handleSubmitRefund} className="space-y-3 border-t border-[#EFEAE4] pt-3">
-                <div className="rounded-xl border border-[#E5C97B] bg-[#FFFDF8] p-3 text-xs text-[#7A5106]">
-                  Você está dentro do prazo legal de 7 dias (restam{' '}
-                  <strong>{selectedPayment.refundWindow.daysRemaining} dia(s)</strong>, até{' '}
-                  {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}).
+              <form onSubmit={handleSubmitRefund} className="space-y-3.5">
+                <div className="rounded-xl border border-[#E5C97B] bg-[#FFFDF8] p-3 text-xs leading-relaxed text-[#7A5106]">
+                  Garantia legal (CDC Art. 49): você tem{' '}
+                  <strong>{selectedPayment.refundWindow.daysRemaining} dia(s)</strong> restante(s)
+                  (até {formatDateTimeSp(selectedPayment.refundWindow.eligibleUntil).full}).
                 </div>
 
                 <Textarea
-                  label="Motivo da solicitação de reembolso"
+                  label="Por que você deseja solicitar o reembolso?"
                   rows={3}
-                  placeholder="Explique brevemente o motivo do seu pedido..."
+                  placeholder="Conte brevemente o motivo da sua solicitação..."
                   value={refundReason}
                   onChange={(e) => setRefundReason(e.target.value)}
                   required
@@ -757,13 +1189,13 @@ export function MemberProfilePage() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setSelectedPayment(null)}
+                    onClick={() => setRefundModalOpen(false)}
                   >
-                    Fechar
+                    Cancelar
                   </Button>
                   <Button type="submit" variant="danger" loading={submittingRefund}>
                     <RotateCcw className="h-4 w-4" />
-                    Solicitar reembolso
+                    Enviar solicitação
                   </Button>
                 </div>
               </form>
@@ -771,6 +1203,12 @@ export function MemberProfilePage() {
           </div>
         )}
       </BottomSheet>
+
+      <RenewalCheckoutModal
+        subscription={renewTarget}
+        onClose={() => setRenewTarget(null)}
+        onRenewed={loadProfile}
+      />
     </div>
   );
 }

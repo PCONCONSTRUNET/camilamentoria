@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Calendar, Clock, MessageCircle, Sparkles, Video } from 'lucide-react';
+import { Calendar, Clock, Sparkles } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ChannelBrandIcon, GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
+import {
+  SessionsSummaryCard,
+  type SessionsSummaryData,
+} from '../../components/member/SessionsSummaryCard';
+import { useConfig } from '../../context/ConfigContext';
 import { apiFetch, formatCountdown } from '../../lib/api';
 
 interface IndividualMentorship {
@@ -23,30 +28,26 @@ interface IndividualMentorship {
   meetUrl: string | null;
 }
 
-interface SessionsSummary {
-  planName: string | null;
-  billingCycle: string | null;
-  expiresAt: string | null;
-  granted: number;
-  completed: number;
-  scheduled: number;
-  remaining: number;
-  certificateRequired: number;
-  certificateEligible: boolean;
-}
-
 export function MemberMentorshipsPage() {
+  const { config } = useConfig();
   const [individual, setIndividual] = useState<IndividualMentorship[]>([]);
-  const [sessionsSummary, setSessionsSummary] = useState<SessionsSummary | null>(null);
+  const [sessionsSummary, setSessionsSummary] = useState<SessionsSummaryData | null>(null);
   const [leadMinutes, setLeadMinutes] = useState(15);
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(Date.now());
+
+  const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
+  const scheduleWaHref = cleanWhatsApp
+    ? `https://wa.me/${cleanWhatsApp}?text=${encodeURIComponent(
+        'Olá Camila! Gostaria de combinar o horário da minha mentoria individual 1:1.',
+      )}`
+    : '';
 
   useEffect(() => {
     apiFetch<{
       individual: IndividualMentorship[];
       joinLeadMinutes: number;
-      sessionsSummary?: SessionsSummary;
+      sessionsSummary?: SessionsSummaryData;
     }>('/api/member/mentorships')
       .then((res) => {
         setIndividual(res.individual);
@@ -65,103 +66,52 @@ export function MemberMentorshipsPage() {
   const pastIndividual = individual.filter((m) => m.status !== 'scheduled');
 
   if (loading) {
-    return <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />;
+    return (
+      <div className="space-y-4">
+        <div className="h-28 animate-pulse rounded-3xl bg-white border border-[#E8E1D9]" />
+        <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-5 animate-fade-slide">
-      <div>
-        <h1 className="font-display text-3xl font-semibold text-[#3E0049]">Mentorias ao Vivo</h1>
-        <p className="mt-1 text-sm text-[#433946]">
-          Horários no fuso de Brasília (America/Sao_Paulo). O botão de entrada libera {leadMinutes}{' '}
-          minutos antes do início.
-        </p>
-      </div>
-
-      {sessionsSummary && (sessionsSummary.granted > 0 || sessionsSummary.completed > 0 || sessionsSummary.scheduled > 0) && (
-        <Card className="border-[#E8DFC8] bg-[#FFFDF8] space-y-3">
+    <div className="space-y-6 animate-fade-slide">
+      {/* Editorial Plum Header Banner */}
+      <section className="relative overflow-hidden rounded-3xl border border-[#5D136B]/25 bg-gradient-to-br from-[#3E0049] via-[#4C0659] to-[#2B0033] p-5 text-white shadow-[0_14px_34px_rgba(41,0,49,0.16)] sm:p-6">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-[#C98C0E]/20 blur-2xl"
+        />
+        <div className="relative z-10 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
-                Seu Acompanhamento
-              </p>
-              <h2 className="font-display text-xl font-semibold text-[#3E0049]">
-                {sessionsSummary.planName ?? 'Mentoria ELO'}
-              </h2>
-            </div>
-            <Badge tone={sessionsSummary.certificateEligible ? 'success' : 'gold'}>
-              <Award className="mr-1 inline h-3 w-3" />
-              Certificado: {Math.min(sessionsSummary.completed, sessionsSummary.certificateRequired)}/{sessionsSummary.certificateRequired}
-            </Badge>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F0DCAD]/30 bg-white/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#F6D37E]">
+              <Calendar className="h-3 w-3" />
+              Agenda Individual 1:1
+            </span>
+            <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/85">
+              Libera {leadMinutes} min antes
+            </span>
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-xl border border-[#EFEAE4] bg-white p-2.5 text-center">
-              <p className="text-[11px] font-medium text-[#594E5C]">Realizadas</p>
-              <p className="mt-0.5 text-lg font-bold text-[#1C6445]">{sessionsSummary.completed}</p>
-            </div>
-            <div className="rounded-xl border border-[#EFEAE4] bg-white p-2.5 text-center">
-              <p className="text-[11px] font-medium text-[#594E5C]">Agendadas</p>
-              <p className="mt-0.5 text-lg font-bold text-[#A86F05]">{sessionsSummary.scheduled}</p>
-            </div>
-            <div className="rounded-xl border border-[#EFEAE4] bg-white p-2.5 text-center">
-              <p className="text-[11px] font-medium text-[#594E5C]">Disponíveis</p>
-              <p className="mt-0.5 text-lg font-bold text-[#3E0049]">{sessionsSummary.remaining}</p>
-            </div>
-          </div>
-          <div className="space-y-2 pt-0.5">
-            {sessionsSummary.granted > 0 && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-[#433946]">
-                  <span>Progresso das suas sessões do plano</span>
-                  <span className="font-semibold text-[#1C6445]">
-                    {Math.min(sessionsSummary.completed, sessionsSummary.granted)}/
-                    {sessionsSummary.granted} sessões (
-                    {Math.min(
-                      100,
-                      Math.round((sessionsSummary.completed / sessionsSummary.granted) * 100),
-                    )}
-                    %)
-                  </span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
-                  <div
-                    className="h-full rounded-full bg-[#1C6445] transition-all"
-                    style={{
-                      width: `${Math.min(100, Math.round((sessionsSummary.completed / sessionsSummary.granted) * 100))}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-[#433946]">
-                <span>Meta para Certificado de Conclusão</span>
-                <span className="font-semibold text-[#3E0049]">
-                  {sessionsSummary.certificateEligible
-                    ? 'Concluído!'
-                    : `${Math.min(sessionsSummary.completed, sessionsSummary.certificateRequired)}/${sessionsSummary.certificateRequired} sessões`}
-                </span>
-              </div>
-              <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
-                <div
-                  className="h-full rounded-full bg-[#3E0049] transition-all"
-                  style={{
-                    width: `${Math.min(100, Math.round((sessionsSummary.completed / sessionsSummary.certificateRequired) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-        </Card>
+          <h1 className="font-display text-3xl font-semibold text-white">Mentorias ao Vivo</h1>
+          <p className="text-xs leading-relaxed text-white/75 sm:text-sm">
+            Horários no fuso de Brasília (America/Sao_Paulo). O botão de entrada libera {leadMinutes}{' '}
+            minutos antes do início.
+          </p>
+        </div>
+      </section>
+
+      {sessionsSummary && (
+        <SessionsSummaryCard summary={sessionsSummary} eyebrow="Seu Acompanhamento" />
       )}
 
       <div className="space-y-4">
         {upcomingIndividual.length === 0 ? (
-          <Card padding="lg" className="bg-white">
-            <div className="flex flex-col items-center py-4 text-center">
-              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4ECF6] text-[#3E0049]">
+          <Card padding="lg" className="border-[#E7DCEB] bg-gradient-to-b from-white to-[#FAF6FC]/50 p-5 sm:p-6">
+            <div className="flex flex-col items-center py-2 text-center">
+              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E5D7EA] bg-gradient-to-br from-[#F4ECF6] to-[#FBF4E3] text-[#3E0049] shadow-xs">
                 <Sparkles className="h-6 w-6" />
               </div>
+              <Badge tone="neutral" className="mb-2">Em breve</Badge>
               <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
                 Aguardando agendamento
               </h2>
@@ -169,11 +119,22 @@ export function MemberMentorshipsPage() {
                 Sua mentoria individual será agendada pela Camila. Assim que estiver disponível,
                 você receberá uma notificação.
               </p>
+              {scheduleWaHref && (
+                <a href={scheduleWaHref} target="_blank" rel="noreferrer" className="mt-4 w-full sm:w-auto">
+                  <Button size="sm" fullWidth variant="primary">
+                    <WhatsAppIcon size={16} />
+                    Combinar horário no WhatsApp
+                  </Button>
+                </a>
+              )}
             </div>
           </Card>
         ) : (
           upcomingIndividual.map((m) => (
-            <Card key={m.id} className="space-y-3 border-[#E2C275] bg-[#FFFDF8]">
+            <Card
+              key={m.id}
+              className="space-y-3.5 border-[#E8CE8E] bg-gradient-to-br from-[#FFFDF8] to-[#FCF6E8] p-4 shadow-[0_10px_26px_rgba(168,111,5,0.08)] sm:p-5"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge tone="gold">Individual 1:1</Badge>
@@ -185,12 +146,12 @@ export function MemberMentorshipsPage() {
                     {m.meetingChannel === 'whatsapp' ? 'Pelo WhatsApp' : 'Pelo Google Meet'}
                   </Badge>
                 </div>
-                <span className="text-xs font-semibold text-[#A86F05]">
+                <span className="rounded-full border border-[#F0DCAD] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#A86F05]">
                   {formatCountdown(m.startsAt, nowMs)}
                 </span>
               </div>
               <h2 className="font-display text-2xl font-semibold text-[#3E0049]">{m.title}</h2>
-              <div className="flex flex-wrap gap-4 text-sm text-[#433946]">
+              <div className="flex flex-wrap gap-4 text-sm font-medium text-[#3E0049]">
                 <span className="flex items-center gap-1.5">
                   <Calendar className="h-4 w-4 text-[#C98C0E]" />
                   {m.dateBr} às {m.timeBr}
@@ -200,7 +161,7 @@ export function MemberMentorshipsPage() {
                   {m.durationMinutes} min
                 </span>
               </div>
-              <p className="rounded-xl border border-[#EFEAE4] bg-white px-3 py-2 text-xs font-medium text-[#433946]">
+              <p className="rounded-2xl border border-[#EFEAE4] bg-white/90 px-3.5 py-2.5 text-xs font-medium text-[#433946]">
                 {m.meetingChannel === 'whatsapp'
                   ? 'Canal confirmado: esta sessão será realizada pelo WhatsApp com a Camila.'
                   : 'Canal confirmado: esta sessão será realizada por vídeo no Google Meet.'}
@@ -225,7 +186,7 @@ export function MemberMentorshipsPage() {
                     </Button>
                   </a>
                 ) : (
-                  <Button fullWidth size="lg" variant="outline" disabled>
+                  <Button fullWidth size="lg" variant="outline" disabled className="bg-white/70">
                     {m.meetingChannel === 'whatsapp' ? (
                       <>
                         <WhatsAppIcon size={17} />
@@ -253,11 +214,15 @@ export function MemberMentorshipsPage() {
 
         {pastIndividual.length > 0 && (
           <div className="space-y-2.5 pt-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#594E5C]">
+            <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-[#594E5C]">
               Histórico de mentorias
             </h3>
             {pastIndividual.map((m) => (
-              <Card key={m.id} padding="sm" className="flex items-center justify-between gap-3">
+              <Card
+                key={m.id}
+                padding="sm"
+                className="flex items-center justify-between gap-3 border-[#E5DCE7] bg-white px-4 py-3"
+              >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-[#1F1722]">{m.title}</p>
                   <p className="text-xs text-[#594E5C]">

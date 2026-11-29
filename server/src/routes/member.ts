@@ -86,23 +86,39 @@ export function createMemberRouter(getDb: () => DbClient): Router {
   }
 
   async function getMemberSessionsSummary(db: DbClient, userId: string) {
-    const activeEnrollments = await db.all<{
-      individual_mentorships_granted: number;
-      product_name: string;
-      billing_cycle: string;
-      expires_at: string | null;
-    }>(
-      `SELECT e.individual_mentorships_granted, p.name AS product_name, p.billing_cycle, e.expires_at
-       FROM enrollments e
-       JOIN products p ON p.id = e.product_id
-       WHERE e.user_id = ? AND e.status = 'active'
-         AND (e.expires_at IS NULL OR e.expires_at >= ?)
-       ORDER BY e.created_at DESC`,
-      userId,
-      nowIso(),
-    );
+    const now = nowIso();
+    const [activeEnrollments, paidEnrollments] = await Promise.all([
+      db.all<{
+        individual_mentorships_granted: number;
+        product_name: string;
+        billing_cycle: string;
+        expires_at: string | null;
+      }>(
+        `SELECT e.individual_mentorships_granted, p.name AS product_name, p.billing_cycle, e.expires_at
+         FROM enrollments e
+         JOIN products p ON p.id = e.product_id
+         WHERE e.user_id = ? AND e.status = 'active'
+           AND (e.expires_at IS NULL OR e.expires_at >= ?)
+         ORDER BY e.expires_at DESC NULLS LAST, e.granted_at DESC`,
+        userId,
+        now,
+      ),
+      db.all<{
+        individual_mentorships_granted: number;
+        product_name: string;
+        billing_cycle: string;
+        expires_at: string | null;
+      }>(
+        `SELECT e.individual_mentorships_granted, p.name AS product_name, p.billing_cycle, e.expires_at
+         FROM enrollments e
+         JOIN products p ON p.id = e.product_id
+         WHERE e.user_id = ? AND e.status != 'revoked'
+         ORDER BY e.granted_at DESC`,
+        userId,
+      ),
+    ]);
 
-    const granted = activeEnrollments.reduce(
+    const granted = paidEnrollments.reduce(
       (sum, e) => sum + Number(e.individual_mentorships_granted ?? 0),
       0,
     );
@@ -117,11 +133,12 @@ export function createMemberRouter(getDb: () => DbClient): Router {
     const completed = Number(completedRow?.cnt ?? 0);
     const scheduled = Number(scheduledRow?.cnt ?? 0);
 
-    const primaryPlan = activeEnrollments[0] ?? null;
+    const primaryPlan = activeEnrollments[0] ?? paidEnrollments[0] ?? null;
     return {
       planName: primaryPlan?.product_name ?? null,
       billingCycle: primaryPlan?.billing_cycle ?? null,
       expiresAt: primaryPlan?.expires_at ?? null,
+      hasActiveAccess: activeEnrollments.length > 0,
       granted,
       completed,
       scheduled,
@@ -773,9 +790,27 @@ export function createMemberRouter(getDb: () => DbClient): Router {
 
       const enrollments = await getMemberActiveEnrollments(db, userId);
 
-      const allEnrollments = await db.all<Record<string, unknown>>(
-        `SELECT e.id, e.product_id, e.payment_id, p.name AS product_name, e.status,
-                e.individual_mentorships_granted, e.group_mentorships_access,
+      const now = nowIso();
+      const rawEnrollments = await db.all<{
+        id: string;
+        product_id: string;
+        payment_id: string | null;
+        product_name: string;
+        product_slug: string;
+        billing_cycle: string;
+        price_cents: number;
+        access_duration_days: number | null;
+        individual_mentorships_count: number;
+        source: string;
+        status: 'active' | 'expired' | 'revoked';
+        individual_mentorships_granted: number;
+        group_mentorships_access: number;
+        granted_at: string;
+        expires_at: string | null;
+      }>(
+        `SELECT e.id, e.product_id, e.payment_id, p.name AS product_name, p.slug AS product_slug,
+                p.billing_cycle, p.price_cents, p.access_duration_days, p.individual_mentorships_count,
+                e.source, e.status, e.individual_mentorships_granted, e.group_mentorships_access,
                 e.granted_at, e.expires_at
          FROM enrollments e
          JOIN products p ON p.id = e.product_id
@@ -784,19 +819,36 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         userId,
       );
 
+      const allEnrollments = rawEnrollments.map((en) => {
+        const isExpired = Boolean(en.expires_at && en.expires_at <= now);
+        const effectiveStatus = en.status === 'active' && isExpired ? 'expired' : en.status;
+        return {
+          ...en,
+          status: effectiveStatus,
+          is_expired: isExpired,
+        };
+      });
+
       const rawPayments = await db.all<{
         id: string;
+        product_id: string;
         amount_cents: number;
         currency: string;
         gateway: string;
         payment_method: string;
+        provider_payment_id: string | null;
+        card_brand: string | null;
+        card_last4: string | null;
+        notes: string | null;
         status: string;
         paid_at: string | null;
         created_at: string;
         product_name: string;
+        billing_cycle: string;
       }>(
-        `SELECT pay.id, pay.amount_cents, pay.currency, pay.gateway, pay.payment_method,
-                pay.status, pay.paid_at, pay.created_at, pr.name AS product_name
+        `SELECT pay.id, pay.product_id, pay.amount_cents, pay.currency, pay.gateway, pay.payment_method,
+                pay.provider_payment_id, pay.card_brand, pay.card_last4, pay.notes,
+                pay.status, pay.paid_at, pay.created_at, pr.name AS product_name, pr.billing_cycle
          FROM payments pay
          JOIN products pr ON pr.id = pay.product_id
          WHERE pay.user_id = ?
@@ -873,12 +925,21 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         payments,
         refundRequests,
         refundPolicy: settings?.refund_policy ?? '',
-        sessionsProgress: {
-          completed: Number(completedSessionsRow?.cnt ?? 0),
-          scheduled: Number(scheduledSessionsRow?.cnt ?? 0),
-          requiredForCertificate: 6,
-          eligible: Number(completedSessionsRow?.cnt ?? 0) >= 6,
-        },
+        sessionsProgress: (() => {
+          const completed = Number(completedSessionsRow?.cnt ?? 0);
+          const scheduled = Number(scheduledSessionsRow?.cnt ?? 0);
+          const granted = rawEnrollments
+            .filter((en) => en.status !== 'revoked')
+            .reduce((sum, en) => sum + Number(en.individual_mentorships_granted ?? 0), 0);
+          return {
+            granted,
+            completed,
+            scheduled,
+            remaining: Math.max(0, granted - completed),
+            requiredForCertificate: 6,
+            eligible: completed >= 6,
+          };
+        })(),
         certificates,
       });
     } catch (err) {

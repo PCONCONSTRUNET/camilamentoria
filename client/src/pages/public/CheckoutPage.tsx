@@ -826,7 +826,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                           : (
                               <>
                                 Já tem conta?{' '}
-                                <Link to="/login" className="font-semibold text-[#3E0049] underline">
+                                <Link to="/membros/login" className="font-semibold text-[#3E0049] underline">
                                   Faça login primeiro
                                 </Link>
                                 .
@@ -1119,7 +1119,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
               Página inicial
             </Link>
             <span>•</span>
-            <Link to="/login" className="hover:text-[#3E0049]">
+            <Link to="/membros/login" className="hover:text-[#3E0049]">
               Já sou membro
             </Link>
             <span>•</span>

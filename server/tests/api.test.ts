@@ -827,3 +827,142 @@ test('Auto-cancels pending checkout orders & users after 15 min, and Mercado Pag
     await db.close();
   }
 });
+
+test('Monthly subscription expiration & renewal extends validity and adds +2 sessions', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevMpSecret = env.mercadoPagoWebhookSecret;
+  env.mercadoPagoWebhookSecret = 'mp-renew-secret-123';
+
+  try {
+    const monthlyProduct = await db.get<{ id: string }>(
+      "SELECT id FROM products WHERE billing_cycle = 'mensal' LIMIT 1",
+    );
+    assert.ok(monthlyProduct, 'Expected monthly seeded product');
+
+    // Use Beatriz (seeded member with pending payment, no active enrollment yet)
+    const beatrizLogin = await loginAs(baseUrl, 'beatriz@exemplo.com', 'Mentoria@2026', 'member');
+    assert.equal(beatrizLogin.res.status, 200);
+    const beatrizUser = await db.get<{ id: string }>(
+      'SELECT id FROM users WHERE email = ?',
+      'beatriz@exemplo.com',
+    );
+    assert.ok(beatrizUser);
+
+    // Month 1 purchase & webhook approval
+    const c1 = await fetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: beatrizLogin.cookie },
+      body: JSON.stringify({
+        productId: monthlyProduct.id,
+        paymentMethod: 'pix',
+        gateway: 'mercadopago',
+      }),
+    });
+    assert.equal(c1.status, 201);
+    const p1 = ((await c1.json()) as { payment: { id: string; providerPaymentId: string } }).payment;
+
+    const signMp = (provId: string, reqId: string) => {
+      const ts = String(Math.floor(Date.now() / 1000));
+      const v1 = crypto
+        .createHmac('sha256', env.mercadoPagoWebhookSecret)
+        .update(`id:${provId};request-id:${reqId};ts:${ts};`)
+        .digest('hex');
+      return { ts, v1 };
+    };
+
+    const sig1 = signMp(p1.providerPaymentId, 'renew-req-1');
+    const w1 = await fetch(`${baseUrl}/api/webhooks/mercadopago`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-request-id': 'renew-req-1',
+        'x-signature': `ts=${sig1.ts},v1=${sig1.v1}`,
+      },
+      body: JSON.stringify({
+        type: 'payment',
+        data: { id: p1.providerPaymentId, status: 'approved' },
+      }),
+    });
+    assert.equal(w1.status, 200);
+
+    // Simulate 2 completed mentorships & Month 1 expiration in the past
+    const adminLogin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    assert.equal(adminLogin.res.status, 200);
+    const pastIso = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    await db.run('UPDATE enrollments SET expires_at = ? WHERE user_id = ?', pastIso, beatrizUser.id);
+    for (let i = 1; i <= 2; i += 1) {
+      await db.run(
+        `INSERT INTO mentorships (id, user_id, title, starts_at, ends_at, duration_minutes, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 120, 'completed', ?, ?)`,
+        `m-done-${i}`,
+        beatrizUser.id,
+        `Sessão concluída ${i}`,
+        pastIso,
+        pastIso,
+        pastIso,
+        pastIso,
+      );
+    }
+
+    const expiredProfileRes = await fetch(`${baseUrl}/api/member/profile`, {
+      headers: { Cookie: beatrizLogin.cookie },
+    });
+    const expiredProfile = (await expiredProfileRes.json()) as {
+      enrollments: Array<{ status: string; is_expired: boolean }>;
+      sessionsProgress: { granted: number; completed: number; remaining: number };
+    };
+    assert.equal(expiredProfile.enrollments[0]?.is_expired, true);
+    assert.equal(expiredProfile.enrollments[0]?.status, 'expired');
+    assert.equal(expiredProfile.sessionsProgress.remaining, 0);
+
+    // Month 2 renewal checkout & webhook approval
+    const c2 = await fetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: beatrizLogin.cookie },
+      body: JSON.stringify({
+        productId: monthlyProduct.id,
+        paymentMethod: 'credit_card',
+        gateway: 'mercadopago',
+      }),
+    });
+    assert.equal(c2.status, 201);
+    const p2 = ((await c2.json()) as { payment: { id: string; providerPaymentId: string } }).payment;
+
+    const sig2 = signMp(p2.providerPaymentId, 'renew-req-2');
+    const w2 = await fetch(`${baseUrl}/api/webhooks/mercadopago`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-request-id': 'renew-req-2',
+        'x-signature': `ts=${sig2.ts},v1=${sig2.v1}`,
+      },
+      body: JSON.stringify({
+        type: 'payment',
+        data: { id: p2.providerPaymentId, status: 'approved' },
+      }),
+    });
+    assert.equal(w2.status, 200);
+
+    const homeAfterRenewRes = await fetch(`${baseUrl}/api/member/home`, {
+      headers: { Cookie: beatrizLogin.cookie },
+    });
+    const homeAfterRenew = (await homeAfterRenewRes.json()) as {
+      sessionsSummary: {
+        hasActiveAccess: boolean;
+        granted: number;
+        completed: number;
+        remaining: number;
+        expiresAt: string;
+      };
+    };
+    assert.equal(homeAfterRenew.sessionsSummary.hasActiveAccess, true);
+    assert.equal(homeAfterRenew.sessionsSummary.granted, 4);
+    assert.equal(homeAfterRenew.sessionsSummary.completed, 2);
+    assert.equal(homeAfterRenew.sessionsSummary.remaining, 2);
+    assert.ok(new Date(homeAfterRenew.sessionsSummary.expiresAt).getTime() > Date.now() + 25 * 86_400_000);
+  } finally {
+    env.mercadoPagoWebhookSecret = prevMpSecret;
+    server.close();
+    await db.close();
+  }
+});

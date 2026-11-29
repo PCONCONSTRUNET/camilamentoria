@@ -53,7 +53,7 @@ export function ResetPasswordPage() {
               <p className="mt-2 text-sm text-[#665B69]">
                 Você já pode acessar sua conta com a nova senha.
               </p>
-              <Link to="/login" className="mt-5 block">
+              <Link to="/membros/login" className="mt-5 block">
                 <Button fullWidth>Ir para o login</Button>
               </Link>
             </div>

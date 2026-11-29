@@ -247,8 +247,32 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
         }>('SELECT * FROM products WHERE id = ?', payment.product_id);
 
         if (product) {
+          const prevEnroll = await tx.get<{
+            id: string;
+            status: string;
+            expires_at: string | null;
+          }>(
+            `SELECT id, status, expires_at
+             FROM enrollments
+             WHERE user_id = ? AND product_id = ? AND status != 'revoked'
+             ORDER BY granted_at DESC
+             LIMIT 1`,
+            payment.user_id,
+            product.id,
+          );
+
+          if (prevEnroll && prevEnroll.status === 'active' && prevEnroll.expires_at && prevEnroll.expires_at <= now) {
+            await tx.run(
+              "UPDATE enrollments SET status = 'expired', updated_at = ? WHERE id = ?",
+              now,
+              prevEnroll.id,
+            );
+          }
+
+          const durationBase =
+            prevEnroll?.expires_at && prevEnroll.expires_at > now ? prevEnroll.expires_at : now;
           const expiresAt = product.access_duration_days
-            ? addDaysIso(now, product.access_duration_days)
+            ? addDaysIso(durationBase, product.access_duration_days)
             : null;
 
           await tx.run(

@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from '../../components/brand/BrandLogo';
+import { FloatingNavbar } from '../../components/ui/FloatingNavbar';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -134,42 +135,22 @@ export function LandingPage() {
   return (
     <div className="min-h-dvh bg-[#FAF8F5] text-[#1F1722]">
       {/* Floating Ultraviolet Frosted Glass Navbar */}
-      <header className="sticky top-2.5 z-30 px-3 pt-safe sm:top-3 sm:px-6">
-        <div className="uv-glass-nav relative mx-auto flex h-16 max-w-5xl items-center justify-between gap-3 overflow-hidden rounded-full px-4 md:px-6">
-          {/* Ultraviolet Rays & Specular Rim Effects */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-10 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#A855F7] to-transparent opacity-90"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute -left-8 -top-6 h-20 w-40 rounded-full bg-[#A855F7]/30 blur-xl"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-6 -right-8 h-20 w-44 rounded-full bg-[#7E22CE]/25 blur-xl"
-          />
-          <span
-            aria-hidden="true"
-            className="uv-ray-beam pointer-events-none absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-transparent via-[#C084FC]/55 to-transparent blur-[2px]"
-          />
-
-          <Link to="/" className="relative z-10 flex items-center">
-            <BrandLogo variant="transparent" size="sm" />
-          </Link>
-          <div className="relative z-10 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              aria-label="Abrir menu"
-              aria-expanded={menuOpen}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#A855F7]/50 bg-white/65 text-[#3E0049] shadow-[0_0_12px_rgba(168,85,247,0.2)] backdrop-blur-md transition hover:border-[#7E22CE] hover:bg-white/85 active:scale-95"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-          </div>
+      <FloatingNavbar>
+        <Link to="/" className="relative z-10 flex items-center">
+          <BrandLogo variant="transparent" size="sm" />
+        </Link>
+        <div className="relative z-10 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Abrir menu"
+            aria-expanded={menuOpen}
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-[#A855F7]/50 bg-white/65 text-[#3E0049] shadow-[0_0_12px_rgba(168,85,247,0.2)] backdrop-blur-md transition hover:border-[#7E22CE] hover:bg-white/85 active:scale-95"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
         </div>
-      </header>
+      </FloatingNavbar>
 
       {/* Slide-over Sidebar Drawer with Backdrop & Animation */}
       {menuOpen && (
@@ -199,7 +180,7 @@ export function LandingPage() {
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-safe">
               {/* Área de Membros */}
               <Link
-                to="/login"
+                to="/membros/login"
                 onClick={() => setMenuOpen(false)}
                 className="flex min-h-[42px] items-center justify-between gap-2.5 rounded-xl bg-[#3E0049] px-3.5 py-2 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#530A61] active:scale-[0.99]"
               >

@@ -49,7 +49,7 @@ export function ForgotPasswordPage() {
                 Se o endereço informado estiver cadastrado, enviamos um link válido por 1 hora para
                 redefinir sua senha com segurança.
               </p>
-              <Link to="/login" className="mt-5 inline-block w-full">
+              <Link to="/membros/login" className="mt-5 inline-block w-full">
                 <Button fullWidth variant="secondary">
                   Voltar ao login
                 </Button>
@@ -79,7 +79,7 @@ export function ForgotPasswordPage() {
                 </Button>
               </form>
               <Link
-                to="/login"
+                to="/membros/login"
                 className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-[#3E0049] hover:underline"
               >
                 <ArrowLeft className="h-4 w-4" />

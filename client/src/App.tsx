@@ -65,9 +65,9 @@ function FullScreenLoader() {
 function RequireMemberRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <FullScreenLoader />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/membros/login" replace />;
   if (user.role === 'admin') return <Navigate to="/studio-elo-7k9m" replace />;
-  if (user.status !== 'active') return <Navigate to="/login" replace />;
+  if (user.status !== 'active') return <Navigate to="/membros/login" replace />;
   return <>{children}</>;
 }
 
@@ -90,7 +90,7 @@ export function App() {
               <Route path="/planos" element={<PlansPage />} />
 
               {/* Public & Auth */}
-              <Route path="/login" element={<MemberLoginPage />} />
+              <Route path="/membros/login" element={<MemberLoginPage />} />
               <Route path="/studio-elo-7k9m/entrar" element={<AdminLoginPage />} />
               <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
               <Route path="/redefinir-senha" element={<ResetPasswordPage />} />

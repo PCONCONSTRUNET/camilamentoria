@@ -107,7 +107,7 @@ async function run() {
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '00-desktop-landing.png') });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
+    await page.goto(`${baseUrl}/membros/login`, { waitUntil: 'networkidle' });
     await assertNoHorizontalOverflow(page, 'Member Login 390px');
 
     // Verify official logo loaded properly
@@ -199,6 +199,22 @@ async function run() {
     await page.waitForSelector('text=Pacote Mentoria ELO — 6 Sessões');
     await assertNoHorizontalOverflow(page, 'Member Profile 390px');
 
+    // Open Notifications Bell Modal right from floating navbar
+    await page.locator('button[aria-label="Notificações"]').click();
+    await page.waitForSelector('[role="dialog"] >> text=Notificações');
+    await page.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+
+    // Verify Profile Hub -> Compras & Transações -> Transaction Details -> Discreet Refund Modal
+    await page.getByRole('button', { name: /Compras & Transações/i }).click();
+    await page.waitForSelector('text=Planos & Mentorias');
+    await page.getByRole('button', { name: /Pacote Mentoria ELO/i }).first().click();
+    await page.waitForSelector('text=Detalhes da Transação');
+    await page.getByRole('button', { name: /Solicitar reembolso/i }).click();
+    await page.waitForSelector('text=Por que você deseja solicitar o reembolso?');
+    await page.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+    await page.locator('[role="dialog"] button[aria-label="Fechar"]').click();
+    await page.getByRole('button', { name: /Voltar para Meu Perfil/i }).click();
+
     // Check smallest mobile viewport 360x800 as well
     await page.setViewportSize({ width: 360, height: 800 });
     await assertNoHorizontalOverflow(page, 'Member Profile 360px');
@@ -272,6 +288,10 @@ async function run() {
     await aPage.waitForSelector('text=No Signal!');
     await aPage.waitForSelector('text=Página não encontrada');
     await assertNoHorizontalOverflow(aPage, '404 /admin/login 390px');
+    await aPage.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
+    await aPage.waitForSelector('text=No Signal!');
+    await aPage.waitForSelector('text=Página não encontrada');
+    await assertNoHorizontalOverflow(aPage, '404 /login 390px');
 
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/entrar`, { waitUntil: 'networkidle' });
     await assertNoHorizontalOverflow(aPage, 'Admin Login 390px');
@@ -513,7 +533,7 @@ async function run() {
     // Verify Mariana now sees the scheduled mentorship in Member Area
     const verifyCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const vPage = await verifyCtx.newPage();
-    await vPage.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
+    await vPage.goto(`${baseUrl}/membros/login`, { waitUntil: 'networkidle' });
     await vPage.fill('input[name="email"]', 'mariana@exemplo.com');
     await vPage.fill('input[name="password"]', 'Mentoria@2026');
     await vPage.click('button[type="submit"]');

@@ -2,10 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  Award,
   BookOpen,
   Calendar,
-  CheckCircle2,
+  ChevronRight,
   Megaphone,
   Play,
   Sparkles,
@@ -14,9 +13,13 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ChannelBrandIcon } from '../../components/ui/BrandChannelIcon';
+import {
+  SessionsSummaryCard,
+  type SessionsSummaryData,
+} from '../../components/member/SessionsSummaryCard';
 import { PwaInstallBanner } from '../../components/brand/PwaInstallBanner';
 import { useConfig } from '../../context/ConfigContext';
-import { apiFetch, formatCountdown } from '../../lib/api';
+import { apiFetch, formatCountdown, formatDateTimeSp } from '../../lib/api';
 
 interface HomeData {
   firstName: string;
@@ -56,17 +59,7 @@ interface HomeData {
     body: string;
     published_at: string;
   }>;
-  sessionsSummary?: {
-    planName: string | null;
-    billingCycle: string | null;
-    expiresAt: string | null;
-    granted: number;
-    completed: number;
-    scheduled: number;
-    remaining: number;
-    certificateRequired: number;
-    certificateEligible: boolean;
-  };
+  sessionsSummary?: SessionsSummaryData;
 }
 
 export function MemberHomePage() {
@@ -103,156 +96,115 @@ export function MemberHomePage() {
     );
   }
 
+  const sessions = data?.sessionsSummary;
+  const showOnboardingCard = Boolean(
+    sessions &&
+      sessions.granted > 0 &&
+      sessions.completed === 0 &&
+      sessions.scheduled === 0 &&
+      !data?.nextMentorship,
+  );
+
   return (
-    <div className="space-y-5 animate-fade-slide">
-      {/* Greeting */}
-      <section className="pt-1">
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
-          Sua Jornada Integrativa
-        </p>
-        <h1 className="mt-1 font-display text-3xl font-semibold text-[#3E0049] md:text-4xl">
-          Olá, {data?.firstName ?? 'bem-vinda'}
-        </h1>
+    <div className="space-y-6 animate-fade-slide">
+      {/* Luxury Plum Velvet Hero Greeting */}
+      <section className="relative overflow-hidden rounded-3xl border border-[#5D136B]/30 bg-gradient-to-br from-[#3E0049] via-[#4C0659] to-[#2B0033] p-5 text-white shadow-[0_16px_40px_rgba(41,0,49,0.18)] sm:p-7">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-[#C98C0E]/20 blur-2xl"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-16 left-8 h-36 w-48 rounded-full bg-[#A855F7]/20 blur-2xl"
+        />
+        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F0DCAD]/30 bg-white/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#F6D37E] backdrop-blur-xs">
+              <Sparkles className="h-3 w-3" />
+              Sua Jornada Integrativa
+            </span>
+            <h1 className="mt-2.5 font-display text-3xl font-semibold tracking-tight text-white md:text-4xl">
+              Olá, {data?.firstName ?? 'bem-vinda'}
+            </h1>
+            <p className="mt-1 text-xs leading-relaxed text-white/75 sm:text-sm">
+              Acompanhe suas sessões 1:1, retome seus módulos e prepare sua evolução.
+            </p>
+          </div>
+          {sessions?.planName && (
+            <div className="inline-flex shrink-0 items-center gap-2 self-start rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs backdrop-blur-md sm:self-auto">
+              <span className="h-2 w-2 rounded-full bg-[#4ADE80] shadow-[0_0_8px_#4ADE80]" />
+              <span className="font-medium text-white/90">{sessions.planName}</span>
+            </div>
+          )}
+        </div>
       </section>
 
       <PwaInstallBanner />
 
       {/* First-step Onboarding Card for newly enrolled members */}
-      {data?.sessionsSummary &&
-        data.sessionsSummary.granted > 0 &&
-        data.sessionsSummary.completed === 0 &&
-        data.sessionsSummary.scheduled === 0 &&
-        !data.nextMentorship && (
-          <Card className="border-[#C98C0E]/60 bg-gradient-to-br from-[#FFFDF7] to-[#FAF4E4] space-y-3">
+      {showOnboardingCard && sessions && (
+        <Card className="relative overflow-hidden border-[#E5C57B] bg-gradient-to-br from-[#FFFDF7] via-[#FCF7EA] to-[#F9F0D8] p-4 shadow-[0_8px_24px_rgba(168,111,5,0.08)] sm:p-5">
+          <div className="space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge tone="gold">Primeiro Passo</Badge>
-              <span className="text-xs font-semibold text-[#9A6306]">
-                {data.sessionsSummary.granted} sessão(ões) disponível(is)
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-[#9A6306] ring-1 ring-[#E8D49E]">
+                <Calendar className="h-3 w-3" />
+                {sessions.granted} sessão(ões) disponível(is)
               </span>
             </div>
             <div>
-              <h2 className="font-display text-xl font-semibold text-[#3E0049]">
+              <h2 className="font-display text-xl font-semibold leading-snug text-[#3E0049] sm:text-2xl">
                 Sua inscrição está ativa! Vamos combinar sua 1ª sessão?
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[#433946] sm:text-sm">
-                Enquanto explora os áudios e aulas gravadas abaixo, você já pode falar direto com
-                a Camila no WhatsApp para definir o melhor dia e horário da sua primeira mentoria
-                1:1.
+              <p className="mt-1.5 text-xs leading-relaxed text-[#433946] sm:text-sm">
+                Enquanto explora os áudios e aulas gravadas abaixo, você já pode falar direto com a
+                Camila no WhatsApp para definir o melhor dia e horário da sua primeira mentoria 1:1.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col gap-2 pt-0.5 sm:flex-row sm:flex-wrap">
               {scheduleWaHref && (
-                <a href={scheduleWaHref} target="_blank" rel="noreferrer">
-                  <Button size="sm" variant="primary">
+                <a href={scheduleWaHref} target="_blank" rel="noreferrer" className="w-full sm:w-auto">
+                  <Button size="sm" fullWidth variant="primary">
                     <ChannelBrandIcon channel="whatsapp" size={16} />
                     Combinar horário no WhatsApp
                   </Button>
                 </a>
               )}
-              <Link to="/app/conteudos">
-                <Button size="sm" variant="outline">
+              <Link to="/app/conteudos" className="w-full sm:w-auto">
+                <Button size="sm" fullWidth variant="outline" className="bg-white/80">
                   <BookOpen className="h-4 w-4" />
                   Começar pelas aulas
                 </Button>
               </Link>
             </div>
-          </Card>
-        )}
-
-      {/* Sessions Summary */}
-      {data?.sessionsSummary && (data.sessionsSummary.granted > 0 || data.sessionsSummary.completed > 0 || data.sessionsSummary.scheduled > 0) && (
-        <Card className="border-[#E8DFC8] bg-[#FFFDF8] space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
-                Controle das suas Sessões
-              </p>
-              <h2 className="font-display text-xl font-semibold text-[#3E0049]">
-                {data.sessionsSummary.planName ?? 'Mentoria ELO'}
-              </h2>
-            </div>
-            <Badge tone={data.sessionsSummary.certificateEligible ? 'success' : 'gold'}>
-              <Award className="mr-1 inline h-3 w-3" />
-              Certificado: {Math.min(data.sessionsSummary.completed, data.sessionsSummary.certificateRequired)}/{data.sessionsSummary.certificateRequired}
-            </Badge>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-xl border border-[#EFEAE4] bg-white p-2.5 text-center">
-              <p className="text-[11px] font-medium text-[#594E5C]">Realizadas</p>
-              <p className="mt-0.5 text-lg font-bold text-[#1C6445]">{data.sessionsSummary.completed}</p>
-            </div>
-            <div className="rounded-xl border border-[#EFEAE4] bg-white p-2.5 text-center">
-              <p className="text-[11px] font-medium text-[#594E5C]">Agendadas</p>
-              <p className="mt-0.5 text-lg font-bold text-[#A86F05]">{data.sessionsSummary.scheduled}</p>
-            </div>
-            <div className="rounded-xl border border-[#EFEAE4] bg-white p-2.5 text-center">
-              <p className="text-[11px] font-medium text-[#594E5C]">Disponíveis</p>
-              <p className="mt-0.5 text-lg font-bold text-[#3E0049]">{data.sessionsSummary.remaining}</p>
-            </div>
-          </div>
-          <div className="space-y-2">
-            {data.sessionsSummary.granted > 0 && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-[#433946]">
-                  <span>Progresso das suas sessões do plano</span>
-                  <span className="font-semibold text-[#1C6445]">
-                    {Math.min(data.sessionsSummary.completed, data.sessionsSummary.granted)}/
-                    {data.sessionsSummary.granted} sessões (
-                    {Math.min(
-                      100,
-                      Math.round((data.sessionsSummary.completed / data.sessionsSummary.granted) * 100),
-                    )}
-                    %)
-                  </span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
-                  <div
-                    className="h-full rounded-full bg-[#1C6445] transition-all"
-                    style={{
-                      width: `${Math.min(100, Math.round((data.sessionsSummary.completed / data.sessionsSummary.granted) * 100))}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-[#433946]">
-                <span>Meta para Certificado de Conclusão</span>
-                <span className="font-semibold text-[#3E0049]">
-                  {data.sessionsSummary.certificateEligible
-                    ? 'Concluído!'
-                    : `${Math.min(data.sessionsSummary.completed, data.sessionsSummary.certificateRequired)}/${data.sessionsSummary.certificateRequired} sessões`}
-                </span>
-              </div>
-              <div className="h-2 overflow-hidden rounded-full bg-[#EFEAE4]">
-                <div
-                  className="h-full rounded-full bg-[#3E0049] transition-all"
-                  style={{
-                    width: `${Math.min(100, Math.round((data.sessionsSummary.completed / data.sessionsSummary.certificateRequired) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
           </div>
         </Card>
       )}
 
+      {/* Sessions Summary */}
+      {sessions && <SessionsSummaryCard summary={sessions} eyebrow="Controle das suas Sessões" />}
+
       {/* Continue studying */}
       {data?.continueLesson && (
-        <Card className="bg-white">
-          <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <Badge tone="plum">Continuar estudando</Badge>
-              <h2 className="mt-2.5 text-base font-semibold leading-snug text-[#1F1722]">
-                {data.continueLesson.lessonTitle}
-              </h2>
-              <p className="mt-1 text-[13px] leading-relaxed text-[#433946]">
-                {data.continueLesson.moduleTitle}
-              </p>
+        <Card className="border-[#DFD2E3] bg-gradient-to-br from-white via-white to-[#FAF5FC] p-4 shadow-[0_8px_24px_rgba(41,0,49,0.05)] sm:p-5">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#3E0049] text-[#F6D37E] shadow-[0_8px_20px_rgba(62,0,73,0.22)]">
+                <Play className="ml-0.5 h-5 w-5 fill-current" />
+              </div>
+              <div className="min-w-0">
+                <Badge tone="plum">Continuar estudando</Badge>
+                <h2 className="mt-2 text-base font-semibold leading-snug text-[#1F1722]">
+                  {data.continueLesson.lessonTitle}
+                </h2>
+                <p className="mt-0.5 truncate text-xs text-[#594E5C] sm:text-[13px]">
+                  {data.continueLesson.moduleTitle}
+                </p>
+              </div>
             </div>
             <Link
               to={`/app/conteudos/aula/${data.continueLesson.lessonId}`}
-              className="shrink-0"
+              className="shrink-0 sm:w-auto"
             >
               <Button size="sm" fullWidth variant="primary" aria-label="Retomar aula">
                 <Play className="h-4 w-4" />
@@ -264,18 +216,21 @@ export function MemberHomePage() {
       )}
 
       {/* Next Mentorship */}
-      <section className="space-y-2.5">
+      <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
             Próxima Mentoria
           </h2>
-          <Link to="/app/mentorias" className="text-xs font-semibold text-[#3E0049] hover:underline">
+          <Link
+            to="/app/mentorias"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E0049] hover:underline"
+          >
             Ver agenda →
           </Link>
         </div>
 
         {data?.nextMentorship ? (
-          <Card className="border-[#F0DCAD] bg-[#FFFDF8]">
+          <Card className="border-[#E8CE8E] bg-gradient-to-br from-[#FFFDF8] to-[#FCF6E8] p-4 shadow-[0_8px_24px_rgba(168,111,5,0.07)] sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge tone="gold">Individual 1:1</Badge>
@@ -289,19 +244,19 @@ export function MemberHomePage() {
                     : 'Pelo Google Meet'}
                 </Badge>
               </div>
-              <span className="text-xs font-semibold text-[#A86F05]">
+              <span className="rounded-full border border-[#F0DCAD] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#A86F05]">
                 {formatCountdown(data.nextMentorship.startsAt, nowMs)}
               </span>
             </div>
-            <h3 className="mt-2.5 text-base font-semibold text-[#1F1722]">
+            <h3 className="mt-3 text-base font-semibold text-[#1F1722]">
               {data.nextMentorship.title}
             </h3>
-            <p className="mt-1 flex items-center gap-1.5 text-sm text-[#564D58]">
+            <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-[#3E0049]">
               <Calendar className="h-4 w-4 text-[#C98C0E]" />
               {data.nextMentorship.dateBr} às {data.nextMentorship.timeBr} (
               {data.nextMentorship.durationMinutes} min)
             </p>
-            <p className="mt-1 text-xs font-medium text-[#594E5C]">
+            <p className="mt-1 text-xs text-[#594E5C]">
               {data.nextMentorship.meetingChannel === 'whatsapp'
                 ? 'Esta sessão será realizada pelo WhatsApp com a Camila.'
                 : 'Esta sessão será realizada por vídeo no Google Meet.'}
@@ -317,7 +272,7 @@ export function MemberHomePage() {
                 </a>
               ) : (
                 <Link to="/app/mentorias">
-                  <Button fullWidth variant="outline">
+                  <Button fullWidth variant="outline" className="bg-white/80">
                     Ver detalhes da sessão
                   </Button>
                 </Link>
@@ -325,14 +280,19 @@ export function MemberHomePage() {
             </div>
           </Card>
         ) : (
-          <Card className="bg-white">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F4ECF6] text-[#3E0049]">
+          <Card className="border-[#E7DCEB] bg-white p-4 sm:p-5">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#E5D7EA] bg-gradient-to-br from-[#F4ECF6] to-[#FBF4E3] text-[#3E0049]">
                 <Sparkles className="h-5 w-5" />
               </div>
-              <div className="min-w-0">
-                <h3 className="text-[15px] font-semibold text-[#1F1722]">Aguardando agendamento</h3>
-                <p className="mt-1 text-[13px] leading-relaxed text-[#433946]">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[15px] font-semibold text-[#1F1722]">
+                    Aguardando agendamento
+                  </h3>
+                  <Badge tone="neutral">Em breve</Badge>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#564D58] sm:text-[13px]">
                   Sua mentoria individual será agendada pela Camila. Assim que estiver disponível,
                   você receberá uma notificação.
                 </p>
@@ -343,7 +303,7 @@ export function MemberHomePage() {
       </section>
 
       {/* Available Modules */}
-      <section className="space-y-2.5">
+      <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
             Conteúdos Disponíveis
@@ -354,10 +314,13 @@ export function MemberHomePage() {
         </div>
 
         {data?.modules && data.modules.length > 0 ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {data.modules.map((mod) => (
-              <Link key={mod.id} to={`/app/conteudos?modulo=${mod.id}`} className="block">
-                <Card padding="none" className="overflow-hidden transition hover:border-[#C7B7CA]">
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            {data.modules.map((mod, idx) => (
+              <Link key={mod.id} to={`/app/conteudos?modulo=${mod.id}`} className="group block">
+                <Card
+                  padding="none"
+                  className="flex h-full flex-col justify-between overflow-hidden border-[#E5DCE7] bg-white transition duration-200 hover:-translate-y-0.5 hover:border-[#B69BC0] hover:shadow-[0_12px_26px_rgba(41,0,49,0.08)]"
+                >
                   {mod.coverImageUrl && (
                     <img
                       src={mod.coverImageUrl}
@@ -365,21 +328,39 @@ export function MemberHomePage() {
                       className="h-32 w-full object-cover"
                     />
                   )}
-                  <div className="p-4">
-                    <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-[#1F1722]">
-                      {mod.title}
-                    </h3>
-                    <div className="mt-3 flex items-center justify-between text-[13px] text-[#433946]">
-                      <span>
-                        {mod.completedLessons}/{mod.totalLessons} aulas
-                      </span>
-                      <span className="font-semibold text-[#3E0049]">{mod.progressPercent}%</span>
+                  <div className="flex flex-1 flex-col justify-between p-4">
+                    <div>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F4ECF6] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#3E0049]">
+                          <BookOpen className="h-3 w-3" />
+                          Módulo {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <ChevronRight className="h-4 w-4 text-[#8C7F91] transition group-hover:translate-x-0.5 group-hover:text-[#3E0049]" />
+                      </div>
+                      <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-[#1F1722] group-hover:text-[#3E0049]">
+                        {mod.title}
+                      </h3>
+                      {mod.description && (
+                        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#594E5C]">
+                          {mod.description}
+                        </p>
+                      )}
                     </div>
-                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#EFEAE4]">
-                      <div
-                        className="h-full rounded-full bg-[#3E0049] transition-all"
-                        style={{ width: `${mod.progressPercent}%` }}
-                      />
+                    <div className="mt-3.5 pt-2.5 border-t border-[#F2ECE5]">
+                      <div className="flex items-center justify-between text-xs text-[#433946]">
+                        <span>
+                          {mod.completedLessons}/{mod.totalLessons} aulas
+                        </span>
+                        <span className="font-bold tabular-nums text-[#3E0049]">
+                          {mod.progressPercent}%
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#EFEAE4]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#3E0049] to-[#7E22CE] transition-all"
+                          style={{ width: `${mod.progressPercent}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </Card>
@@ -408,19 +389,30 @@ export function MemberHomePage() {
 
       {/* Announcements */}
       {data?.announcements && data.announcements.length > 0 && (
-        <section className="space-y-2.5">
+        <section className="space-y-3">
           <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
             Novidades e Avisos
           </h2>
           <div className="space-y-2.5">
             {data.announcements.map((ann) => (
-              <Card key={ann.id} padding="sm" className="bg-white">
+              <Card
+                key={ann.id}
+                padding="sm"
+                className="border-[#E5DCE7] border-l-[3px] border-l-[#C98C0E] bg-white p-4"
+              >
                 <div className="flex items-start gap-3">
-                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FBF4E3] text-[#A86F05]">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF4E3] text-[#A86F05]">
                     <Megaphone className="h-4 w-4" />
                   </div>
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-[#1F1722]">{ann.title}</h3>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-[#1F1722]">{ann.title}</h3>
+                      {ann.published_at && (
+                        <span className="text-[11px] font-medium text-[#746978]">
+                          {formatDateTimeSp(ann.published_at).date}
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[#564D58]">
                       {ann.body}
                     </p>

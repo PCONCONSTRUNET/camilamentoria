@@ -203,11 +203,13 @@ export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boole
     return { seeded: false };
   }
 
-  const existingMember = await db.get<{ id: string }>(
-    "SELECT id FROM users WHERE role = 'member' LIMIT 1",
-  );
+  const [existingMember, existingCategory, existingProduct] = await Promise.all([
+    db.get<{ id: string }>("SELECT id FROM users WHERE role = 'member' LIMIT 1"),
+    db.get<{ id: string }>('SELECT id FROM categories LIMIT 1'),
+    db.get<{ id: string }>('SELECT id FROM products LIMIT 1'),
+  ]);
 
-  if (existingMember) {
+  if (existingMember || existingCategory || existingProduct) {
     return { seeded: false };
   }
 
