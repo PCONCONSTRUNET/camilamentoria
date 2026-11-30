@@ -73,7 +73,7 @@ export async function readStoredGatewayCredentials(
 
   return {
     enabled: row ? row.enabled === 1 : false,
-    sandbox: row ? row.sandbox === 1 : true,
+    sandbox: row ? row.sandbox === 1 : false,
     credentials,
   };
 }

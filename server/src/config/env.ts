@@ -44,7 +44,7 @@ export const env = {
   efiClientId: process.env.EFI_CLIENT_ID ?? '',
   efiClientSecret: process.env.EFI_CLIENT_SECRET ?? '',
   efiPixKey: process.env.EFI_PIX_KEY ?? '',
-  efiSandbox: process.env.EFI_SANDBOX !== 'false',
+  efiSandbox: process.env.EFI_SANDBOX === 'true',
   efiCertPath: process.env.EFI_CERT_PATH ?? '',
   efiWebhookHmacSecret: process.env.EFI_WEBHOOK_HMAC_SECRET ?? '',
 

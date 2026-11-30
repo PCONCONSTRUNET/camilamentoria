@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 CREATE TABLE IF NOT EXISTS payment_gateway_configs (
   provider TEXT PRIMARY KEY CHECK(provider IN ('mercadopago', 'efi', 'stripe')),
   enabled INTEGER NOT NULL DEFAULT 0,
-  sandbox INTEGER NOT NULL DEFAULT 1,
+  sandbox INTEGER NOT NULL DEFAULT 0,
   credentials_enc TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );

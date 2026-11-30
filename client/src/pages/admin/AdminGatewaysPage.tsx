@@ -88,7 +88,7 @@ export function AdminGatewaysPage() {
   const [mpPublicKey, setMpPublicKey] = useState('');
   const [mpWebhookSecret, setMpWebhookSecret] = useState('');
   const [mpEnabled, setMpEnabled] = useState(true);
-  const [mpSandbox, setMpSandbox] = useState(true);
+  const [mpSandbox, setMpSandbox] = useState(false);
   const [makeActive, setMakeActive] = useState(true);
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);

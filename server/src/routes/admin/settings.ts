@@ -549,7 +549,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
 
   const gatewayConfigSchema = z.object({
     enabled: z.boolean().default(true),
-    sandbox: z.boolean().default(true),
+    sandbox: z.boolean().default(false),
     makeActive: z.boolean().optional(),
     credentials: z.record(z.string()).default({}),
   });
