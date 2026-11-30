@@ -1,7 +1,7 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
 
-type Variant = 'primary' | 'secondary' | 'gold' | 'outline' | 'ghost' | 'danger';
+type Variant = 'primary' | 'secondary' | 'gold' | 'mercadopago' | 'outline' | 'ghost' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -18,6 +18,8 @@ const VARIANT_CLASSES: Record<Variant, string> = {
     'border border-[#E2D0E7] bg-[#F4ECF6] text-[#3E0049] hover:bg-[#EAE0EE] active:scale-[0.99] disabled:opacity-50',
   gold:
     'bg-[#C98C0E] text-white hover:bg-[#B27B09] active:scale-[0.99] shadow-sm disabled:opacity-50',
+  mercadopago:
+    'bg-[#009EE3] text-white hover:bg-[#0086C3] active:scale-[0.99] shadow-sm disabled:opacity-55',
   outline:
     'border-[1.5px] border-[#CBB9CE] bg-white text-[#1F1722] hover:border-[#3E0049] hover:bg-[#FAF6FB] active:scale-[0.99] disabled:opacity-50',
   ghost:

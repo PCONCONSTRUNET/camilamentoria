@@ -127,6 +127,10 @@ export async function resolveUserFromRequest(
 export function attachAuthMiddleware(getDb: () => DbExecutor) {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     try {
+      if (!req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
       req.user = await resolveUserFromRequest(getDb(), req);
       next();
     } catch (err) {

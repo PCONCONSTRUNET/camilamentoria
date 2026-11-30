@@ -46,12 +46,18 @@ export function createApp(getDb: () => DbClient) {
   );
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
-  app.use(attachAuthMiddleware(getDb));
 
-  // Public uploaded assets (product/module cover images, user avatars)
+  // Public static assets & client bundle do not need DB session lookup
   const publicUploads = path.join(env.uploadsDir, 'public');
   fs.mkdirSync(publicUploads, { recursive: true });
   app.use('/uploads/public', express.static(publicUploads));
+
+  const clientIndex = path.join(env.clientDistDir, 'index.html');
+  if (fs.existsSync(clientIndex)) {
+    app.use(express.static(env.clientDistDir));
+  }
+
+  app.use(attachAuthMiddleware(getDb));
 
   // API routes
   app.use('/api/public', createPublicRouter(getDb));
@@ -64,10 +70,8 @@ export function createApp(getDb: () => DbClient) {
   app.use('/api/integrations/google', createGoogleCallbackRouter(getDb));
   app.use('/api/integrations/mercadopago', createMercadoPagoCallbackRouter(getDb));
 
-  // Serve built client SPA when available (production / preview)
-  const clientIndex = path.join(env.clientDistDir, 'index.html');
+  // Serve built client SPA fallback when available (production / preview)
   if (fs.existsSync(clientIndex)) {
-    app.use(express.static(env.clientDistDir));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
         next();

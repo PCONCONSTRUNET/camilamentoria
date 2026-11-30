@@ -95,9 +95,11 @@ export function AdminGatewaysPage() {
   const [disconnectingOAuth, setDisconnectingOAuth] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   async function loadAll() {
     if (!mpGateway) setLoading(true);
+    setLoadError(null);
     try {
       const res = await apiFetch<{
         activeGateway: 'none' | 'mercadopago' | 'efi' | 'stripe';
@@ -121,6 +123,12 @@ export function AdminGatewaysPage() {
         setMpEnabled(mp.enabled);
         setMpSandbox(mp.sandbox);
       }
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError
+          ? err.message
+          : 'Erro temporário ao carregar os gateways de pagamento.',
+      );
     } finally {
       setLoading(false);
     }
@@ -312,6 +320,20 @@ export function AdminGatewaysPage() {
     );
   }
 
+  if (loadError && !mpGateway) {
+    return (
+      <Card className="space-y-3 border-[#F2CAD0] bg-[#FDF0F2]">
+        <p className="text-sm font-bold text-[#942435]">Não foi possível carregar o Gateway de Pagamento</p>
+        <p className="text-xs text-[#7D1E2D]">{loadError}</p>
+        <div>
+          <Button type="button" size="sm" onClick={() => void loadAll()}>
+            Tentar novamente
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
   const mpConfigured = Boolean(mpGateway?.configured);
 
   return (
@@ -488,11 +510,12 @@ export function AdminGatewaysPage() {
                 </div>
                 <Button
                   type="button"
+                  variant="mercadopago"
                   size="lg"
                   disabled={!mpGateway?.oauth?.appConfigured}
                   loading={connectingOAuth}
                   onClick={connectMercadoPagoOAuth}
-                  className="w-full shrink-0 bg-[#009EE3] text-white shadow-sm hover:bg-[#0086C3] disabled:opacity-55 sm:w-auto"
+                  className="w-full shrink-0 sm:w-auto"
                 >
                   <ExternalLink className="h-4 w-4" />
                   Conectar com Mercado Pago

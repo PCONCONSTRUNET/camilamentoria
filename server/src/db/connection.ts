@@ -84,12 +84,18 @@ function makePgExecutor(queryable: Pool | PoolClient): DbExecutor {
 
 export function createPostgresClient(connectionString: string): DbClient {
   const needsSsl = !connectionString.includes('sslmode=disable');
+  // In serverless production, prefer Supabase Transaction Pooler (6543) over Session Pooler (5432)
+  const effectiveUrl =
+    env.isProd && connectionString.includes('pooler.supabase.com:5432/')
+      ? connectionString.replace('pooler.supabase.com:5432/', 'pooler.supabase.com:6543/')
+      : connectionString;
   const pool = new Pool({
-    connectionString,
+    connectionString: effectiveUrl,
     ssl: needsSsl ? { rejectUnauthorized: false } : false,
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: env.isProd ? 3 : 5,
+    idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000,
+    allowExitOnIdle: true,
   });
 
   const base = makePgExecutor(pool);
