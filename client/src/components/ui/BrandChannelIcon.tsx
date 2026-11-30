@@ -88,6 +88,21 @@ export function EmailIcon({ size = 18, className = '' }: IconProps) {
   );
 }
 
+/** Authentic Mercado Pago handshake brand emblem */
+export function MercadoPagoIcon({ size = 24, className = '' }: IconProps) {
+  return (
+    <img
+      src="/icons/mercadopago.svg"
+      alt="Mercado Pago"
+      width={size}
+      height={size}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+      className={`shrink-0 object-contain ${className}`}
+    />
+  );
+}
+
 export function ChannelBrandIcon({
   channel,
   size = 18,

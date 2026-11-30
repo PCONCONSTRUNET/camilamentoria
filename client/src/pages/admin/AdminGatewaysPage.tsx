@@ -19,6 +19,7 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { MercadoPagoIcon } from '../../components/ui/BrandChannelIcon';
 import { Input, Select } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
@@ -350,8 +351,8 @@ export function AdminGatewaysPage() {
             }`}
           >
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#009EE3] text-xs font-extrabold text-white">
-                MP
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#C7E5F5] bg-white shadow-xs">
+                <MercadoPagoIcon size={28} />
               </div>
               <div>
                 <p className="text-sm font-bold text-[#1F1722]">Mercado Pago (Recomendado)</p>
@@ -387,8 +388,8 @@ export function AdminGatewaysPage() {
       <Card className="overflow-hidden border-[#C7E5F5] p-0">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5F2FA] bg-gradient-to-r from-[#F0F9FF] via-[#F9FDFF] to-white px-5 py-4">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#009EE3] text-sm font-extrabold text-white shadow-sm">
-              MP
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#C7E5F5] bg-white shadow-sm">
+              <MercadoPagoIcon size={34} />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
