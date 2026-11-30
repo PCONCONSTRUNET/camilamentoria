@@ -16,6 +16,7 @@ import {
   normalizeCardFeeConfig,
 } from '../services/payments/CardFeeService.js';
 import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
+import { ensureFreshMercadoPagoToken } from '../services/payments/MercadoPagoOAuthService.js';
 import { recordAuditLog } from '../services/audit.js';
 import type { GatewayName } from '../services/payments/PaymentGateway.js';
 
@@ -198,6 +199,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         (settings && settings.active_payment_gateway !== 'none'
           ? settings.active_payment_gateway
           : 'mercadopago')) as GatewayName;
+
+      if (selectedGateway === 'mercadopago') {
+        await ensureFreshMercadoPagoToken(db).catch(() => null);
+      }
 
       const adapter = getGatewayAdapter(selectedGateway);
       const adapterStatus = adapter.getStatus();
@@ -485,6 +490,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         cardFeeConfig,
       );
 
+      await ensureFreshMercadoPagoToken(db).catch(() => null);
       const mpAdapter = getGatewayAdapter('mercadopago') as MercadoPagoAdapter;
       const result = await mpAdapter.createTransparentCardPayment({
         paymentId: payment.id,
@@ -578,6 +584,13 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       if (!row) {
         res.status(404).json({ error: 'Pagamento não encontrado.' });
         return;
+      }
+
+      if (
+        row.status === 'pending' &&
+        row.gateway === 'mercadopago'
+      ) {
+        await ensureFreshMercadoPagoToken(db).catch(() => null);
       }
 
       if (

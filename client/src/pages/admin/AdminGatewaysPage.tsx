@@ -1,18 +1,22 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
+  ExternalLink,
   Eye,
   EyeOff,
   HelpCircle,
   KeyRound,
-  Percent,
+  Link2,
+  Lock,
   Save,
   Settings2,
   ShieldCheck,
   Sparkles,
+  Unplug,
   Webhook,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
@@ -36,6 +40,19 @@ interface GatewayFieldStatus {
   masked: string;
 }
 
+interface MercadoPagoOAuthInfo {
+  appConfigured: boolean;
+  redirectUri: string;
+  connectionMode: 'oauth' | 'manual' | 'none';
+  connectedAccount: {
+    userId: string | null;
+    email: string | null;
+    nickname: string | null;
+    connectedAt: string | null;
+    expiresAt: string | null;
+  } | null;
+}
+
 interface GatewayItem {
   name: 'mercadopago' | 'efi' | 'stripe';
   label: string;
@@ -44,11 +61,13 @@ interface GatewayItem {
   sandbox: boolean;
   mode: string;
   fields: Record<string, GatewayFieldStatus>;
+  oauth?: MercadoPagoOAuthInfo;
 }
 
 export function AdminGatewaysPage() {
   const { showToast } = useToast();
   const { refreshConfig } = useConfig();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [activeGateway, setActiveGateway] = useState<'none' | 'mercadopago' | 'efi' | 'stripe'>(
     'mercadopago',
@@ -58,14 +77,9 @@ export function AdminGatewaysPage() {
   );
   const [mpGateway, setMpGateway] = useState<GatewayItem | null>(null);
 
-  // Card fee pass-through settings
+  // Card fee pass-through settings (official Mercado Pago rates locked)
   const [cardFeeEnabled, setCardFeeEnabled] = useState(true);
   const [cardMaxInstallments, setCardMaxInstallments] = useState(6);
-  const [cardFeeRates, setCardFeeRates] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      Object.entries(DEFAULT_CARD_FEE_CONFIG.ratesByInstallment).map(([k, v]) => [k, String(v)]),
-    ),
-  );
   const [savingCardFees, setSavingCardFees] = useState(false);
 
   // Modal state for Mercado Pago config
@@ -79,7 +93,10 @@ export function AdminGatewaysPage() {
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [testingMp, setTestingMp] = useState(false);
+  const [connectingOAuth, setConnectingOAuth] = useState(false);
+  const [disconnectingOAuth, setDisconnectingOAuth] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
 
   async function loadAll() {
     if (!mpGateway) setLoading(true);
@@ -98,13 +115,6 @@ export function AdminGatewaysPage() {
       if (res.cardFees) {
         setCardFeeEnabled(res.cardFees.passThroughEnabled);
         setCardMaxInstallments(res.cardFees.maxInstallments);
-        const mapped: Record<string, string> = {};
-        for (let i = 1; i <= 12; i += 1) {
-          const key = String(i);
-          const v = res.cardFees.ratesByInstallment[key] ?? DEFAULT_CARD_FEE_RATES[key] ?? 4.98;
-          mapped[key] = String(v);
-        }
-        setCardFeeRates(mapped);
       }
 
       const mp = res.gateways.find((g) => g.name === 'mercadopago') ?? null;
@@ -121,6 +131,20 @@ export function AdminGatewaysPage() {
   useEffect(() => {
     void loadAll();
   }, []);
+
+  useEffect(() => {
+    const mpParam = searchParams.get('mp');
+    if (!mpParam) return;
+    if (mpParam === 'connected') {
+      showToast('Conta Mercado Pago conectada automaticamente!', 'success');
+      void refreshConfig();
+      void loadAll();
+    } else if (mpParam === 'error') {
+      const reason = searchParams.get('reason') ?? 'Não foi possível concluir a autorização.';
+      showToast(`Erro ao conectar Mercado Pago: ${reason}`, 'error');
+    }
+    setSearchParams({}, { replace: true });
+  }, [searchParams]);
 
   async function setMainGateway(next: 'none' | 'mercadopago') {
     try {
@@ -197,6 +221,39 @@ export function AdminGatewaysPage() {
     }
   }
 
+  async function connectMercadoPagoOAuth() {
+    setConnectingOAuth(true);
+    try {
+      const res = await apiFetch<{ url: string }>('/api/admin/integrations/mercadopago/auth-url');
+      window.location.href = res.url;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError
+          ? err.message
+          : 'Não foi possível iniciar a conexão automática com o Mercado Pago.',
+        'error',
+      );
+      setConnectingOAuth(false);
+    }
+  }
+
+  async function disconnectMercadoPagoOAuth() {
+    setDisconnectingOAuth(true);
+    try {
+      await apiFetch('/api/admin/integrations/mercadopago/disconnect', { method: 'POST' });
+      showToast('Conta Mercado Pago desconectada.', 'info');
+      await refreshConfig();
+      await loadAll();
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Erro ao desconectar Mercado Pago.',
+        'error',
+      );
+    } finally {
+      setDisconnectingOAuth(false);
+    }
+  }
+
   function copyWebhookUrl() {
     navigator.clipboard.writeText(productionWebhookUrl);
     setCopiedWebhook(true);
@@ -204,14 +261,18 @@ export function AdminGatewaysPage() {
     setTimeout(() => setCopiedWebhook(false), 2500);
   }
 
+  function copyRedirectUri(uri: string) {
+    navigator.clipboard.writeText(uri);
+    setCopiedRedirect(true);
+    showToast('URL de Retorno OAuth copiada!', 'success');
+    setTimeout(() => setCopiedRedirect(false), 2500);
+  }
+
   function buildDraftCardFeeConfig(): CardFeeConfig {
     const ratesByInstallment: Record<string, number> = {};
     for (let i = 1; i <= cardMaxInstallments; i += 1) {
       const key = String(i);
-      const raw = String(cardFeeRates[key] ?? DEFAULT_CARD_FEE_RATES[key] ?? '4.98').replace(',', '.');
-      const num = Number(raw);
-      ratesByInstallment[key] =
-        Number.isFinite(num) && num >= 0 && num < 50 ? Math.round(num * 100) / 100 : 0;
+      ratesByInstallment[key] = DEFAULT_CARD_FEE_RATES[key] ?? DEFAULT_CARD_FEE_RATES['6'];
     }
     return {
       passThroughEnabled: cardFeeEnabled,
@@ -220,33 +281,23 @@ export function AdminGatewaysPage() {
     };
   }
 
-  function applyCardFeePreset(preset: 'mp_instant_full' | 'mp_base_only') {
-    setCardFeeEnabled(true);
-    setCardMaxInstallments(6);
-    const next: Record<string, string> = {};
-    for (let i = 1; i <= 12; i += 1) {
-      const key = String(i);
-      next[key] =
-        preset === 'mp_base_only' ? '4.98' : String(DEFAULT_CARD_FEE_RATES[key] ?? 15.12);
-    }
-    setCardFeeRates(next);
-  }
-
   async function saveCardFees(e: React.FormEvent) {
     e.preventDefault();
     setSavingCardFees(true);
     try {
-      const draft = buildDraftCardFeeConfig();
       await apiFetch('/api/admin/gateways/card-fees', {
         method: 'PUT',
-        body: JSON.stringify(draft),
+        body: JSON.stringify({
+          passThroughEnabled: cardFeeEnabled,
+          maxInstallments: cardMaxInstallments,
+        }),
       });
       await refreshConfig();
-      showToast('Tabela de taxas e parcelamento no cartão salva!', 'success');
+      showToast('Configuração de parcelamento no cartão salva!', 'success');
       await loadAll();
     } catch (err) {
       showToast(
-        err instanceof ApiError ? err.message : 'Erro ao salvar taxas do cartão.',
+        err instanceof ApiError ? err.message : 'Erro ao salvar configuração do cartão.',
         'error',
       );
     } finally {
@@ -369,14 +420,121 @@ export function AdminGatewaysPage() {
               <Sparkles className="h-4 w-4 text-[#009EE3]" />
               Testar conexão
             </Button>
-            <Button type="button" size="sm" onClick={() => setConfigOpen(true)}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setConfigOpen(true)}>
               <Settings2 className="h-4 w-4" />
-              Configurar Credenciais & Webhook
+              Avançado / Manual
             </Button>
           </div>
         </div>
 
         <div className="space-y-4 p-5">
+          {/* 1-Click Mobile OAuth Connect Card */}
+          {mpGateway?.oauth?.connectionMode === 'oauth' ? (
+            <div className="rounded-2xl border border-[#B8DEC9] bg-gradient-to-r from-[#F1F9F4] to-white p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#1C6445]" />
+                    <p className="text-sm font-bold text-[#154A33]">
+                      Conta Mercado Pago conectada automaticamente
+                    </p>
+                    <Badge tone="success">1-Clique OAuth</Badge>
+                  </div>
+                  <p className="text-xs text-[#2B5943]">
+                    Conta vinculada:{' '}
+                    <strong>
+                      {mpGateway.oauth.connectedAccount?.email ||
+                        mpGateway.oauth.connectedAccount?.nickname ||
+                        mpGateway.oauth.connectedAccount?.userId ||
+                        'Autorizada'}
+                    </strong>
+                    . Renovação automática ativa antes do vencimento.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={connectingOAuth}
+                    onClick={connectMercadoPagoOAuth}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Reconectar conta
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger"
+                    loading={disconnectingOAuth}
+                    onClick={disconnectMercadoPagoOAuth}
+                  >
+                    <Unplug className="h-3.5 w-3.5" />
+                    Desconectar
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : mpGateway?.oauth?.appConfigured ? (
+            <div className="rounded-2xl border border-[#A8DCF5] bg-gradient-to-r from-[#EFF9FF] via-[#F7FCFF] to-white p-4 sm:p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <p className="flex items-center gap-1.5 text-sm font-bold text-[#0F3F5C]">
+                    <Link2 className="h-4 w-4 text-[#009EE3]" />
+                    Conectar pelo celular em 1 clique
+                  </p>
+                  <p className="text-xs leading-relaxed text-[#355A70]">
+                    Abre a tela oficial do Mercado Pago para autorizar sua conta. As chaves de Pix,
+                    cartão transparente e renovação automática são salvas na hora, sem precisar
+                    copiar códigos.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="lg"
+                  loading={connectingOAuth}
+                  onClick={connectMercadoPagoOAuth}
+                  className="w-full shrink-0 bg-[#009EE3] text-white shadow-sm hover:bg-[#0086C3] sm:w-auto"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  Conectar com Mercado Pago
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#F0DCAD] bg-[#FFFDF7] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-[#6B4B06]">
+                  <Link2 className="h-4 w-4 text-[#C98C0E]" />
+                  Conexão automática em 1 clique (OAuth Mercado Pago)
+                </p>
+                <Badge tone="warning">Aguardando chaves do app na Vercel</Badge>
+              </div>
+              <p className="text-xs leading-relaxed text-[#6B4B06]">
+                Para liberar o botão <strong>"Conectar com Mercado Pago"</strong> pelo celular,
+                cadastre <code>MERCADOPAGO_CLIENT_ID</code> e <code>MERCADOPAGO_CLIENT_SECRET</code>{' '}
+                nas variáveis de ambiente e registre esta URL de Retorno (Redirect URI) no painel
+                Mercado Pago Developers:
+              </p>
+              {mpGateway?.oauth?.redirectUri && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 flex-1 select-all break-all rounded-xl border border-[#E7D39B] bg-white px-3 py-2 font-mono text-[11px] font-semibold text-[#1F1722]">
+                    {mpGateway.oauth.redirectUri}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => copyRedirectUri(mpGateway.oauth!.redirectUri)}
+                  >
+                    {copiedRedirect ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedRedirect ? 'Copiada' : 'Copiar URI'}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Quick Status Grid */}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5">
@@ -491,30 +649,17 @@ export function AdminGatewaysPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#594E5C]">
-              Modelos rápidos:
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6DFD6] bg-[#FAF8F5] px-3.5 py-2.5 text-xs text-[#433946]">
+            <span className="flex items-center gap-1.5 font-semibold text-[#3E0049]">
+              <Lock className="h-3.5 w-3.5 text-[#3E0049]" />
+              Taxas oficiais do Mercado Pago (Recebimento na hora)
             </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => applyCardFeePreset('mp_instant_full')}
-            >
-              <Percent className="h-3.5 w-3.5" />
-              MP Na Hora — Tabela 1x a 6x (4,98% a 15,12%)
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => applyCardFeePreset('mp_base_only')}
-            >
-              Somente taxa base 4,98% (MP Parcelado Comprador)
-            </Button>
+            <span className="text-[11px] text-[#665B69]">
+              Percentuais originais travados para evitar divergência no repasse
+            </span>
           </div>
 
-          {/* Editable rates table + live simulation on R$ 1.000,00 */}
+          {/* Locked official MP rates table + live simulation on R$ 1.000,00 */}
           <div className="overflow-x-auto rounded-2xl border border-[#E6DFD6]">
             <table className="w-full min-w-[520px] text-left text-xs">
               <thead className="border-b border-[#E6DFD6] bg-[#FAF8F5] text-[11px] uppercase tracking-wide text-[#594E5C]">
@@ -529,27 +674,17 @@ export function AdminGatewaysPage() {
               <tbody className="divide-y divide-[#EFEAE4] bg-white">
                 {calculateCardInstallmentTable(100_000, buildDraftCardFeeConfig()).map((sim) => {
                   const key = String(sim.installments);
+                  const officialRate = DEFAULT_CARD_FEE_RATES[key] ?? DEFAULT_CARD_FEE_RATES['6'];
                   return (
                     <tr key={sim.installments}>
                       <td className="px-3.5 py-2.5 font-bold text-[#3E0049]">
                         {sim.installments}x {sim.installments === 1 ? '(à vista)' : ''}
                       </td>
-                      <td className="px-3.5 py-2">
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            max="49.99"
-                            disabled={!cardFeeEnabled}
-                            value={cardFeeRates[key] ?? String(DEFAULT_CARD_FEE_RATES[key] ?? 4.98)}
-                            onChange={(e) =>
-                              setCardFeeRates((prev) => ({ ...prev, [key]: e.target.value }))
-                            }
-                            className="w-20 rounded-lg border border-[#D8CCDC] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1F1722] outline-none focus:border-[#3E0049] disabled:bg-[#F5F2EE] disabled:text-[#8B828E]"
-                          />
-                          <span className="text-[#594E5C]">%</span>
-                        </div>
+                      <td className="px-3.5 py-2.5">
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-[#E6DFD6] bg-[#FAF8F5] px-2.5 py-1 text-xs font-semibold text-[#3E0049]">
+                          <Lock className="h-3 w-3 text-[#8B828E]" />
+                          {formatPercentBr(officialRate)}
+                        </span>
                       </td>
                       <td className="px-3.5 py-2.5 text-[#433946]">
                         <strong>
@@ -577,13 +712,11 @@ export function AdminGatewaysPage() {
           <div className="flex items-start gap-2 rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] p-3 text-xs leading-relaxed text-[#6B4B06]">
             <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C98C0E]" />
             <div>
-              <strong>Alinhamento com o painel do Mercado Pago:</strong> ao usar a tabela completa
-              de 1x a 6x (onde nossa plataforma já soma os juros no valor cobrado), mantenha a opção{' '}
-              <strong>"Parcelamento sem acréscimos até 6x"</strong> ativada em{' '}
+              <strong>Alinhamento com o painel do Mercado Pago:</strong> quando o repasse está ativo,
+              mantenha a opção{' '}
+              <strong>"Parcelamento sem acréscimos até {cardMaxInstallments}x"</strong> ativada em{' '}
               <em>Mercado Pago → Seu negócio → Custos</em> para que o Mercado Pago não adicione uma
-              segunda camada de juros sobre a fatura do cliente. Se preferir deixar os juros de 2x–6x
-              por conta do próprio Mercado Pago, clique em{' '}
-              <em>"Somente taxa base 4,98%"</em> acima.
+              segunda camada de juros sobre a fatura da aluna.
             </div>
           </div>
 

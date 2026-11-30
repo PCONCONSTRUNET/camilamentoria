@@ -13,6 +13,14 @@ import {
   saveStoredGatewayConfig,
 } from '../../services/payments/PaymentService.js';
 import { MercadoPagoAdapter } from '../../services/payments/MercadoPagoAdapter.js';
+import {
+  buildMercadoPagoAuthorizationUrl,
+  disconnectMercadoPagoOAuth,
+  ensureFreshMercadoPagoToken,
+  extractMpOAuthMeta,
+  getMercadoPagoRedirectUri,
+  isMercadoPagoOAuthAppConfigured,
+} from '../../services/payments/MercadoPagoOAuthService.js';
 import { normalizeCardFeeConfig } from '../../services/payments/CardFeeService.js';
 import type { GatewayName } from '../../services/payments/PaymentGateway.js';
 import { createDatabaseBackup, listDatabaseBackups } from '../../db/backup.js';
@@ -397,13 +405,28 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
       );
 
+      const hostHeader = req.get('host') || '';
+      const runtimeBaseUrl =
+        env.appUrl && !env.appUrl.includes('localhost')
+          ? env.appUrl
+          : hostHeader && !hostHeader.includes('localhost')
+            ? `${req.protocol}://${hostHeader}`
+            : 'https://camilamentoria.vercel.app';
+
+      const publicFieldKeys: Record<GatewayName, string[]> = {
+        mercadopago: ['accessToken', 'publicKey', 'webhookSecret'],
+        efi: ['clientId', 'clientSecret', 'pixKey', 'webhookHmacSecret'],
+        stripe: ['secretKey', 'webhookSecret'],
+      };
+
       const statuses = listGatewayStatuses();
       const gateways = await Promise.all(
         statuses.map(async (st) => {
           const stored = await readStoredGatewayCredentials(db, st.name);
           const effectiveCreds = { ...currentEnvForProvider(st.name), ...stored.credentials };
-          const fields = Object.entries(effectiveCreds).reduce(
-            (acc, [key, val]) => {
+          const fields = publicFieldKeys[st.name].reduce(
+            (acc, key) => {
+              const val = effectiveCreds[key] ?? '';
               acc[key] = { configured: Boolean(val), masked: maskSecret(val) };
               return acc;
             },
@@ -415,17 +438,18 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
             enabled: stored.enabled || s?.active_payment_gateway === st.name,
             sandbox: st.name === 'efi' ? env.efiSandbox : stored.sandbox,
             fields,
+            ...(st.name === 'mercadopago'
+              ? {
+                  oauth: {
+                    appConfigured: isMercadoPagoOAuthAppConfigured(),
+                    redirectUri: getMercadoPagoRedirectUri(runtimeBaseUrl),
+                    ...extractMpOAuthMeta(effectiveCreds),
+                  },
+                }
+              : {}),
           };
         }),
       );
-
-      const hostHeader = req.get('host') || '';
-      const runtimeBaseUrl =
-        env.appUrl && !env.appUrl.includes('localhost')
-          ? env.appUrl
-          : hostHeader && !hostHeader.includes('localhost')
-            ? `${req.protocol}://${hostHeader}`
-            : 'https://camilamentoria.vercel.app';
 
       res.json({
         activeGateway: s?.active_payment_gateway ?? 'none',
@@ -438,10 +462,45 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
     }
   });
 
+  router.get('/integrations/mercadopago/auth-url', (req, res) => {
+    try {
+      const hostHeader = req.get('host') || '';
+      const runtimeOrigin = hostHeader ? `${req.protocol}://${hostHeader}` : undefined;
+      const result = buildMercadoPagoAuthorizationUrl(req.user!.id, runtimeOrigin);
+      res.json(result);
+    } catch (err: unknown) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Aplicativo Mercado Pago OAuth ainda não configurado no servidor.',
+      });
+    }
+  });
+
+  router.post('/integrations/mercadopago/disconnect', async (req, res, next) => {
+    try {
+      const db = getDb();
+      await disconnectMercadoPagoOAuth(db);
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'integration.mercadopago.disconnected',
+        entityType: 'gateway',
+        entityId: 'mercadopago',
+        summary: 'Conta Mercado Pago desconectada pela administradora.',
+        ipAddress: req.ip,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   const cardFeesUpdateSchema = z.object({
     passThroughEnabled: z.boolean(),
     maxInstallments: z.number().int().min(1).max(12),
-    ratesByInstallment: z.record(z.number().min(0).max(49.99)),
+    ratesByInstallment: z.record(z.number().min(0).max(49.99)).optional(),
   });
 
   router.put('/gateways/card-fees', async (req, res, next) => {
@@ -454,7 +513,11 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         return;
       }
 
-      const normalized = normalizeCardFeeConfig(parsed.data);
+      // Lock ratesByInstallment to the official Mercado Pago fee table
+      const normalized = normalizeCardFeeConfig({
+        passThroughEnabled: parsed.data.passThroughEnabled,
+        maxInstallments: parsed.data.maxInstallments,
+      });
       const db = getDb();
       await db.run(
         `UPDATE platform_settings
@@ -519,6 +582,16 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         } else if (trimmed.length > 0) {
           merged[key] = trimmed;
         }
+      }
+
+      if (provider === 'mercadopago' && parsed.data.credentials.accessToken?.trim()) {
+        merged.connectionMode = 'manual';
+        delete merged.refreshToken;
+        delete merged.tokenExpiresAt;
+        delete merged.oauthUserId;
+        delete merged.oauthEmail;
+        delete merged.oauthNickname;
+        delete merged.connectedAt;
       }
 
       await saveStoredGatewayConfig(db, provider, {
@@ -605,6 +678,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
 
   router.post('/gateways/mercadopago/test', async (_req, res) => {
     try {
+      await ensureFreshMercadoPagoToken(getDb()).catch(() => null);
       const adapter = new MercadoPagoAdapter();
       const result = await adapter.testConnection();
       if (!result.ok) {

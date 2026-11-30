@@ -8,6 +8,7 @@ import {
   getGatewayAdapter,
 } from '../services/payments/PaymentService.js';
 import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
+import { ensureFreshMercadoPagoToken } from '../services/payments/MercadoPagoOAuthService.js';
 import type { GatewayName } from '../services/payments/PaymentGateway.js';
 
 type RawBodyRequest = Request & { rawBody?: Buffer };
@@ -110,6 +111,10 @@ export function createWebhooksRouter(getDb: () => DbClient): Router {
           String(bodyWithStatus?.action ?? '').startsWith('payment.') ||
           verification.providerPaymentId.length > 0);
 
+      const db = getDb();
+      if (isMercadoPagoPaymentNotice) {
+        await ensureFreshMercadoPagoToken(db).catch(() => null);
+      }
       if (isMercadoPagoPaymentNotice && env.mercadoPagoAccessToken) {
         const mpAdapter = adapter as MercadoPagoAdapter;
         const details = await mpAdapter
@@ -124,7 +129,6 @@ export function createWebhooksRouter(getDb: () => DbClient): Router {
         }
       }
 
-      const db = getDb();
       const result = await applyPaymentStatusTransition({
         db,
         paymentId: resolvedPaymentId,

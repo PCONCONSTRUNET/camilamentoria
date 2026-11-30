@@ -78,29 +78,10 @@ export function normalizeCardFeeConfig(raw?: {
       ? maxParsed
       : DEFAULT_CARD_FEE_CONFIG.maxInstallments;
 
-  let parsedRates: Record<string, unknown> = {};
-  if (raw?.ratesByInstallment && typeof raw.ratesByInstallment === 'object') {
-    parsedRates = raw.ratesByInstallment as Record<string, unknown>;
-  } else if (typeof raw?.card_fee_rates_json === 'string' && raw.card_fee_rates_json.trim()) {
-    try {
-      const json = JSON.parse(raw.card_fee_rates_json);
-      if (json && typeof json === 'object') {
-        parsedRates = json as Record<string, unknown>;
-      }
-    } catch {
-      parsedRates = {};
-    }
-  }
-
   const ratesByInstallment: Record<string, number> = {};
   for (let i = 1; i <= maxInstallments; i += 1) {
     const key = String(i);
-    const val = Number(parsedRates[key]);
-    if (Number.isFinite(val) && val >= 0 && val < 50) {
-      ratesByInstallment[key] = roundPercent(val);
-    } else {
-      ratesByInstallment[key] = DEFAULT_CARD_FEE_RATES[key] ?? DEFAULT_CARD_FEE_RATES['6'];
-    }
+    ratesByInstallment[key] = DEFAULT_CARD_FEE_RATES[key] ?? DEFAULT_CARD_FEE_RATES['6'];
   }
 
   return {

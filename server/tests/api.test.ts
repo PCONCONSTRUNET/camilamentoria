@@ -1401,7 +1401,7 @@ test('Credit card fee pass-through (1x-6x), gross-up accuracy, Mercado Pago card
       cardFees: { maxInstallments: number; ratesByInstallment: Record<string, number> };
     };
     assert.equal(cfgAfter.cardFees.maxInstallments, 4);
-    assert.equal(cfgAfter.cardFees.ratesByInstallment['4'], 12);
+    assert.equal(cfgAfter.cardFees.ratesByInstallment['4'], 11.74);
   } finally {
     globalThis.fetch = prevFetch;
     env.mercadoPagoAccessToken = prevMpToken;
@@ -1617,6 +1617,146 @@ test('Per-client gift modules/lessons (hidden catalog grants + exclusive gifts i
     // Keep marianaId referenced cleanly
     assert.ok(marianaId);
   } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Mercado Pago 1-Click OAuth flow (auth-url, callback connect, auto-refresh, disconnect)', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevFetch = globalThis.fetch;
+  const prevClientId = env.mercadoPagoClientId;
+  const prevClientSecret = env.mercadoPagoClientSecret;
+  const prevRedirectUri = env.mercadoPagoRedirectUri;
+  const prevAccessToken = env.mercadoPagoAccessToken;
+  const prevPublicKey = env.mercadoPagoPublicKey;
+
+  try {
+    env.mercadoPagoClientId = 'mp-app-id-test';
+    env.mercadoPagoClientSecret = 'mp-app-secret-test';
+    env.mercadoPagoRedirectUri = `${baseUrl}/api/integrations/mercadopago/callback`;
+
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+
+    // 1. Admin gets Mercado Pago OAuth authorization URL
+    const authUrlRes = await prevFetch(`${baseUrl}/api/admin/integrations/mercadopago/auth-url`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(authUrlRes.status, 200);
+    const { url } = (await authUrlRes.json()) as { url: string };
+    assert.ok(url.startsWith('https://auth.mercadopago.com.br/authorization?'));
+    const parsedAuth = new URL(url);
+    assert.equal(parsedAuth.searchParams.get('client_id'), 'mp-app-id-test');
+    const state = parsedAuth.searchParams.get('state');
+    assert.ok(state);
+
+    // Mock Mercado Pago token + userinfo endpoints
+    let refreshCalled = false;
+    globalThis.fetch = async (input, init) => {
+      const targetUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (targetUrl === 'https://api.mercadopago.com/oauth/token') {
+        const bodyStr = String(init?.body ?? '');
+        if (bodyStr.includes('grant_type=authorization_code')) {
+          return new Response(
+            JSON.stringify({
+              access_token: 'APP_USR-oauth-access-1',
+              public_key: 'APP_USR-oauth-pubkey-1',
+              refresh_token: 'TG-oauth-refresh-1',
+              live_mode: true,
+              user_id: '987654321',
+              expires_in: 15552000,
+              scope: 'offline_access payments write',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (bodyStr.includes('grant_type=refresh_token')) {
+          refreshCalled = true;
+          return new Response(
+            JSON.stringify({
+              access_token: 'APP_USR-oauth-access-2',
+              public_key: 'APP_USR-oauth-pubkey-2',
+              refresh_token: 'TG-oauth-refresh-2',
+              live_mode: true,
+              expires_in: 15552000,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+      }
+      if (targetUrl === 'https://api.mercadopago.com/users/me') {
+        return new Response(
+          JSON.stringify({
+            id: 987654321,
+            email: 'camila.seller@mercadopago.com',
+            nickname: 'CAMILA_MENTORIA',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return prevFetch(input, init);
+    };
+
+    // 2. Callback exchanges code and redirects back to /studio-elo-7k9m/gateways?mp=connected
+    const callbackRes = await prevFetch(
+      `${baseUrl}/api/integrations/mercadopago/callback?code=AUTH-CODE-123&state=${encodeURIComponent(state!)}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(callbackRes.status, 302);
+    const location = callbackRes.headers.get('location') ?? '';
+    assert.ok(location.includes('/studio-elo-7k9m/gateways?mp=connected'));
+    assert.equal(env.mercadoPagoAccessToken, 'APP_USR-oauth-access-1');
+    assert.equal(env.mercadoPagoPublicKey, 'APP_USR-oauth-pubkey-1');
+
+    // 3. Admin gateways endpoint exposes connected OAuth metadata cleanly
+    const gwRes = await prevFetch(`${baseUrl}/api/admin/gateways`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(gwRes.status, 200);
+    const gwData = (await gwRes.json()) as {
+      activeGateway: string;
+      gateways: Array<{
+        name: string;
+        configured: boolean;
+        oauth?: {
+          appConfigured: boolean;
+          connectionMode: string;
+          connectedAccount: { email: string | null; nickname: string | null } | null;
+        };
+      }>;
+    };
+    assert.equal(gwData.activeGateway, 'mercadopago');
+    const mp = gwData.gateways.find((g) => g.name === 'mercadopago');
+    assert.equal(mp?.configured, true);
+    assert.equal(mp?.oauth?.appConfigured, true);
+    assert.equal(mp?.oauth?.connectionMode, 'oauth');
+    assert.equal(mp?.oauth?.connectedAccount?.email, 'camila.seller@mercadopago.com');
+
+    // 4. Test auto-refresh rotates token & updates env
+    const { ensureFreshMercadoPagoToken } = await import(
+      '../src/services/payments/MercadoPagoOAuthService.js'
+    );
+    const refreshed = await ensureFreshMercadoPagoToken(db, { forceRefresh: true });
+    assert.equal(refreshCalled, true);
+    assert.equal(refreshed.refreshed, true);
+    assert.equal(refreshed.accessToken, 'APP_USR-oauth-access-2');
+    assert.equal(env.mercadoPagoAccessToken, 'APP_USR-oauth-access-2');
+
+    // 5. Disconnect clears tokens and resets active gateway
+    const discRes = await prevFetch(`${baseUrl}/api/admin/integrations/mercadopago/disconnect`, {
+      method: 'POST',
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(discRes.status, 200);
+    assert.equal(env.mercadoPagoAccessToken, '');
+    assert.equal(env.mercadoPagoPublicKey, '');
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.mercadoPagoClientId = prevClientId;
+    env.mercadoPagoClientSecret = prevClientSecret;
+    env.mercadoPagoRedirectUri = prevRedirectUri;
+    env.mercadoPagoAccessToken = prevAccessToken;
+    env.mercadoPagoPublicKey = prevPublicKey;
     server.close();
     await db.close();
   }

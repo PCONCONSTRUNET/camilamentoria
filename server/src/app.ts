@@ -15,6 +15,7 @@ import { createMediaRouter } from './routes/media.js';
 import { createMemberRouter } from './routes/member.js';
 import { createAdminRouter } from './routes/admin/index.js';
 import { createGoogleCallbackRouter } from './routes/googleCallback.js';
+import { createMercadoPagoCallbackRouter } from './routes/mercadoPagoCallback.js';
 
 export function createApp(getDb: () => DbClient) {
   const app = express();
@@ -61,6 +62,7 @@ export function createApp(getDb: () => DbClient) {
   app.use('/api/member', createMemberRouter(getDb));
   app.use('/api/admin', createAdminRouter(getDb));
   app.use('/api/integrations/google', createGoogleCallbackRouter(getDb));
+  app.use('/api/integrations/mercadopago', createMercadoPagoCallbackRouter(getDb));
 
   // Serve built client SPA when available (production / preview)
   const clientIndex = path.join(env.clientDistDir, 'index.html');

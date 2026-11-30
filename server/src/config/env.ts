@@ -51,6 +51,10 @@ export const env = {
   mercadoPagoAccessToken: process.env.MERCADOPAGO_ACCESS_TOKEN ?? '',
   mercadoPagoPublicKey: process.env.MERCADOPAGO_PUBLIC_KEY ?? '',
   mercadoPagoWebhookSecret: process.env.MERCADOPAGO_WEBHOOK_SECRET ?? '',
+  mercadoPagoClientId: (process.env.MERCADOPAGO_CLIENT_ID ?? '').trim(),
+  mercadoPagoClientSecret: (process.env.MERCADOPAGO_CLIENT_SECRET ?? '').trim(),
+  mercadoPagoRedirectUri: (process.env.MERCADOPAGO_REDIRECT_URI ?? '').trim(),
+  mercadoPagoOAuthPkce: process.env.MERCADOPAGO_OAUTH_PKCE === 'true',
 
   stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',

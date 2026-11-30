@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { DbClient } from '../db/connection.js';
 import { getPublicVapidKey } from '../services/notifications/WebPushService.js';
-import { listGatewayStatuses } from '../services/payments/PaymentService.js';
+import { listGatewayStatuses, syncGatewayConfigsFromDb } from '../services/payments/PaymentService.js';
 import { validateAndCalculateCoupon } from '../services/payments/CouponService.js';
 import { normalizeCardFeeConfig } from '../services/payments/CardFeeService.js';
 import { createRateLimiter } from '../middleware/auth.js';
@@ -19,9 +19,12 @@ export function createPublicRouter(getDb: () => DbClient): Router {
   router.get('/config', async (_req, res, next) => {
     try {
       const db = getDb();
-      const settings = (await db.get<Record<string, unknown>>(
-        'SELECT * FROM platform_settings WHERE id = 1',
-      )) as Record<string, unknown>;
+      const [settings] = await Promise.all([
+        db.get<Record<string, unknown>>('SELECT * FROM platform_settings WHERE id = 1') as Promise<
+          Record<string, unknown>
+        >,
+        syncGatewayConfigsFromDb(db),
+      ]);
 
       const gateways = listGatewayStatuses().map((g) => ({
         name: g.name,
