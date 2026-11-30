@@ -192,7 +192,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         }
 
         const session = await createSession(db, userId, req);
-        setSessionCookie(res, session.rawToken, session.expiresAt);
+        setSessionCookie(res, session.rawToken, session.expiresAt, 'member');
       }
 
       const selectedGateway = (parsed.data.gateway ??

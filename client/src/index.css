@@ -200,13 +200,35 @@
   animation: drawerSlideIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes skeletonShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    110deg,
+    #eee6f2 8%,
+    #f9f5fb 22%,
+    #e5d8ec 36%,
+    #eee6f2 54%
+  );
+  background-size: 220% 100%;
+  animation: skeletonShimmer 1.35s ease-in-out infinite;
+}
+
 .animate-backdrop-in {
   animation: backdropFadeIn 220ms ease-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-up,
-  .animate-fade-slide {
+  .animate-fade-slide,
+  .skeleton-shimmer {
     animation: none;
   }
 }

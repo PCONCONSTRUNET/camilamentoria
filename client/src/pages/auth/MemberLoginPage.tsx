@@ -22,9 +22,6 @@ export function MemberLoginPage() {
   if (!loading && user?.role === 'member' && user.status === 'active') {
     return <Navigate to="/app" replace />;
   }
-  if (!loading && user?.role === 'admin') {
-    return <Navigate to="/studio-elo-7k9m" replace />;
-  }
 
   const isPendingPayment = !loading && user?.role === 'member' && user.status === 'pending';
 

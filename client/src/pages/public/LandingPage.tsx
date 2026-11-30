@@ -30,6 +30,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { EmailIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
 import { ProductPlanCard } from '../../components/public/ProductPlanCard';
@@ -540,10 +541,7 @@ export function LandingPage() {
         </div>
 
         {loadingProducts ? (
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="h-56 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-            <div className="h-56 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-          </div>
+          <PageSkeleton variant="plans" />
         ) : products.length === 0 ? (
           <Card className="text-center">
             <p className="text-sm text-[#665B69]">

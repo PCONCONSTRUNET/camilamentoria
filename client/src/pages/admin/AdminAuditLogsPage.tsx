@@ -12,6 +12,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import {
   downloadAuditReportPdf,
@@ -133,11 +134,7 @@ export function AdminAuditLogsPage() {
       </div>
 
       {loading ? (
-        <div className="space-y-2">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-20 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-          ))}
-        </div>
+        <PageSkeleton variant="list" />
       ) : filteredLogs.length === 0 ? (
         <Card className="py-10 text-center text-sm text-[#594E5C]">
           Nenhum registro encontrado neste filtro.

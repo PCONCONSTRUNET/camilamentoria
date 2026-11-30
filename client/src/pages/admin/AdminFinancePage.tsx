@@ -381,16 +381,21 @@ export function AdminFinancePage() {
             Faturamento, métricas de conversão, histórico detalhado e gestão de status.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to="/studio-elo-7k9m/reembolsos">
-            <Button variant="outline">
-              <RotateCcw className="h-4 w-4" />
-              Central de Reembolsos
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+          <Link to="/studio-elo-7k9m/reembolsos" className="min-w-0">
+            <Button size="sm" variant="outline" fullWidth className="whitespace-nowrap px-2.5 sm:px-3.5">
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Reembolsos</span>
             </Button>
           </Link>
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" />
-            Registrar pagamento
+          <Button
+            size="sm"
+            fullWidth
+            onClick={() => setCreateOpen(true)}
+            className="whitespace-nowrap px-2.5 sm:w-auto sm:px-3.5"
+          >
+            <Plus className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Registrar pgto</span>
           </Button>
         </div>
       </div>
@@ -442,11 +447,11 @@ export function AdminFinancePage() {
         </div>
 
         <div
-          className={`${showCustomDates ? 'grid' : 'hidden sm:grid'} grid-cols-2 gap-2.5 sm:grid-cols-[1fr_1fr_auto]`}
+          className={`${showCustomDates ? 'grid' : 'hidden sm:grid'} grid-cols-1 gap-2.5 sm:grid-cols-[1fr_1fr_auto]`}
         >
           <Input label="De" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           <Input label="Até" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-          <div className="col-span-2 flex items-end sm:col-span-1">
+          <div className="flex items-end">
             <Button variant="secondary" fullWidth onClick={() => void loadAll()}>
               Aplicar período
             </Button>

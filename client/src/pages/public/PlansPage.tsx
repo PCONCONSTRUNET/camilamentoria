@@ -5,6 +5,7 @@ import { BrandLogo } from '../../components/brand/BrandLogo';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { EmailIcon } from '../../components/ui/BrandChannelIcon';
 import { ProductPlanCard } from '../../components/public/ProductPlanCard';
 import { useConfig } from '../../context/ConfigContext';
@@ -80,10 +81,7 @@ export function PlansPage() {
 
         <div className="mt-8">
           {loading ? (
-            <div className="grid gap-5 md:grid-cols-2">
-              <div className="h-72 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-              <div className="h-72 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-            </div>
+            <PageSkeleton variant="plans" />
           ) : products.length === 0 ? (
             <Card className="py-10 text-center">
               <p className="text-sm text-[#665B69]">

@@ -1761,3 +1761,99 @@ test('Mercado Pago 1-Click OAuth flow (auth-url, callback connect, auto-refresh,
     await db.close();
   }
 });
+
+test('Simultaneous Admin and Member browser sessions stay isolated and scoped on logout', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const adminRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: env.adminEmail,
+        password: env.adminInitialPassword,
+        portal: 'admin',
+      }),
+    });
+    assert.equal(adminRes.status, 200);
+    const adminCookies = adminRes.headers.getSetCookie().map((c) => c.split(';')[0]);
+    const adminScoped = adminCookies.find((c) => c.startsWith('cim_admin_session='));
+    assert.ok(adminScoped, 'Expected cim_admin_session cookie on admin login');
+
+    const memberRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'mariana@exemplo.com',
+        password: 'Mentoria@2026',
+        portal: 'member',
+      }),
+    });
+    assert.equal(memberRes.status, 200);
+    const memberCookies = memberRes.headers.getSetCookie().map((c) => c.split(';')[0]);
+    const memberScoped = memberCookies.find((c) => c.startsWith('cim_member_session='));
+    assert.ok(memberScoped, 'Expected cim_member_session cookie on member login');
+
+    const combinedCookie = `${adminScoped}; ${memberScoped}`;
+
+    // /api/auth/me exposes both active sessions simultaneously
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: combinedCookie },
+    });
+    assert.equal(meRes.status, 200);
+    const meData = (await meRes.json()) as {
+      adminUser: { role: string; email: string } | null;
+      memberUser: { role: string; email: string } | null;
+    };
+    assert.equal(meData.adminUser?.role, 'admin');
+    assert.equal(meData.memberUser?.role, 'member');
+    assert.equal(meData.memberUser?.email, 'mariana@exemplo.com');
+
+    // Both admin dashboard and member home succeed using the same browser cookie jar
+    const adminDash = await fetch(`${baseUrl}/api/admin/dashboard`, {
+      headers: { Cookie: combinedCookie },
+    });
+    assert.equal(adminDash.status, 200);
+
+    const memberHome = await fetch(`${baseUrl}/api/member/home`, {
+      headers: { Cookie: combinedCookie },
+    });
+    assert.equal(memberHome.status, 200);
+    const homeData = (await memberHome.json()) as { firstName?: string };
+    assert.equal(homeData.firstName, 'Mariana');
+
+    // Scoped member logout revokes member session without logging out the admin
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: combinedCookie,
+      },
+      body: JSON.stringify({ scope: 'member' }),
+    });
+    assert.equal(logoutRes.status, 200);
+
+    const adminStillAlive = await fetch(`${baseUrl}/api/admin/dashboard`, {
+      headers: { Cookie: combinedCookie },
+    });
+    assert.equal(adminStillAlive.status, 200);
+
+    const memberOnlyRevoked = await fetch(`${baseUrl}/api/member/home`, {
+      headers: { Cookie: memberScoped },
+    });
+    assert.equal(memberOnlyRevoked.status, 401);
+
+    const meAfterMemberLogout = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: combinedCookie },
+    });
+    assert.equal(meAfterMemberLogout.status, 200);
+    const meAfterData = (await meAfterMemberLogout.json()) as {
+      adminUser: { role: string } | null;
+      memberUser: { role: string } | null;
+    };
+    assert.equal(meAfterData.adminUser?.role, 'admin');
+    assert.equal(meAfterData.memberUser, null);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

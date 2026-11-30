@@ -5,7 +5,9 @@ import {
   clearSessionCookie,
   createRateLimiter,
   createSession,
+  inferAuthScope,
   requireAuth,
+  resolveScopedSessionUsers,
   revokeUserSessions,
   setSessionCookie,
 } from '../middleware/auth.js';
@@ -40,22 +42,39 @@ export function createAuthRouter(getDb: () => DbClient): Router {
   const router = Router();
   const authLimiter = createRateLimiter(20, 15 * 60_000);
 
-  router.get('/me', (req, res) => {
-    if (!req.user) {
-      res.json({ user: null });
-      return;
+  router.get('/me', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const { adminUser, memberUser, legacyUser } = await resolveScopedSessionUsers(db, req);
+      const scope = inferAuthScope(req);
+      const scopedUser =
+        scope === 'admin'
+          ? adminUser
+          : scope === 'member'
+            ? memberUser
+            : legacyUser ?? adminUser ?? memberUser;
+
+      const serialize = (u?: typeof scopedUser) =>
+        u
+          ? {
+              id: u.id,
+              role: u.role,
+              fullName: u.fullName,
+              email: u.email,
+              phone: u.phone,
+              avatarUrl: u.avatarUrl,
+              status: u.status,
+            }
+          : null;
+
+      res.json({
+        user: serialize(scopedUser),
+        adminUser: serialize(adminUser),
+        memberUser: serialize(memberUser),
+      });
+    } catch (err) {
+      next(err);
     }
-    res.json({
-      user: {
-        id: req.user.id,
-        role: req.user.role,
-        fullName: req.user.fullName,
-        email: req.user.email,
-        phone: req.user.phone,
-        avatarUrl: req.user.avatarUrl,
-        status: req.user.status,
-      },
-    });
   });
 
   router.post('/login', authLimiter, async (req, res, next) => {
@@ -125,7 +144,7 @@ export function createAuthRouter(getDb: () => DbClient): Router {
       await db.run('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?', now, now, user.id);
 
       const session = await createSession(db, user.id, req);
-      setSessionCookie(res, session.rawToken, session.expiresAt);
+      setSessionCookie(res, session.rawToken, session.expiresAt, user.role);
 
       if (user.role === 'admin') {
         await recordAuditLog(db, {
@@ -155,13 +174,31 @@ export function createAuthRouter(getDb: () => DbClient): Router {
     }
   });
 
-  router.post('/logout', requireAuth, async (req, res, next) => {
+  router.post('/logout', async (req, res, next) => {
     try {
       const db = getDb();
-      if (req.user?.sessionId) {
-        await db.run('UPDATE sessions SET revoked_at = ? WHERE id = ?', nowIso(), req.user.sessionId);
+      const rawBody = req.body as { portal?: unknown; scope?: unknown } | undefined;
+      const bodyPortal =
+        rawBody && typeof rawBody.portal === 'string'
+          ? rawBody.portal
+          : rawBody && typeof rawBody.scope === 'string'
+            ? rawBody.scope
+            : undefined;
+      const explicitScope =
+        bodyPortal === 'admin' || bodyPortal === 'member' ? bodyPortal : inferAuthScope(req);
+      const { adminUser, memberUser, legacyUser } = await resolveScopedSessionUsers(db, req);
+
+      const target =
+        explicitScope === 'admin'
+          ? adminUser
+          : explicitScope === 'member'
+            ? memberUser
+            : legacyUser ?? req.user;
+
+      if (target?.sessionId) {
+        await db.run('UPDATE sessions SET revoked_at = ? WHERE id = ?', nowIso(), target.sessionId);
       }
-      clearSessionCookie(res);
+      clearSessionCookie(res, explicitScope);
       res.json({ ok: true });
     } catch (err) {
       next(err);

@@ -23,6 +23,7 @@ import { MercadoPagoIcon } from '../../components/ui/BrandChannelIcon';
 import { Input, Select } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
 import {
   calculateCardInstallmentTable,
@@ -321,12 +322,7 @@ export function AdminGatewaysPage() {
   }
 
   if (loading) {
-    return (
-      <div className="space-y-4">
-        <div className="h-32 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-        <div className="h-56 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-      </div>
-    );
+    return <PageSkeleton variant="detail" />;
   }
 
   if (loadError && !mpGateway) {

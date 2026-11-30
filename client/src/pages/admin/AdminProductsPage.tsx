@@ -18,6 +18,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { AdminCouponsPanel } from '../../components/admin/AdminCouponsPanel';
 import {
@@ -411,7 +412,7 @@ export function AdminProductsPage() {
       </div>
 
       {loading ? (
-        <div className="h-44 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
+        <PageSkeleton variant="cards" />
       ) : filteredProducts.length === 0 ? (
         <Card className="py-10 text-center">
           <p className="text-sm text-[#665B69]">Nenhum pacote encontrado neste filtro.</p>

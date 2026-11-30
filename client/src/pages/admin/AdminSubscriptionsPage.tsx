@@ -17,6 +17,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Select } from '../../components/ui/Input';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { ReceiptPreviewModal } from '../../components/receipts/ReceiptPreviewModal';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
@@ -264,7 +265,7 @@ export function AdminSubscriptionsPage() {
       </Card>
 
       {loading ? (
-        <div className="h-44 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
+        <PageSkeleton variant="list" />
       ) : subscriptions.length === 0 ? (
         <Card className="py-8 text-center space-y-2">
           <Repeat className="mx-auto h-6 w-6 text-[#A86F05]" />

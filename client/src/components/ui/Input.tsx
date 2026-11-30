@@ -13,17 +13,17 @@ export function Input({ label, hint, error, className = '', id, type, ...rest }:
   const [visible, setVisible] = useState(false);
 
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       {label && (
         <label htmlFor={inputId} className="block text-sm font-medium text-[#1F1722]">
           {label}
         </label>
       )}
-      <div className="relative">
+      <div className="relative min-w-0">
         <input
           id={inputId}
           type={isPassword && visible ? 'text' : type}
-          className={`w-full min-h-[46px] rounded-xl border-[1.5px] bg-white px-3.5 py-2.5 text-base md:text-sm text-[#1F1722] placeholder:text-[#9A909D] transition-colors focus:border-[#3E0049] focus:outline-none focus:ring-2 focus:ring-[#3E0049]/15 ${
+          className={`w-full min-w-0 max-w-full min-h-[46px] appearance-none box-border rounded-xl border-[1.5px] bg-white px-3.5 py-2.5 text-base md:text-sm text-[#1F1722] placeholder:text-[#9A909D] transition-colors focus:border-[#3E0049] focus:outline-none focus:ring-2 focus:ring-[#3E0049]/15 ${
             isPassword ? 'pr-12' : ''
           } ${error ? 'border-[#9E2A3B]' : 'border-[#CBB9CE]'} ${className}`}
           {...rest}
@@ -53,7 +53,7 @@ interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement
 export function Textarea({ label, hint, className = '', id, ...rest }: TextareaProps) {
   const inputId = id ?? rest.name;
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       {label && (
         <label htmlFor={inputId} className="block text-sm font-medium text-[#1F1722]">
           {label}
@@ -61,7 +61,7 @@ export function Textarea({ label, hint, className = '', id, ...rest }: TextareaP
       )}
       <textarea
         id={inputId}
-        className={`w-full rounded-xl border-[1.5px] border-[#CBB9CE] bg-white px-3.5 py-2.5 text-base md:text-sm text-[#1F1722] placeholder:text-[#9A909D] transition-colors focus:border-[#3E0049] focus:outline-none focus:ring-2 focus:ring-[#3E0049]/15 ${className}`}
+        className={`w-full min-w-0 max-w-full box-border rounded-xl border-[1.5px] border-[#CBB9CE] bg-white px-3.5 py-2.5 text-base md:text-sm text-[#1F1722] placeholder:text-[#9A909D] transition-colors focus:border-[#3E0049] focus:outline-none focus:ring-2 focus:ring-[#3E0049]/15 ${className}`}
         {...rest}
       />
       {hint && <p className="text-xs text-[#665B69]">{hint}</p>}
@@ -76,7 +76,7 @@ interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
 export function Select({ label, className = '', id, children, ...rest }: SelectProps) {
   const selectId = id ?? rest.name;
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       {label && (
         <label htmlFor={selectId} className="block text-sm font-medium text-[#1F1722]">
           {label}
@@ -84,7 +84,7 @@ export function Select({ label, className = '', id, children, ...rest }: SelectP
       )}
       <select
         id={selectId}
-        className={`w-full min-h-[46px] rounded-xl border-[1.5px] border-[#CBB9CE] bg-white px-3.5 py-2.5 text-base md:text-sm text-[#1F1722] transition-colors focus:border-[#3E0049] focus:outline-none focus:ring-2 focus:ring-[#3E0049]/15 ${className}`}
+        className={`w-full min-w-0 max-w-full min-h-[46px] box-border rounded-xl border-[1.5px] border-[#CBB9CE] bg-white px-3.5 py-2.5 text-base md:text-sm text-[#1F1722] transition-colors focus:border-[#3E0049] focus:outline-none focus:ring-2 focus:ring-[#3E0049]/15 ${className}`}
         {...rest}
       >
         {children}

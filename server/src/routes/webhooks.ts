@@ -60,7 +60,7 @@ export function createWebhooksRouter(getDb: () => DbClient): Router {
         );
         if (paymentRow) {
           const session = await createSession(db, paymentRow.user_id, req);
-          setSessionCookie(res, session.rawToken, session.expiresAt);
+          setSessionCookie(res, session.rawToken, session.expiresAt, 'member');
         }
       }
 

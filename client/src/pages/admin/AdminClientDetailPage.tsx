@@ -28,6 +28,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import {
@@ -368,10 +369,10 @@ export function AdminClientDetailPage() {
   }
 
   if (!data && loading) {
-    return <div className="h-52 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />;
+    return <PageSkeleton variant="detail" />;
   }
   if (!data) {
-    return <div className="h-52 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />;
+    return <PageSkeleton variant="detail" />;
   }
 
   const pendingPayment = data.payments.find((p) => p.status === 'pending') ?? null;
@@ -1247,7 +1248,7 @@ export function AdminClientDetailPage() {
       >
         <form onSubmit={handleScheduleMentorship} className="space-y-4">
           <Input label="Título da mentoria" value={mTitle} onChange={(e) => setMTitle(e.target.value)} required />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input label="Data" type="date" value={mDate} onChange={(e) => setMDate(e.target.value)} required />
             <Input label="Horário" type="time" value={mTime} onChange={(e) => setMTime(e.target.value)} required />
           </div>

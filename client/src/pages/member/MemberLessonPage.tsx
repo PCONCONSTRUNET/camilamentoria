@@ -23,6 +23,7 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Input, Textarea } from '../../components/ui/Input';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
 import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
@@ -416,7 +417,7 @@ export function MemberLessonPage() {
   }
 
   if (loading) {
-    return <div className="h-52 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />;
+    return <PageSkeleton variant="detail" />;
   }
 
   if (error || !lesson) {

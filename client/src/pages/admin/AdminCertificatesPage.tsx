@@ -18,6 +18,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { CertificatePreviewModal } from '../../components/certificates/CertificatePreviewModal';
 import {
@@ -429,7 +430,7 @@ export function AdminCertificatesPage() {
       {activeTab === 'mentor' ? (
         <div className="space-y-4">
           {loading ? (
-            <div className="h-32 animate-pulse rounded-2xl bg-white" />
+            <PageSkeleton variant="list" />
           ) : mentorCerts.length === 0 ? (
             <Card className="py-10 text-center">
               <Award className="mx-auto h-8 w-8 text-[#C98C0E]" />
@@ -584,7 +585,7 @@ export function AdminCertificatesPage() {
         </div>
 
         {loading ? (
-          <div className="h-24 animate-pulse rounded-xl bg-[#FAF8F5]" />
+          <PageSkeleton variant="list" />
         ) : filteredClients.length === 0 ? (
           <p className="text-sm text-[#594E5C]">Nenhuma cliente corresponde à busca.</p>
         ) : (

@@ -66,7 +66,7 @@ export function AdminLoginPage() {
               </span>
               <button
                 type="button"
-                onClick={() => void logout()}
+                onClick={() => void logout('member')}
                 className="font-semibold text-[#3E0049] underline"
               >
                 Sair do cliente

@@ -12,6 +12,7 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import {
   apiFetch,
   BILLING_CYCLE_LABELS,
@@ -103,15 +104,7 @@ export function AdminDashboardPage() {
   }, []);
 
   if (loading) {
-    return (
-      <div className="space-y-4">
-        <div className="h-36 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-        <div className="grid gap-4 lg:grid-cols-12">
-          <div className="h-72 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white lg:col-span-7" />
-          <div className="h-72 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white lg:col-span-5" />
-        </div>
-      </div>
-    );
+    return <PageSkeleton variant="dashboard" />;
   }
 
   const m = data?.metrics;

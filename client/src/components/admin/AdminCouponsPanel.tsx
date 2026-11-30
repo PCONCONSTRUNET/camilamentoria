@@ -14,6 +14,7 @@ import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { PageSkeleton } from '../ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../ui/LoadMoreFooter';
 import {
   apiFetch,
@@ -194,7 +195,7 @@ export function AdminCouponsPanel() {
       </div>
 
       {loading ? (
-        <div className="h-36 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
+        <PageSkeleton variant="list" />
       ) : coupons.length === 0 ? (
         <Card className="py-10 text-center space-y-2.5">
           <Tag className="mx-auto h-7 w-7 text-[#C98C0E]" />

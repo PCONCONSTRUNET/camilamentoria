@@ -16,6 +16,7 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { apiFetch } from '../../lib/api';
 
 interface LessonItem {
@@ -74,7 +75,7 @@ export function MemberContentsPage() {
   }, [initialModule]);
 
   if (loading) {
-    return <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />;
+    return <PageSkeleton variant="cards" />;
   }
 
   return (

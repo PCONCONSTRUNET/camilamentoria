@@ -3,6 +3,7 @@ import { Calendar, Clock, Sparkles } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { ChannelBrandIcon, GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import {
   SessionsSummaryCard,
@@ -66,12 +67,7 @@ export function MemberMentorshipsPage() {
   const pastIndividual = individual.filter((m) => m.status !== 'scheduled');
 
   if (loading) {
-    return (
-      <div className="space-y-4">
-        <div className="h-28 animate-pulse rounded-3xl bg-white border border-[#E8E1D9]" />
-        <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />
-      </div>
-    );
+    return <PageSkeleton variant="detail" />;
   }
 
   return (

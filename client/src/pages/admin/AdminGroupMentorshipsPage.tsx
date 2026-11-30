@@ -195,7 +195,7 @@ export function AdminGroupMentorshipsPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input label="Título" value={title} onChange={(e) => setTitle(e.target.value)} required />
           <Textarea label="Descrição" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} required />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input label="Data" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
             <Input label="Horário" type="time" value={time} onChange={(e) => setTime(e.target.value)} required />
           </div>

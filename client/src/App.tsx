@@ -65,8 +65,7 @@ function FullScreenLoader() {
 function RequireMemberRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <FullScreenLoader />;
-  if (!user) return <Navigate to="/membros/login" replace />;
-  if (user.role === 'admin') return <Navigate to="/studio-elo-7k9m" replace />;
+  if (!user || user.role !== 'member') return <Navigate to="/membros/login" replace />;
   if (user.status !== 'active') return <Navigate to="/membros/login" replace />;
   return <>{children}</>;
 }
@@ -74,17 +73,16 @@ function RequireMemberRoute({ children }: { children: React.ReactNode }) {
 function RequireAdminRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <FullScreenLoader />;
-  if (!user) return <Navigate to="/studio-elo-7k9m/entrar" replace />;
-  if (user.role !== 'admin') return <Navigate to="/app" replace />;
+  if (!user || user.role !== 'admin') return <Navigate to="/studio-elo-7k9m/entrar" replace />;
   return <>{children}</>;
 }
 
 export function App() {
   return (
-    <ConfigProvider>
-      <AuthProvider>
-        <ToastProvider>
-          <BrowserRouter>
+    <BrowserRouter>
+      <ConfigProvider>
+        <AuthProvider>
+          <ToastProvider>
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/planos" element={<PlansPage />} />
@@ -151,10 +149,10 @@ export function App() {
               <Route path="*" element={<CheckoutOrFallback />} />
             </Routes>
             <CookieConsentBanner />
-          </BrowserRouter>
-        </ToastProvider>
-      </AuthProvider>
-    </ConfigProvider>
+          </ToastProvider>
+        </AuthProvider>
+      </ConfigProvider>
+    </BrowserRouter>
   );
 }
 

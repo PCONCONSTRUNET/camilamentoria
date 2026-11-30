@@ -5,6 +5,8 @@ import { generateOpaqueToken, sha256Hex, newId } from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
 
 export const SESSION_COOKIE_NAME = 'cim_session';
+export const ADMIN_SESSION_COOKIE_NAME = 'cim_admin_session';
+export const MEMBER_SESSION_COOKIE_NAME = 'cim_member_session';
 const SESSION_DAYS = 14;
 
 export interface AuthUser {
@@ -51,23 +53,48 @@ export async function createSession(
   return { rawToken: raw, expiresAt };
 }
 
-export function setSessionCookie(res: Response, rawToken: string, expiresAt: string): void {
-  res.cookie(SESSION_COOKIE_NAME, rawToken, {
+export function setSessionCookie(
+  res: Response,
+  rawToken: string,
+  expiresAt: string,
+  role?: 'admin' | 'member',
+): void {
+  const cookieOpts = {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: 'lax' as const,
     secure: env.cookieSecure,
     expires: new Date(expiresAt),
     path: '/',
-  });
+  };
+  if (role === 'admin') {
+    res.cookie(ADMIN_SESSION_COOKIE_NAME, rawToken, cookieOpts);
+    return;
+  }
+  if (role === 'member') {
+    res.cookie(MEMBER_SESSION_COOKIE_NAME, rawToken, cookieOpts);
+    return;
+  }
+  res.cookie(SESSION_COOKIE_NAME, rawToken, cookieOpts);
 }
 
-export function clearSessionCookie(res: Response): void {
-  res.clearCookie(SESSION_COOKIE_NAME, {
+export function clearSessionCookie(res: Response, scope?: 'admin' | 'member'): void {
+  const clearOpts = {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: 'lax' as const,
     secure: env.cookieSecure,
     path: '/',
-  });
+  };
+  if (scope === 'admin') {
+    res.clearCookie(ADMIN_SESSION_COOKIE_NAME, clearOpts);
+    return;
+  }
+  if (scope === 'member') {
+    res.clearCookie(MEMBER_SESSION_COOKIE_NAME, clearOpts);
+    return;
+  }
+  res.clearCookie(ADMIN_SESSION_COOKIE_NAME, clearOpts);
+  res.clearCookie(MEMBER_SESSION_COOKIE_NAME, clearOpts);
+  res.clearCookie(SESSION_COOKIE_NAME, clearOpts);
 }
 
 export async function revokeUserSessions(db: DbExecutor, userId: string): Promise<void> {
@@ -78,11 +105,10 @@ export async function revokeUserSessions(db: DbExecutor, userId: string): Promis
   );
 }
 
-export async function resolveUserFromRequest(
+async function resolveUserByToken(
   db: DbExecutor,
-  req: Request,
+  token: string | undefined,
 ): Promise<AuthUser | undefined> {
-  const token = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   if (!token || typeof token !== 'string' || token.length < 16) return undefined;
 
   const tokenHash = sha256Hex(token);
@@ -122,6 +148,64 @@ export async function resolveUserFromRequest(
     status: row.status,
     sessionId: row.session_id,
   };
+}
+
+export function inferAuthScope(req: Request): 'admin' | 'member' | undefined {
+  const queryScope = typeof req.query.scope === 'string' ? req.query.scope : '';
+  const headerScope =
+    typeof req.headers['x-auth-scope'] === 'string' ? req.headers['x-auth-scope'] : '';
+  const explicit = queryScope || headerScope;
+  if (explicit === 'admin' || explicit === 'member') return explicit;
+
+  const fullPath = `${req.baseUrl ?? ''}${req.path ?? ''}`;
+  if (fullPath.startsWith('/api/admin')) return 'admin';
+  if (
+    fullPath.startsWith('/api/member') ||
+    fullPath.startsWith('/api/media') ||
+    fullPath.startsWith('/api/checkout')
+  ) {
+    return 'member';
+  }
+  return undefined;
+}
+
+export async function resolveScopedSessionUsers(
+  db: DbExecutor,
+  req: Request,
+): Promise<{ adminUser?: AuthUser; memberUser?: AuthUser; legacyUser?: AuthUser }> {
+  const cookies = req.cookies as Record<string, string | undefined> | undefined;
+  const [adminFromCookie, memberFromCookie, legacyUser] = await Promise.all([
+    resolveUserByToken(db, cookies?.[ADMIN_SESSION_COOKIE_NAME]),
+    resolveUserByToken(db, cookies?.[MEMBER_SESSION_COOKIE_NAME]),
+    resolveUserByToken(db, cookies?.[SESSION_COOKIE_NAME]),
+  ]);
+
+  const adminUser =
+    adminFromCookie?.role === 'admin'
+      ? adminFromCookie
+      : legacyUser?.role === 'admin'
+        ? legacyUser
+        : undefined;
+  const memberUser =
+    memberFromCookie?.role === 'member'
+      ? memberFromCookie
+      : legacyUser?.role === 'member'
+        ? legacyUser
+        : undefined;
+
+  return { adminUser, memberUser, legacyUser };
+}
+
+export async function resolveUserFromRequest(
+  db: DbExecutor,
+  req: Request,
+): Promise<AuthUser | undefined> {
+  const scope = inferAuthScope(req);
+  const { adminUser, memberUser, legacyUser } = await resolveScopedSessionUsers(db, req);
+
+  if (scope === 'admin') return adminUser ?? memberUser;
+  if (scope === 'member') return memberUser ?? adminUser;
+  return legacyUser ?? adminUser ?? memberUser;
 }
 
 export function attachAuthMiddleware(getDb: () => DbExecutor) {

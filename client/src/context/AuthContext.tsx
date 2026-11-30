@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
 
 export interface AuthUser {
@@ -13,24 +14,37 @@ export interface AuthUser {
 
 interface AuthContextValue {
   user: AuthUser | null;
+  adminUser: AuthUser | null;
+  memberUser: AuthUser | null;
   loading: boolean;
   refreshUser: () => Promise<void>;
   login: (email: string, password: string, portal?: 'admin' | 'member') => Promise<AuthUser>;
-  logout: () => Promise<void>;
+  logout: (portal?: 'admin' | 'member') => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const location = useLocation();
+  const [adminUser, setAdminUser] = useState<AuthUser | null>(null);
+  const [memberUser, setMemberUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const isAdminSurface = location.pathname.startsWith('/studio-elo-7k9m');
+  const user = isAdminSurface ? adminUser : memberUser;
 
   async function refreshUser() {
     try {
-      const data = await apiFetch<{ user: AuthUser | null }>('/api/auth/me');
-      setUser(data.user);
+      const data = await apiFetch<{
+        user: AuthUser | null;
+        adminUser?: AuthUser | null;
+        memberUser?: AuthUser | null;
+      }>('/api/auth/me');
+      setAdminUser(data.adminUser ?? (data.user?.role === 'admin' ? data.user : null));
+      setMemberUser(data.memberUser ?? (data.user?.role === 'member' ? data.user : null));
     } catch {
-      setUser(null);
+      setAdminUser(null);
+      setMemberUser(null);
     } finally {
       setLoading(false);
     }
@@ -45,20 +59,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: 'POST',
       body: JSON.stringify({ email, password, portal }),
     });
-    setUser(data.user);
+    if (data.user.role === 'admin') {
+      setAdminUser(data.user);
+    } else {
+      setMemberUser(data.user);
+    }
     return data.user;
   }
 
-  async function logout() {
+  async function logout(portal?: 'admin' | 'member') {
+    const scope = portal ?? (isAdminSurface ? 'admin' : 'member');
     try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
+      await apiFetch(`/api/auth/logout?scope=${scope}`, {
+        method: 'POST',
+        body: JSON.stringify({ portal: scope }),
+      });
     } finally {
-      setUser(null);
+      if (scope === 'admin') {
+        setAdminUser(null);
+      } else {
+        setMemberUser(null);
+      }
     }
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, refreshUser, login, logout }}>
+    <AuthContext.Provider value={{ user, adminUser, memberUser, loading, refreshUser, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

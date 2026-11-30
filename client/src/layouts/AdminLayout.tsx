@@ -214,7 +214,7 @@ export function AdminLayout() {
     integrations?.gateways.find((x) => x.name === 'mercadopago') ?? integrations?.gateways[0];
 
   async function handleLogout() {
-    await logout();
+    await logout('admin');
     navigate('/studio-elo-7k9m/entrar');
   }
 

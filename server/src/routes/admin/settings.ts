@@ -216,7 +216,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
 
       await revokeUserSessions(db, adminUser.id);
       const freshSession = await createSession(db, adminUser.id, req);
-      setSessionCookie(res, freshSession.rawToken, freshSession.expiresAt);
+      setSessionCookie(res, freshSession.rawToken, freshSession.expiresAt, 'admin');
 
       await recordAuditLog(db, {
         actorId: adminUser.id,

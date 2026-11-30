@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
+import { BottomSheet } from '../../components/ui/BottomSheet';
 import { Button } from '../../components/ui/Button';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import {
   apiFetch,
@@ -295,11 +297,7 @@ export function AdminNotificationsPage() {
       </div>
 
       {loading ? (
-        <div className="space-y-2.5">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-20 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-          ))}
-        </div>
+        <PageSkeleton variant="list" />
       ) : filtered.length === 0 ? (
         <Card className="py-10 text-center">
           <Bell className="mx-auto h-7 w-7 text-[#C98C0E]" />
@@ -385,110 +383,86 @@ export function AdminNotificationsPage() {
         </div>
       )}
 
-      {/* Left-Colored-Border Detail Modal */}
-      {selected && (
-        <div
-          className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#1E0F24]/55 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSelected(null);
-          }}
-        >
-          {(() => {
-            const meta = TONE_STYLES[selected.tone];
-            const Icon = meta.Icon;
-            const dest = getEntityDestination(selected);
-            return (
-              <div
-                className={`animate-fade-slide relative w-full max-w-lg overflow-hidden rounded-3xl border border-[#DFD2E3] ${meta.borderLeft} bg-white shadow-[0_24px_60px_rgba(30,15,36,0.3)]`}
-              >
-                <div className="flex items-start justify-between gap-3 border-b border-[#EFEAE4] px-5 py-4">
-                  <div className="flex items-start gap-3">
-                    <span
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FAF8F5]"
-                      style={{ color: meta.accentHex }}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <div>
-                      <Badge tone={meta.badgeTone}>{meta.badgeLabel}</Badge>
-                      <h2 className="mt-1 font-display text-2xl font-semibold text-[#3E0049]">
-                        Detalhes da Notificação
-                      </h2>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Fechar"
-                    onClick={() => setSelected(null)}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E8E1D9] text-[#483E4B] hover:bg-[#FAF8F5]"
+      {/* Notification Detail Modal (BottomSheet portal prevents iOS fixed-positioning/navbar overlap) */}
+      <BottomSheet
+        open={Boolean(selected)}
+        onClose={() => setSelected(null)}
+        title="Detalhes da Notificação"
+        subtitle={selected ? TONE_STYLES[selected.tone].badgeLabel : undefined}
+      >
+        {selected && (() => {
+          const meta = TONE_STYLES[selected.tone];
+          const Icon = meta.Icon;
+          const dest = getEntityDestination(selected);
+          return (
+            <div className="space-y-4">
+              <div className={`rounded-2xl border border-[#EFEAE4] ${meta.borderLeft} ${meta.bgTint} p-4`}>
+                <div className="mb-2 flex items-center gap-2">
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/90 shadow-2xs"
+                    style={{ color: meta.accentHex }}
                   >
-                    <X className="h-4 w-4" />
-                  </button>
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <Badge tone={meta.badgeTone}>{meta.badgeLabel}</Badge>
                 </div>
-
-                <div className="max-h-[75dvh] space-y-4 overflow-y-auto overscroll-contain p-5">
-                  <div className={`rounded-2xl border border-[#EFEAE4] ${meta.bgTint} p-4`}>
-                    <p className="text-base font-semibold leading-snug text-[#1F1722]">
-                      {selected.summary}
-                    </p>
-                    <p className="mt-1.5 text-xs text-[#594E5C]">
-                      Ocorrido em <strong>{formatDateTimeSp(selected.created_at).full}</strong>
-                    </p>
-                  </div>
-
-                  <div className="space-y-2 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#665B69]">Evento / Ação:</span>
-                      <span className="font-semibold text-[#3E0049]">
-                        {formatAuditActionPtBr(selected.action)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#665B69]">Origem:</span>
-                      <span className="font-semibold text-[#1F1722]">
-                        {selected.actor_name || formatActorRolePtBr(selected.actor_role)}
-                      </span>
-                    </div>
-                    {selected.actor_email && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#665B69]">E-mail:</span>
-                        <span className="text-[#1F1722]">{selected.actor_email}</span>
-                      </div>
-                    )}
-                    {Object.keys(parsedMeta).length > 0 && (
-                      <div className="border-t border-[#E8E1D9] pt-2">
-                        <p className="mb-1 flex items-center gap-1 font-semibold text-[#594E5C]">
-                          <Sparkles className="h-3.5 w-3.5 text-[#C98C0E]" />
-                          Metadados registrados:
-                        </p>
-                        <pre className="overflow-x-auto whitespace-pre-wrap rounded-xl bg-white p-2 font-mono text-[11px] text-[#433946]">
-                          {JSON.stringify(parsedMeta, null, 2)}
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {dest && (
-                      <Link to={dest.to} className="flex-1" onClick={() => setSelected(null)}>
-                        <Button fullWidth variant="primary">
-                          <ExternalLink className="h-4 w-4" />
-                          {dest.label}
-                        </Button>
-                      </Link>
-                    )}
-                    <Button variant="outline" onClick={() => setSelected(null)}>
-                      Fechar
-                    </Button>
-                  </div>
-                </div>
+                <p className="text-base font-semibold leading-snug text-[#1F1722]">
+                  {selected.summary}
+                </p>
+                <p className="mt-1.5 text-xs text-[#594E5C]">
+                  Ocorrido em <strong>{formatDateTimeSp(selected.created_at).full}</strong>
+                </p>
               </div>
-            );
-          })()}
-        </div>
-      )}
+
+              <div className="space-y-2 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[#665B69]">Evento / Ação:</span>
+                  <span className="text-right font-semibold text-[#3E0049]">
+                    {formatAuditActionPtBr(selected.action)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[#665B69]">Origem:</span>
+                  <span className="text-right font-semibold text-[#1F1722]">
+                    {selected.actor_name || formatActorRolePtBr(selected.actor_role)}
+                  </span>
+                </div>
+                {selected.actor_email && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[#665B69]">E-mail:</span>
+                    <span className="break-all text-right text-[#1F1722]">{selected.actor_email}</span>
+                  </div>
+                )}
+                {Object.keys(parsedMeta).length > 0 && (
+                  <div className="border-t border-[#E8E1D9] pt-2">
+                    <p className="mb-1 flex items-center gap-1 font-semibold text-[#594E5C]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#C98C0E]" />
+                      Metadados registrados:
+                    </p>
+                    <pre className="overflow-x-auto whitespace-pre-wrap rounded-xl bg-white p-2 font-mono text-[11px] text-[#433946]">
+                      {JSON.stringify(parsedMeta, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {dest && (
+                  <Link to={dest.to} className="min-w-[160px] flex-1" onClick={() => setSelected(null)}>
+                    <Button fullWidth variant="primary">
+                      <ExternalLink className="h-4 w-4" />
+                      {dest.label}
+                    </Button>
+                  </Link>
+                )}
+                <Button variant="outline" onClick={() => setSelected(null)}>
+                  Fechar
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+      </BottomSheet>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { Bell, Check, CheckCheck } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
@@ -71,7 +72,7 @@ export function MemberNotificationsPage() {
   }
 
   if (loading) {
-    return <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />;
+    return <PageSkeleton variant="list" />;
   }
 
   return (

@@ -16,6 +16,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ChannelBrandIcon } from '../../components/ui/BrandChannelIcon';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import {
   SessionsSummaryCard,
   type SessionsSummaryData,
@@ -113,13 +114,7 @@ export function MemberHomePage() {
   }, []);
 
   if (loading) {
-    return (
-      <div className="space-y-4">
-        <div className="h-20 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />
-        <div className="h-36 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />
-        <div className="h-44 animate-pulse rounded-2xl bg-white border border-[#E8E1D9]" />
-      </div>
-    );
+    return <PageSkeleton variant="detail" />;
   }
 
   const sessions = data?.sessionsSummary;

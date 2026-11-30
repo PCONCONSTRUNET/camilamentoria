@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -18,6 +19,7 @@ import { BrandLogo } from '../components/brand/BrandLogo';
 import { FloatingNavbar } from '../components/ui/FloatingNavbar';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { PageSkeleton } from '../components/ui/PageSkeleton';
 import { useConfig } from '../context/ConfigContext';
 import { useToast } from '../context/ToastContext';
 import { apiFetch, ApiError, formatDateTimeSp } from '../lib/api';
@@ -244,17 +246,19 @@ export function MemberLayout() {
       </nav>
 
       {/* Top-Anchored Floating Notifications Panel right below Navbar */}
-      {notifOpen && (
-        <div
-          className="animate-backdrop-in fixed inset-0 z-50 flex items-start justify-center bg-[#1E0F24]/45 px-3 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px] sm:px-6 md:justify-start md:pl-[17rem] md:pt-5"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Notificações"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setNotifOpen(false);
-          }}
-        >
-          <div className="animate-fade-slide flex max-h-[74dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-[#DFD2E3] bg-white shadow-[0_20px_50px_rgba(41,0,49,0.28)]">
+      {notifOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="animate-backdrop-in fixed inset-0 z-[90] flex items-start justify-center bg-[#1E0F24]/50 px-3 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px] sm:px-6 md:justify-start md:pl-[17rem] md:pt-5"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Notificações"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setNotifOpen(false);
+            }}
+          >
+            <div className="animate-fade-slide flex max-h-[78dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-[#DFD2E3] bg-white shadow-[0_20px_50px_rgba(41,0,49,0.28)]">
             <div className="h-1 w-full shrink-0 bg-gradient-to-r from-[#3E0049] via-[#7E22CE] to-[#C98C0E]" />
             <div className="flex items-start justify-between gap-3 border-b border-[#EFEAE4] px-5 py-3.5">
               <div className="min-w-0">
@@ -288,11 +292,7 @@ export function MemberLayout() {
               )}
 
               {loadingNotifs ? (
-                <div className="space-y-2.5">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="h-20 animate-pulse rounded-2xl bg-[#FAF8F5]" />
-                  ))}
-                </div>
+                <PageSkeleton variant="list" />
               ) : notifications.length === 0 ? (
                 <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] px-4 py-8 text-center">
                   <div className="mx-auto mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4ECF6] text-[#3E0049]">
@@ -390,8 +390,9 @@ export function MemberLayout() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   );
 }

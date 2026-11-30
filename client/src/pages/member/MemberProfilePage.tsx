@@ -29,6 +29,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
 import { CertificatePreviewModal } from '../../components/certificates/CertificatePreviewModal';
 import {
@@ -393,7 +394,7 @@ export function MemberProfilePage() {
   }
 
   async function handleLogout() {
-    await logout();
+    await logout('member');
     navigate('/membros/login');
   }
 
@@ -409,12 +410,7 @@ export function MemberProfilePage() {
   }
 
   if (!profile) {
-    return (
-      <div className="space-y-4">
-        <div className="h-28 animate-pulse rounded-3xl border border-[#E8E1D9] bg-white" />
-        <div className="h-36 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
-      </div>
-    );
+    return <PageSkeleton variant="detail" />;
   }
 
   const primarySubscription =

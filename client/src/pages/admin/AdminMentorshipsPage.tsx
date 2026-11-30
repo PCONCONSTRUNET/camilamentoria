@@ -23,6 +23,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { ChannelBrandIcon, GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import { ClientSearchPicker } from '../../components/admin/ClientSearchPicker';
@@ -549,7 +550,7 @@ export function AdminMentorshipsPage() {
               return (
                 <Card key={m.id} className="space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1.5">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge
                           tone={
@@ -590,7 +591,7 @@ export function AdminMentorshipsPage() {
                       )}
                     </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
                       {m.conference_status === 'pending' && m.google_event_id && (
                         <Button
                           size="sm"
@@ -905,7 +906,7 @@ export function AdminMentorshipsPage() {
             )}
 
             {loading ? (
-              <div className="h-44 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
+              <PageSkeleton variant="list" />
             ) : calendarGroupedDays.length === 0 ? (
               <Card className="space-y-3 py-8 text-center">
                 <Sparkles className="mx-auto h-6 w-6 text-[#A86F05]" />
@@ -1032,7 +1033,7 @@ export function AdminMentorshipsPage() {
           </Card>
 
           {loading ? (
-            <div className="h-44 animate-pulse rounded-2xl border border-[#E8E1D9] bg-white" />
+            <PageSkeleton variant="list" />
           ) : filteredGroupedDays.length === 0 ? (
             <Card className="space-y-3 py-8 text-center">
               <Sparkles className="mx-auto h-6 w-6 text-[#A86F05]" />
@@ -1124,7 +1125,7 @@ export function AdminMentorshipsPage() {
             onChange={(e) => setTitle(e.target.value)}
             required
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input label="Data" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
             <Input label="Horário" type="time" value={time} onChange={(e) => setTime(e.target.value)} required />
           </div>
