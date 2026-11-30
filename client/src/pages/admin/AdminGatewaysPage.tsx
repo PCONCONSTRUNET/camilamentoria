@@ -9,15 +9,12 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
-  KeyRound,
   Link2,
   Lock,
   Save,
   Settings2,
-  ShieldCheck,
   Sparkles,
   Unplug,
-  Webhook,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -428,7 +425,7 @@ export function AdminGatewaysPage() {
         </div>
 
         <div className="space-y-4 p-5">
-          {/* 1-Click Mobile OAuth Connect Card */}
+          {/* 1-Click Mobile OAuth Connect Card (always visible, same pattern as Google Meet) */}
           {mpGateway?.oauth?.connectionMode === 'oauth' ? (
             <div className="rounded-2xl border border-[#B8DEC9] bg-gradient-to-r from-[#F1F9F4] to-white p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -448,7 +445,7 @@ export function AdminGatewaysPage() {
                         mpGateway.oauth.connectedAccount?.userId ||
                         'Autorizada'}
                     </strong>
-                    . Renovação automática ativa antes do vencimento.
+                    . Pix, Cartão, Webhook e renovação automática já estão ativos.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -475,8 +472,8 @@ export function AdminGatewaysPage() {
                 </div>
               </div>
             </div>
-          ) : mpGateway?.oauth?.appConfigured ? (
-            <div className="rounded-2xl border border-[#A8DCF5] bg-gradient-to-r from-[#EFF9FF] via-[#F7FCFF] to-white p-4 sm:p-5">
+          ) : (
+            <div className="rounded-2xl border border-[#A8DCF5] bg-gradient-to-r from-[#EFF9FF] via-[#F7FCFF] to-white p-4 sm:p-5 space-y-3">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1">
                   <p className="flex items-center gap-1.5 text-sm font-bold text-[#0F3F5C]">
@@ -484,109 +481,33 @@ export function AdminGatewaysPage() {
                     Conectar pelo celular em 1 clique
                   </p>
                   <p className="text-xs leading-relaxed text-[#355A70]">
-                    Abre a tela oficial do Mercado Pago para autorizar sua conta. As chaves de Pix,
-                    cartão transparente e renovação automática são salvas na hora, sem precisar
-                    copiar códigos.
+                    Ao tocar no botão, abre o Mercado Pago para autorizar sua conta e tudo já fica
+                    conectado automaticamente (Pix, Cartão e Webhook), sem copiar chaves.
                   </p>
                 </div>
                 <Button
                   type="button"
                   size="lg"
+                  disabled={!mpGateway?.oauth?.appConfigured}
                   loading={connectingOAuth}
                   onClick={connectMercadoPagoOAuth}
-                  className="w-full shrink-0 bg-[#009EE3] text-white shadow-sm hover:bg-[#0086C3] sm:w-auto"
+                  className="w-full shrink-0 bg-[#009EE3] text-white shadow-sm hover:bg-[#0086C3] disabled:opacity-55 sm:w-auto"
                 >
                   <ExternalLink className="h-4 w-4" />
                   Conectar com Mercado Pago
                 </Button>
               </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-[#F0DCAD] bg-[#FFFDF7] p-4 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="flex items-center gap-1.5 text-xs font-bold text-[#6B4B06]">
-                  <Link2 className="h-4 w-4 text-[#C98C0E]" />
-                  Conexão automática em 1 clique (OAuth Mercado Pago)
-                </p>
-                <Badge tone="warning">Aguardando chaves do app na Vercel</Badge>
-              </div>
-              <p className="text-xs leading-relaxed text-[#6B4B06]">
-                Para liberar o botão <strong>"Conectar com Mercado Pago"</strong> pelo celular,
-                cadastre <code>MERCADOPAGO_CLIENT_ID</code> e <code>MERCADOPAGO_CLIENT_SECRET</code>{' '}
-                nas variáveis de ambiente e registre esta URL de Retorno (Redirect URI) no painel
-                Mercado Pago Developers:
-              </p>
-              {mpGateway?.oauth?.redirectUri && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-0 flex-1 select-all break-all rounded-xl border border-[#E7D39B] bg-white px-3 py-2 font-mono text-[11px] font-semibold text-[#1F1722]">
-                    {mpGateway.oauth.redirectUri}
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => copyRedirectUri(mpGateway.oauth!.redirectUri)}
-                  >
-                    {copiedRedirect ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedRedirect ? 'Copiada' : 'Copiar URI'}
-                  </Button>
+
+              {!mpGateway?.oauth?.appConfigured && (
+                <div className="rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] px-3.5 py-2.5 text-xs leading-relaxed text-[#7A5106]">
+                  Para ativar o botão acima, informe uma única vez o{' '}
+                  <code>MERCADOPAGO_CLIENT_ID</code> e o <code>MERCADOPAGO_CLIENT_SECRET</code> do
+                  seu app integrador na Vercel (igual ao Google Meet). Depois disso, a Camila só
+                  toca em <strong>Conectar com Mercado Pago</strong>.
                 </div>
               )}
             </div>
           )}
-
-          {/* Quick Status Grid */}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#594E5C]">
-                <KeyRound className="h-3.5 w-3.5 text-[#3E0049]" />
-                Access Token (MERCADOPAGO_ACCESS_TOKEN)
-              </p>
-              <p className="mt-1 font-mono text-xs font-semibold text-[#1F1722]">
-                {mpGateway?.fields.accessToken?.configured
-                  ? mpGateway.fields.accessToken.masked
-                  : 'Não informado ainda'}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#594E5C]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#1C6445]" />
-                Assinatura Secreta do Webhook
-              </p>
-              <p className="mt-1 font-mono text-xs font-semibold text-[#1F1722]">
-                {mpGateway?.fields.webhookSecret?.configured
-                  ? mpGateway.fields.webhookSecret.masked
-                  : 'Não informada ainda'}
-              </p>
-            </div>
-          </div>
-
-          {/* Copyable Webhook URL Box right on the card */}
-          <div className="rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#3E0049]">
-                <Webhook className="h-4 w-4 text-[#009EE3]" />
-                URL do Webhook para colar no painel do Mercado Pago
-              </p>
-              <Button type="button" size="sm" variant="secondary" onClick={copyWebhookUrl}>
-                {copiedWebhook ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedWebhook ? 'Copiada!' : 'Copiar URL'}
-              </Button>
-            </div>
-            <div className="mt-2 select-all break-all rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-2.5 font-mono text-xs font-semibold text-[#1F1722]">
-              {productionWebhookUrl}
-            </div>
-
-            <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] p-3 text-xs leading-relaxed text-[#6B4B06]">
-              <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C98C0E]" />
-              <div>
-                <strong>Atenção — NÃO é a URL do Supabase:</strong> o Webhook do Mercado Pago
-                sempre aponta para o servidor da nossa plataforma (<code>/api/webhooks/mercadopago</code>
-                ). Nosso backend recebe o aviso do Mercado Pago, valida a assinatura de segurança e
-                grava a liberação do cliente no Supabase automaticamente.
-              </div>
-            </div>
-          </div>
         </div>
       </Card>
 
@@ -737,6 +658,28 @@ export function AdminGatewaysPage() {
         subtitle="Passo a passo para ativar Pix e Cartão de Crédito"
       >
         <form onSubmit={saveMercadoPago} className="space-y-4">
+          {mpGateway?.oauth?.redirectUri && (
+            <div className="rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] p-4 space-y-2">
+              <p className="text-xs font-bold text-[#3E0049]">
+                URL de Retorno OAuth (Redirect URI — Mercado Pago Developers)
+              </p>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1 select-all truncate rounded-xl border border-[#D4C4D8] bg-white px-3 py-2 font-mono text-xs text-[#1F1722]">
+                  {mpGateway.oauth.redirectUri}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => copyRedirectUri(mpGateway.oauth!.redirectUri)}
+                >
+                  {copiedRedirect ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedRedirect ? 'Copiada' : 'Copiar'}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Step 1: Access Token */}
           <div className="rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-4 space-y-3">
             <div className="flex items-center gap-2">
