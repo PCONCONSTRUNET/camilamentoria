@@ -1119,27 +1119,36 @@ test('Discount coupons CRUD, validation, checkout discount, and approval usage c
   }
 });
 
-test('Post-certificate testimonial submission stays pending until admin approves for Landing Page', async () => {
+test('Member profile feedback submission (name, 1-5 stars, up to 2 optional photos) stays pending until admin approves for Landing Page', async () => {
   const { db, server, baseUrl } = await startTestServer();
   try {
     const marianaLogin = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
     assert.equal(marianaLogin.res.status, 200);
 
-    // Blocked before 6 completed sessions / certificate
-    const blockedRes = await fetch(`${baseUrl}/api/member/testimonial`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: marianaLogin.cookie },
-      body: JSON.stringify({ rating: 5, quote: 'Experiência transformadora na mentoria!' }),
-    });
-    assert.equal(blockedRes.status, 403);
-
-    // Admin issues certificate -> sends testimonial invite & unlocks submission
     const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
     const marianaRow = await db.get<{ id: string }>(
       "SELECT id FROM users WHERE email = 'mariana@exemplo.com'",
     );
     assert.ok(marianaRow);
 
+    // Rejects more than 2 photos
+    const tooManyPhotosRes = await fetch(`${baseUrl}/api/member/testimonial`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: marianaLogin.cookie },
+      body: JSON.stringify({
+        authorName: 'Mariana C.',
+        rating: 5,
+        quote: 'Experiência transformadora na mentoria!',
+        photos: [
+          '/uploads/public/a.jpg',
+          '/uploads/public/b.jpg',
+          '/uploads/public/c.jpg',
+        ],
+      }),
+    });
+    assert.equal(tooManyPhotosRes.status, 400);
+
+    // Admin issues certificate (still keeps certificate flow working)
     const certRes = await fetch(`${baseUrl}/api/admin/certificates`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
@@ -1153,34 +1162,44 @@ test('Post-certificate testimonial submission stays pending until admin approves
     });
     assert.equal(certRes.status, 201);
 
-    // Member submits testimonial -> pending (not visible on public Landing Page yet)
+    // Member submits feedback directly with custom name, 5 stars, and 2 optional photos -> pending
     const submitRes = await fetch(`${baseUrl}/api/member/testimonial`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: marianaLogin.cookie },
       body: JSON.stringify({
+        authorName: 'Mariana C.',
         rating: 5,
         authorRole: 'Psicóloga',
         quote: 'As sessões individuais transformaram minha prática profissional.',
+        photos: ['/uploads/public/feedback-1.jpg', '/uploads/public/feedback-2.jpg'],
       }),
     });
     assert.equal(submitRes.status, 201);
-    const createdTesti = ((await submitRes.json()) as { testimonial: { id: string; status: string } }).testimonial;
+    const createdTesti = ((await submitRes.json()) as {
+      testimonial: { id: string; author_name: string; status: string; photos: string[] };
+    }).testimonial;
     assert.equal(createdTesti.status, 'pending');
+    assert.equal(createdTesti.author_name, 'Mariana C.');
+    assert.deepEqual(createdTesti.photos, [
+      '/uploads/public/feedback-1.jpg',
+      '/uploads/public/feedback-2.jpg',
+    ]);
 
     const pubBefore = (await (await fetch(`${baseUrl}/api/public/testimonials`)).json()) as {
       testimonials: Array<{ id: string }>;
     };
     assert.equal(pubBefore.testimonials.some((t) => t.id === createdTesti.id), false);
 
-    // Admin approves -> appears on Landing Page
+    // Admin approves -> appears on Landing Page with photos
     const approveRes = await fetch(`${baseUrl}/api/admin/testimonials/${createdTesti.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
       body: JSON.stringify({
-        authorName: 'Mariana Costa',
+        authorName: 'Mariana C.',
         authorRole: 'Psicóloga',
         quote: 'As sessões individuais transformaram minha prática profissional.',
         rating: 5,
+        photos: ['/uploads/public/feedback-1.jpg', '/uploads/public/feedback-2.jpg'],
         status: 'approved',
         featured: true,
         sortOrder: 0,
@@ -1189,9 +1208,15 @@ test('Post-certificate testimonial submission stays pending until admin approves
     assert.equal(approveRes.status, 200);
 
     const pubAfter = (await (await fetch(`${baseUrl}/api/public/testimonials`)).json()) as {
-      testimonials: Array<{ id: string }>;
+      testimonials: Array<{ id: string; author_name: string; photos: string[] }>;
     };
-    assert.equal(pubAfter.testimonials.some((t) => t.id === createdTesti.id), true);
+    const published = pubAfter.testimonials.find((t) => t.id === createdTesti.id);
+    assert.ok(published);
+    assert.equal(published.author_name, 'Mariana C.');
+    assert.deepEqual(published.photos, [
+      '/uploads/public/feedback-1.jpg',
+      '/uploads/public/feedback-2.jpg',
+    ]);
   } finally {
     server.close();
     await db.close();
@@ -1380,6 +1405,218 @@ test('Credit card fee pass-through (1x-6x), gross-up accuracy, Mercado Pago card
   } finally {
     globalThis.fetch = prevFetch;
     env.mercadoPagoAccessToken = prevMpToken;
+    server.close();
+    await db.close();
+  }
+});
+
+test('Per-client gift modules/lessons (hidden catalog grants + exclusive gifts isolation)', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    assert.equal(admin.res.status, 200);
+
+    // Mariana has active enrollment in seed data; Beatriz does not
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const beatriz = await loginAs(baseUrl, 'beatriz@exemplo.com', 'Mentoria@2026', 'member');
+    assert.equal(mariana.res.status, 200);
+    assert.equal(beatriz.res.status, 200);
+
+    const clientsRes = await fetch(`${baseUrl}/api/admin/clients`, {
+      headers: { Cookie: admin.cookie },
+    });
+    const { clients } = (await clientsRes.json()) as {
+      clients: Array<{ id: string; email: string }>;
+    };
+    const marianaId = clients.find((c) => c.email === 'mariana@exemplo.com')!.id;
+    const beatrizId = clients.find((c) => c.email === 'beatriz@exemplo.com')!.id;
+
+    // 1. Admin creates a hidden (draft) module with a hidden (draft) lesson in catalog
+    const hiddenModRes = await fetch(`${baseUrl}/api/admin/modules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        title: 'Módulo Oculto VIP',
+        description: 'Somente por liberação individual.',
+        status: 'draft',
+        productIds: [],
+      }),
+    });
+    assert.equal(hiddenModRes.status, 201);
+    const { id: hiddenModId } = (await hiddenModRes.json()) as { id: string };
+
+    const hiddenLessonRes = await fetch(`${baseUrl}/api/admin/lessons`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        moduleId: hiddenModId,
+        title: 'Vídeo Secreto de Brinde',
+        contentType: 'video',
+        mediaUrl: 'https://example.com/secret.mp4',
+        status: 'draft',
+      }),
+    });
+    assert.equal(hiddenLessonRes.status, 201);
+    const { id: hiddenLessonId } = (await hiddenLessonRes.json()) as { id: string };
+
+    // Neither Mariana nor Beatriz sees the draft lesson initially
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${hiddenLessonId}`, { headers: { Cookie: beatriz.cookie } })).status,
+      403,
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${hiddenLessonId}`, { headers: { Cookie: mariana.cookie } })).status,
+      403,
+    );
+
+    // 2. Grant ONLY the hidden lesson to Beatriz as a gift
+    const grantHiddenLessonRes = await fetch(`${baseUrl}/api/admin/clients/${beatrizId}/overrides`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        lessonId: hiddenLessonId,
+        accessMode: 'grant',
+        isGift: true,
+        reason: 'Presente exclusivo de boas-vindas',
+      }),
+    });
+    assert.equal(grantHiddenLessonRes.status, 201);
+    const { id: lessonOverrideId } = (await grantHiddenLessonRes.json()) as { id: string };
+
+    // Beatriz sees it with isGift=true; Mariana still gets 403
+    const beatrizLessonRes = await fetch(`${baseUrl}/api/member/lessons/${hiddenLessonId}`, {
+      headers: { Cookie: beatriz.cookie },
+    });
+    assert.equal(beatrizLessonRes.status, 200);
+    const beatrizLessonData = (await beatrizLessonRes.json()) as {
+      lesson: { id: string; isGift: boolean };
+    };
+    assert.equal(beatrizLessonData.lesson.isGift, true);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${hiddenLessonId}`, { headers: { Cookie: mariana.cookie } })).status,
+      403,
+    );
+
+    // 3. Create an exclusive gift video inside Mariana's EXISTING shared module directly for Beatriz
+    const marianaContentsRes = await fetch(`${baseUrl}/api/member/contents`, {
+      headers: { Cookie: mariana.cookie },
+    });
+    const marianaContents = (await marianaContentsRes.json()) as {
+      modules: Array<{ id: string }>;
+    };
+    const sharedModuleId = marianaContents.modules[0].id;
+
+    const exclusiveInSharedRes = await fetch(`${baseUrl}/api/admin/clients/${beatrizId}/gifts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        kind: 'lesson',
+        targetModuleId: sharedModuleId,
+        reason: 'Vídeo bônus pessoal',
+        lesson: {
+          title: 'Recado Exclusivo para Beatriz',
+          contentType: 'video',
+          mediaUrl: 'https://example.com/beatriz-only.mp4',
+        },
+      }),
+    });
+    assert.equal(exclusiveInSharedRes.status, 201);
+    const { lessonId: exclusiveSharedLessonId } = (await exclusiveInSharedRes.json()) as {
+      lessonId: string;
+    };
+
+    // Beatriz accesses it, but Mariana (even though enrolled in sharedModuleId!) must NOT see Beatriz's exclusive gift
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${exclusiveSharedLessonId}`, { headers: { Cookie: beatriz.cookie } })).status,
+      200,
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${exclusiveSharedLessonId}`, { headers: { Cookie: mariana.cookie } })).status,
+      403,
+    );
+
+    // 4. Create a brand-new exclusive gift module directly on Beatriz's profile (with first video)
+    const newGiftModRes = await fetch(`${baseUrl}/api/admin/clients/${beatrizId}/gifts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        kind: 'module',
+        reason: 'Módulo de presente',
+        module: {
+          title: 'Módulo Brinde da Beatriz',
+          description: 'Conteúdo exclusivo',
+        },
+        lesson: {
+          title: 'Aula 1 do Brinde',
+          contentType: 'video',
+          mediaUrl: 'https://example.com/gift-mod.mp4',
+        },
+      }),
+    });
+    assert.equal(newGiftModRes.status, 201);
+    const { moduleId: giftModId, lessonId: giftModLessonId, overrideId: giftModOverrideId } =
+      (await newGiftModRes.json()) as { moduleId: string; lessonId: string; overrideId: string };
+
+    const beatrizContentsRes = await fetch(`${baseUrl}/api/member/contents`, {
+      headers: { Cookie: beatriz.cookie },
+    });
+    const beatrizContents = (await beatrizContentsRes.json()) as {
+      modules: Array<{ id: string; isGift: boolean; lessons: Array<{ id: string; isGift: boolean }> }>;
+    };
+    const beatrizGiftMod = beatrizContents.modules.find((m) => m.id === giftModId);
+    assert.ok(beatrizGiftMod);
+    assert.equal(beatrizGiftMod.isGift, true);
+    assert.equal(beatrizGiftMod.lessons[0].id, giftModLessonId);
+    assert.equal(beatrizGiftMod.lessons[0].isGift, true);
+
+    // Beatriz's profile also lists her gifts directly
+    const beatrizProfileRes = await fetch(`${baseUrl}/api/member/profile`, {
+      headers: { Cookie: beatriz.cookie },
+    });
+    assert.equal(beatrizProfileRes.status, 200);
+    const beatrizProfile = (await beatrizProfileRes.json()) as {
+      gifts: Array<{ kind: string; id: string }>;
+    };
+    assert.ok(beatrizProfile.gifts.some((g) => g.kind === 'module' && g.id === giftModId));
+    assert.ok(beatrizProfile.gifts.some((g) => g.kind === 'lesson' && g.id === hiddenLessonId));
+
+    // Mariana cannot see Beatriz's gift module
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${giftModLessonId}`, { headers: { Cookie: mariana.cookie } })).status,
+      403,
+    );
+
+    // 5. Revoking overrides immediately removes access
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/admin/clients/${beatrizId}/overrides/${lessonOverrideId}`, {
+          method: 'DELETE',
+          headers: { Cookie: admin.cookie },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/admin/clients/${beatrizId}/overrides/${giftModOverrideId}`, {
+          method: 'DELETE',
+          headers: { Cookie: admin.cookie },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${hiddenLessonId}`, { headers: { Cookie: beatriz.cookie } })).status,
+      403,
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/member/lessons/${giftModLessonId}`, { headers: { Cookie: beatriz.cookie } })).status,
+      403,
+    );
+
+    // Keep marianaId referenced cleanly
+    assert.ok(marianaId);
+  } finally {
     server.close();
     await db.close();
   }

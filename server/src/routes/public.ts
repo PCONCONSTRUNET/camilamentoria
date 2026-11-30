@@ -6,6 +6,7 @@ import { validateAndCalculateCoupon } from '../services/payments/CouponService.j
 import { normalizeCardFeeConfig } from '../services/payments/CardFeeService.js';
 import { createRateLimiter } from '../middleware/auth.js';
 import { env } from '../config/env.js';
+import { parseTestimonialPhotos } from '../utils/uploads.js';
 
 export function createPublicRouter(getDb: () => DbClient): Router {
   const router = Router();
@@ -121,12 +122,22 @@ export function createPublicRouter(getDb: () => DbClient): Router {
     try {
       const db = getDb();
       const rows = await db.all<Record<string, unknown>>(
-        `SELECT id, author_name, author_role, quote, rating, sort_order
+        `SELECT id, author_name, author_role, quote, rating, photos_json, sort_order
          FROM testimonials
          WHERE featured = 1 AND status = 'approved'
          ORDER BY sort_order ASC, created_at DESC`,
       );
-      res.json({ testimonials: rows });
+      res.json({
+        testimonials: rows.map((r) => ({
+          id: r.id,
+          author_name: r.author_name,
+          author_role: r.author_role,
+          quote: r.quote,
+          rating: r.rating,
+          sort_order: r.sort_order,
+          photos: parseTestimonialPhotos(r.photos_json),
+        })),
+      });
     } catch (err) {
       next(err);
     }

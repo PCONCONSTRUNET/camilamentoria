@@ -10,7 +10,16 @@ import { normalizeCouponCode } from '../../services/payments/CouponService.js';
 import { createPresignedUpload, type UploadScope } from '../../services/storage/R2StorageService.js';
 
 const presignSchema = z.object({
-  scope: z.enum(['cover', 'logo', 'mentor-photo', 'mentor-cert', 'intro-video', 'lesson-media', 'generated-pdf']),
+  scope: z.enum([
+    'cover',
+    'logo',
+    'mentor-photo',
+    'testimonial-photo',
+    'mentor-cert',
+    'intro-video',
+    'lesson-media',
+    'generated-pdf',
+  ]),
   filename: z.string().min(1).max(240),
   contentType: z.string().min(1).max(160),
   fileSize: z.number().int().positive().optional(),
@@ -427,14 +436,18 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
     try {
       const db = getDb();
       const modules = await db.all<Record<string, unknown>>(
-        `SELECT m.*, c.name AS category_name
+        `SELECT m.*, c.name AS category_name, eu.full_name AS exclusive_client_name
          FROM modules m
          LEFT JOIN categories c ON c.id = m.category_id
+         LEFT JOIN users eu ON eu.id = m.exclusive_user_id
          ORDER BY m.sort_order ASC, m.created_at ASC`,
       );
 
       const lessons = await db.all<Record<string, unknown>>(
-        'SELECT * FROM lessons ORDER BY sort_order ASC, created_at ASC',
+        `SELECT l.*, eu.full_name AS exclusive_client_name
+         FROM lessons l
+         LEFT JOIN users eu ON eu.id = l.exclusive_user_id
+         ORDER BY l.sort_order ASC, l.created_at ASC`,
       );
 
       const prodLinks = await db.all<{ product_id: string; module_id: string }>(
@@ -906,11 +919,22 @@ async function notifyModuleMembers(
   lessonTitle: string,
   lessonId: string,
 ): Promise<void> {
-  const mod = await db.get<{ status: string }>(
-    'SELECT status FROM modules WHERE id = ?',
+  const mod = await db.get<{ status: string; exclusive_user_id: string | null }>(
+    'SELECT status, exclusive_user_id FROM modules WHERE id = ?',
     moduleId,
   );
   if (!mod || mod.status !== 'published') return;
+
+  if (mod.exclusive_user_id) {
+    await notifyUsers(db, [mod.exclusive_user_id], {
+      type: 'content_published',
+      title: 'Novo conteúdo exclusivo disponível',
+      body: `"${lessonTitle}" foi adicionado para você na área de membros.`,
+      linkUrl: `/app/conteudos/aula/${lessonId}`,
+      metadata: { lessonId, moduleId },
+    });
+    return;
+  }
 
   const members = await db.all<{ user_id: string }>(
     `SELECT DISTINCT e.user_id

@@ -21,6 +21,8 @@ interface LessonRow {
   external_url: string;
   duration_seconds: number;
   status: 'draft' | 'published';
+  exclusive_user_id?: string | null;
+  exclusive_client_name?: string | null;
 }
 
 interface ModuleRow {
@@ -31,6 +33,8 @@ interface ModuleRow {
   description: string;
   cover_image_url: string | null;
   status: 'draft' | 'published';
+  exclusive_user_id?: string | null;
+  exclusive_client_name?: string | null;
   productIds: string[];
   lessons: LessonRow[];
 }
@@ -277,6 +281,16 @@ export function AdminContentsPage() {
                   <Badge tone={mod.status === 'published' ? 'success' : 'warning'}>
                     {mod.status === 'published' ? 'Publicado' : 'Rascunho'}
                   </Badge>
+                  {mod.exclusive_user_id && (
+                    <Badge tone="plum">
+                      Exclusivo: {mod.exclusive_client_name || 'Cliente'}
+                    </Badge>
+                  )}
+                  {!mod.exclusive_user_id &&
+                    mod.status === 'published' &&
+                    mod.productIds.length === 0 && (
+                      <Badge tone="neutral">Oculto no catálogo (sem produto)</Badge>
+                    )}
                   {mod.category_name && <Badge tone="gold">{mod.category_name}</Badge>}
                 </div>
                 <h2 className="mt-2 font-display text-2xl font-semibold text-[#3E0049]">
@@ -315,6 +329,9 @@ export function AdminContentsPage() {
                       <p className="text-xs text-[#665B69]">
                         Tipo: {l.content_type} •{' '}
                         {l.status === 'published' ? 'Publicado' : 'Rascunho'}
+                        {l.exclusive_user_id
+                          ? ` • Exclusivo: ${l.exclusive_client_name || 'Cliente'}`
+                          : ''}
                         {l.storage_filename?.startsWith('r2:')
                           ? ' • Cloudflare R2'
                           : l.media_url
@@ -388,6 +405,9 @@ export function AdminContentsPage() {
           </div>
           <div className="space-y-1.5">
             <p className="text-sm font-medium">Produtos com acesso</p>
+            <p className="text-[11px] text-[#665B69]">
+              Deixe todos desmarcados para manter o módulo oculto no catálogo (liberado apenas por brinde ou regra individual na ficha da cliente).
+            </p>
             <div className="space-y-1.5 rounded-xl border border-[#E8E1D9] p-3">
               {products.map((p) => (
                 <label key={p.id} className="flex items-center gap-2 text-xs">

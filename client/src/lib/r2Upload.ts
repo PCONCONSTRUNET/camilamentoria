@@ -5,6 +5,7 @@ export type ClientUploadScope =
   | 'logo'
   | 'mentor-photo'
   | 'avatar'
+  | 'testimonial-photo'
   | 'mentor-cert'
   | 'intro-video'
   | 'lesson-media'

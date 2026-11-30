@@ -12,7 +12,9 @@ import {
   CreditCard,
   Download,
   Eye,
+  Gift,
   LogOut,
+  MessageSquareQuote,
   Package,
   RefreshCw,
   RotateCcw,
@@ -56,7 +58,21 @@ import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 
-type ProfileSection = 'hub' | 'purchases' | 'certificates' | 'personal' | 'security';
+type ProfileSection = 'hub' | 'gifts' | 'purchases' | 'certificates' | 'personal' | 'security';
+
+interface MemberGiftItem {
+  kind: 'module' | 'lesson';
+  id: string;
+  moduleId: string;
+  lessonId: string | null;
+  title: string;
+  moduleTitle: string;
+  description: string;
+  contentType?: string;
+  coverImageUrl: string | null;
+  totalLessons?: number;
+  linkUrl: string;
+}
 
 interface RefundRequestInfo {
   id: string;
@@ -129,6 +145,7 @@ interface ProfileData {
     status: string;
   };
   enrollments: EnrollmentRow[];
+  gifts?: MemberGiftItem[];
   payments: PaymentWithRefund[];
   sessionsProgress?: {
     granted?: number;
@@ -411,6 +428,8 @@ export function MemberProfilePage() {
   );
   const expiryDays = primarySubscription ? daysUntilExpiry(primarySubscription.expires_at) : null;
   const certCount = profile.certificates?.length ?? 0;
+  const gifts = profile.gifts ?? [];
+  const submittedFeedback = profile.testimonialPrompt?.submitted ?? null;
 
   function renderSubHeader(title: string, subtitle: string) {
     return (
@@ -582,8 +601,104 @@ export function MemberProfilePage() {
             )}
           </Card>
 
+          {/* Feedback & Rating Highlight Card */}
+          <Card className="border-[#DFC6E7] bg-gradient-to-br from-white to-[#FAF6FB] p-4 shadow-xs sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FBF4E3] text-[#A86F05]">
+                  <MessageSquareQuote className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-[#3E0049]">Seu Feedback & Avaliação</h2>
+                  <p className="text-xs text-[#665B69]">
+                    Nota em estrelas (até 5 ★), seu nome e até 2 fotos opcionais
+                  </p>
+                </div>
+              </div>
+              {submittedFeedback && (
+                <Badge
+                  tone={
+                    submittedFeedback.status === 'approved'
+                      ? 'success'
+                      : submittedFeedback.status === 'rejected'
+                        ? 'danger'
+                        : 'warning'
+                  }
+                >
+                  {submittedFeedback.status === 'approved'
+                    ? 'Publicado'
+                    : submittedFeedback.status === 'rejected'
+                      ? 'Recusado'
+                      : 'Aguardando aprovação'}
+                </Badge>
+              )}
+            </div>
+
+            {submittedFeedback ? (
+              <div className="mt-3 space-y-2 rounded-2xl border border-[#E5DCE7] bg-white p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#3E0049]">
+                    {submittedFeedback.author_name || profile.user.fullName}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 text-xs font-bold text-[#A86F05]">
+                    {Array.from({ length: submittedFeedback.rating }).map((_, idx) => (
+                      <Star key={idx} className="h-3.5 w-3.5 fill-[#C98C0E] text-[#C98C0E]" />
+                    ))}
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#433946]">“{submittedFeedback.quote}”</p>
+                {submittedFeedback.photos && submittedFeedback.photos.length > 0 && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {submittedFeedback.photos.map((photoUrl, idx) => (
+                      <img
+                        key={`${photoUrl}-${idx}`}
+                        src={photoUrl}
+                        alt={`Foto enviada ${idx + 1}`}
+                        className="h-24 w-full rounded-xl border border-[#EFEAE4] object-cover"
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-[#594E5C]">
+                  Conte como está sendo a sua jornada com a Camila.
+                </p>
+                <Button size="sm" variant="primary" onClick={() => setEvalModalOpen(true)}>
+                  <Star className="h-4 w-4 fill-[#F6D37E] text-[#F6D37E]" />
+                  Enviar feedback
+                </Button>
+              </div>
+            )}
+          </Card>
+
           {/* Clean Navigation Menu Buttons */}
           <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setSection('gifts')}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#F0DCAD] bg-[#FFFDF8] p-4 text-left shadow-xs transition hover:border-[#C98C0E] hover:shadow-[0_6px_18px_rgba(168,111,5,0.1)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#FBF4E3] text-[#A86F05]">
+                  <Gift className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1F1722]">Meus Brindes Exclusivos</p>
+                  <p className="truncate text-xs text-[#665B69]">
+                    {gifts.length > 0
+                      ? gifts.map((g) => g.title).join(', ')
+                      : 'Vídeos e módulos bônus liberados para você'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {gifts.length > 0 && <Badge tone="gold">{gifts.length}</Badge>}
+                <ChevronRight className="h-4 w-4 text-[#746978]" />
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={() => setSection('purchases')}
@@ -673,6 +788,67 @@ export function MemberProfilePage() {
             Sair da conta
           </Button>
         </>
+      )}
+
+      {/* SUB-TAB 0: Meus Brindes Exclusivos */}
+      {section === 'gifts' && (
+        <div className="space-y-5">
+          {renderSubHeader(
+            'Meus Brindes Exclusivos',
+            'Vídeos, aulas e módulos extras liberados especialmente para você.',
+          )}
+
+          {gifts.length === 0 ? (
+            <Card className="py-8 text-center space-y-2">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FBF4E3] text-[#A86F05]">
+                <Gift className="h-6 w-6" />
+              </div>
+              <p className="text-sm font-semibold text-[#3E0049]">Nenhum brinde exclusivo no momento</p>
+              <p className="mx-auto max-w-sm text-xs text-[#665B69]">
+                Quando a Camila liberar vídeos ou módulos extras de presente para sua conta, todos aparecerão listados aqui.
+              </p>
+            </Card>
+          ) : (
+            <div className="space-y-3">
+              {gifts.map((gift) => (
+                <Card
+                  key={`${gift.kind}-${gift.id}`}
+                  className="border-[#E8CE8E] bg-gradient-to-br from-[#FFFDF8] to-[#FCF6E8] p-4 sm:p-5"
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="gold">
+                          <Gift className="h-3 w-3" />
+                          Brinde
+                        </Badge>
+                        <Badge tone="plum">
+                          {gift.kind === 'module'
+                            ? `Módulo completo • ${gift.totalLessons ?? 0} aula(s)`
+                            : `Conteúdo avulso • ${gift.moduleTitle}`}
+                        </Badge>
+                      </div>
+                      <h3 className="font-display text-xl font-semibold text-[#3E0049]">
+                        {gift.title}
+                      </h3>
+                      {gift.description && (
+                        <p className="line-clamp-2 text-xs leading-relaxed text-[#564D58]">
+                          {gift.description}
+                        </p>
+                      )}
+                    </div>
+                    <Link to={gift.linkUrl} className="shrink-0">
+                      <Button size="sm" variant="primary" fullWidth>
+                        Acessar brinde
+                        <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    </Link>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {/* SUB-TAB 1: Compras & Transações */}
@@ -1321,6 +1497,7 @@ export function MemberProfilePage() {
 
       <TestimonialPromptModal
         open={evalModalOpen}
+        defaultAuthorName={profile.user.fullName}
         onClose={() => setEvalModalOpen(false)}
         onSubmitted={loadProfile}
       />

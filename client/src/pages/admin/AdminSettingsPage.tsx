@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Calendar,
+  Camera,
   CheckCircle2,
   CreditCard,
   Database,
@@ -20,6 +21,7 @@ import {
   Upload,
   UserCheck,
   Video,
+  X,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -107,6 +109,8 @@ export function AdminSettingsPage() {
   const [tAuthorRole, setTAuthorRole] = useState('');
   const [tQuote, setTQuote] = useState('');
   const [tRating, setTRating] = useState(5);
+  const [tPhotos, setTPhotos] = useState<string[]>([]);
+  const [uploadingTestiPhoto, setUploadingTestiPhoto] = useState(false);
   const [tFeatured, setTFeatured] = useState(true);
   const [tSortOrder, setTSortOrder] = useState(0);
   const [savingTesti, setSavingTesti] = useState(false);
@@ -316,6 +320,7 @@ export function AdminSettingsPage() {
     setTAuthorRole('');
     setTQuote('');
     setTRating(5);
+    setTPhotos([]);
     setTFeatured(true);
     setTSortOrder(testimonials.length);
     setOpenTestiModal(true);
@@ -327,9 +332,34 @@ export function AdminSettingsPage() {
     setTAuthorRole(t.author_role);
     setTQuote(t.quote);
     setTRating(t.rating);
+    setTPhotos(t.photos ?? []);
     setTFeatured(t.featured !== false);
     setTSortOrder(t.sort_order ?? 0);
     setOpenTestiModal(true);
+  }
+
+  async function handleAdminTestiPhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || tPhotos.length >= 2) return;
+    setUploadingTestiPhoto(true);
+    try {
+      const res = await uploadFileSmart({
+        file,
+        scope: 'testimonial-photo',
+        presignEndpoint: '/api/admin/uploads/presign',
+        fallbackEndpoint: '/api/admin/upload-cover',
+        fallbackFieldName: 'file',
+      });
+      if (res.url) {
+        setTPhotos((prev) => [...prev, res.url!].slice(0, 2));
+        showToast('Foto adicionada ao depoimento.', 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao enviar foto.', 'error');
+    } finally {
+      setUploadingTestiPhoto(false);
+    }
   }
 
   async function handleSaveTestimonial(e: React.FormEvent) {
@@ -341,6 +371,7 @@ export function AdminSettingsPage() {
         authorRole: tAuthorRole,
         quote: tQuote,
         rating: Number(tRating),
+        photos: tPhotos,
         featured: tFeatured,
         sortOrder: Number(tSortOrder) || 0,
       };
@@ -389,6 +420,7 @@ export function AdminSettingsPage() {
           authorRole: t.author_role,
           quote: t.quote,
           rating: t.rating,
+          photos: t.photos ?? [],
           status: nextStatus,
           featured: nextStatus === 'approved',
           sortOrder: t.sort_order ?? 0,
@@ -677,6 +709,18 @@ export function AdminSettingsPage() {
                           </div>
                         </div>
                         <p className="text-xs leading-relaxed text-[#433946]">“{t.quote}”</p>
+                        {t.photos && t.photos.length > 0 && (
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            {t.photos.map((photoUrl, idx) => (
+                              <img
+                                key={`${photoUrl}-${idx}`}
+                                src={photoUrl}
+                                alt={`Foto de ${t.author_name}`}
+                                className="h-24 w-full rounded-xl border border-[#DFD2E3] object-cover"
+                              />
+                            ))}
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           {t.status === 'pending' && (
                             <>
@@ -1072,6 +1116,42 @@ export function AdminSettingsPage() {
               value={tSortOrder}
               onChange={(e) => setTSortOrder(Number(e.target.value))}
             />
+          </div>
+          <div className="space-y-2 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#3E0049]">
+                Fotos opcionais ({tPhotos.length}/2)
+              </p>
+              {tPhotos.length < 2 && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#DFD2E3] bg-white px-2.5 py-1 text-xs font-semibold text-[#3E0049]">
+                  <Camera className="h-3.5 w-3.5" />
+                  {uploadingTestiPhoto ? 'Enviando...' : 'Adicionar foto'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingTestiPhoto}
+                    onChange={(e) => void handleAdminTestiPhotoUpload(e)}
+                  />
+                </label>
+              )}
+            </div>
+            {tPhotos.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {tPhotos.map((url, idx) => (
+                  <div key={`${url}-${idx}`} className="relative overflow-hidden rounded-xl border border-[#DFD2E3]">
+                    <img src={url} alt={`Foto ${idx + 1}`} className="h-24 w-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setTPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#3E0049]">
             <input

@@ -11,6 +11,7 @@ import {
   Download,
   FileEdit,
   FileText,
+  Gift,
   Layers,
   Megaphone,
   MessageCircle,
@@ -29,6 +30,11 @@ import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { GoogleMeetIcon, WhatsAppIcon } from '../../components/ui/BrandChannelIcon';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
+import {
+  ClientGiftModal,
+  type CatalogModuleOption,
+  type GiftModalMode,
+} from '../../components/admin/ClientGiftModal';
 import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -73,8 +79,12 @@ interface ClientDetailData {
   overrides: Array<{
     id: string;
     access_mode: 'grant' | 'restrict';
+    is_gift?: boolean;
+    module_id?: string | null;
+    lesson_id?: string | null;
     module_title: string | null;
     lesson_title: string | null;
+    lesson_module_title?: string | null;
     reason: string;
   }>;
   exerciseResponses?: Array<{
@@ -137,7 +147,8 @@ export function AdminClientDetailPage() {
 
   const [data, setData] = useState<ClientDetailData | null>(null);
   const [products, setProducts] = useState<Array<{ id: string; name: string }>>([]);
-  const [modules, setModules] = useState<Array<{ id: string; title: string }>>([]);
+  const [modules, setModules] = useState<CatalogModuleOption[]>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
 
@@ -153,10 +164,8 @@ export function AdminClientDetailPage() {
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [selectedProductId, setSelectedProductId] = useState('');
 
-  const [overrideOpen, setOverrideOpen] = useState(false);
-  const [overrideModuleId, setOverrideModuleId] = useState('');
-  const [overrideMode, setOverrideMode] = useState<'grant' | 'restrict'>('grant');
-  const [overrideReason, setOverrideReason] = useState('');
+  const [giftModalOpen, setGiftModalOpen] = useState(false);
+  const [giftModalMode, setGiftModalMode] = useState<GiftModalMode>('new');
 
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [mTitle, setMTitle] = useState('Mentoria Individual Integrativa');
@@ -172,10 +181,11 @@ export function AdminClientDetailPage() {
     if (!id) return;
     if (!data) setLoading(true);
     try {
-      const [detail, prods, cont] = await Promise.all([
+      const [detail, prods, cont, cats] = await Promise.all([
         apiFetch<ClientDetailData>(`/api/admin/clients/${id}`),
         apiFetch<{ products: Array<{ id: string; name: string }> }>('/api/admin/products'),
-        apiFetch<{ modules: Array<{ id: string; title: string }> }>('/api/admin/contents'),
+        apiFetch<{ modules: CatalogModuleOption[] }>('/api/admin/contents'),
+        apiFetch<{ categories: Array<{ id: string; name: string }> }>('/api/admin/categories'),
       ]);
       setData(detail);
       setFullName(detail.client.full_name);
@@ -184,8 +194,8 @@ export function AdminClientDetailPage() {
       setAdminNotes(detail.client.admin_notes ?? '');
       setProducts(prods.products);
       setModules(cont.modules);
+      setCategories(cats.categories);
       if (prods.products[0]) setSelectedProductId(prods.products[0].id);
-      if (cont.modules[0]) setOverrideModuleId(cont.modules[0].id);
     } finally {
       setLoading(false);
     }
@@ -236,21 +246,9 @@ export function AdminClientDetailPage() {
     await loadAll();
   }
 
-  async function handleAddOverride(e: React.FormEvent) {
-    e.preventDefault();
-    if (!id || !overrideModuleId) return;
-    await apiFetch(`/api/admin/clients/${id}/overrides`, {
-      method: 'POST',
-      body: JSON.stringify({
-        moduleId: overrideModuleId,
-        accessMode: overrideMode,
-        reason: overrideReason,
-      }),
-    });
-    setOverrideOpen(false);
-    setOverrideReason('');
-    showToast('Regra de conteúdo aplicada.', 'success');
-    await loadAll();
+  function openGiftModal(mode: GiftModalMode) {
+    setGiftModalMode(mode);
+    setGiftModalOpen(true);
   }
 
   async function handleScheduleMentorship(e: React.FormEvent) {
@@ -496,6 +494,15 @@ export function AdminClientDetailPage() {
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             +1 Sessão realizada
+          </Button>
+          <Button
+            size="sm"
+            variant="gold"
+            onClick={() => openGiftModal('new')}
+            className="whitespace-nowrap text-xs"
+          >
+            <Gift className="h-3.5 w-3.5" />
+            Adicionar brinde
           </Button>
           {waPhone && (
             <a
@@ -846,40 +853,81 @@ export function AdminClientDetailPage() {
             )}
           </Card>
 
-          <Card padding="sm" className="space-y-2.5 sm:p-5">
-            <div className="flex items-center justify-between gap-2">
+          <Card padding="sm" className="space-y-3 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-[#3E0049]" />
-                <h2 className="text-base font-bold text-[#3E0049]">Regras de Conteúdo</h2>
+                <Gift className="h-4 w-4 text-[#C98C0E]" />
+                <h2 className="text-base font-bold text-[#3E0049]">Brindes & Regras de Conteúdo</h2>
               </div>
-              <Button size="sm" variant="outline" onClick={() => setOverrideOpen(true)} className="whitespace-nowrap text-xs">
-                <Plus className="h-3.5 w-3.5" />
-                Nova regra
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openGiftModal('existing')}
+                  className="whitespace-nowrap text-xs"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Liberar existente
+                </Button>
+                <Button
+                  size="sm"
+                  variant="gold"
+                  onClick={() => openGiftModal('new')}
+                  className="whitespace-nowrap text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Novo brinde
+                </Button>
+              </div>
             </div>
+            {data.client.status !== 'active' && data.overrides.length > 0 && (
+              <p className="rounded-xl border border-[#F0DCAD] bg-[#FBF4E3] px-3 py-2 text-[11px] font-medium text-[#7A5106]">
+                A conta desta cliente está como <strong>{statusInfo.label}</strong>. Ative o cadastro para ela acessar os brindes no aplicativo.
+              </p>
+            )}
             {data.overrides.length === 0 ? (
-              <p className="text-xs text-[#665B69]">Segue exatamente as regras dos produtos adquiridos.</p>
+              <p className="text-xs text-[#665B69]">
+                Segue exatamente as regras dos produtos adquiridos. Use "Novo brinde" para subir um vídeo/módulo exclusivo ou "Liberar existente" para destravar módulos ou aulas ocultas.
+              </p>
             ) : (
               <div className="space-y-2">
                 {data.overrides.map((ov) => (
                   <div key={ov.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] px-3 py-2.5">
                     <div className="min-w-0">
-                      <Badge tone={ov.access_mode === 'grant' ? 'success' : 'danger'}>
-                        {ov.access_mode === 'grant' ? 'Liberado manualmente' : 'Restringido'}
-                      </Badge>
-                      <p className="mt-1 truncate text-xs font-medium sm:text-sm">
-                        {ov.module_title || ov.lesson_title}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {ov.access_mode === 'restrict' ? (
+                          <Badge tone="danger">Restringido</Badge>
+                        ) : ov.is_gift ? (
+                          <Badge tone="gold">
+                            <Gift className="h-3 w-3" />
+                            Brinde
+                          </Badge>
+                        ) : (
+                          <Badge tone="success">Liberado manualmente</Badge>
+                        )}
+                        <span className="text-[11px] font-medium text-[#665B69]">
+                          {ov.lesson_title ? 'Conteúdo avulso' : 'Módulo inteiro'}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-xs font-semibold text-[#1F1722] sm:text-sm">
+                        {ov.lesson_title
+                          ? `${ov.lesson_module_title ? `${ov.lesson_module_title} → ` : ''}${ov.lesson_title}`
+                          : ov.module_title}
                       </p>
+                      {ov.reason && (
+                        <p className="mt-0.5 truncate text-[11px] text-[#665B69]">{ov.reason}</p>
+                      )}
                     </div>
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={async () => {
                         await apiFetch(`/api/admin/clients/${id}/overrides/${ov.id}`, { method: 'DELETE' });
+                        showToast('Regra / brinde removido da cliente.', 'info');
                         await loadAll();
                       }}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4 text-[#9E2A3B]" />
                     </Button>
                   </div>
                 ))}
@@ -1178,22 +1226,17 @@ export function AdminClientDetailPage() {
         </form>
       </BottomSheet>
 
-      {/* Override Sheet */}
-      <BottomSheet open={overrideOpen} onClose={() => setOverrideOpen(false)} title="Regra Individual de Conteúdo">
-        <form onSubmit={handleAddOverride} className="space-y-4">
-          <Select label="Módulo" value={overrideModuleId} onChange={(e) => setOverrideModuleId(e.target.value)}>
-            {modules.map((m) => (
-              <option key={m.id} value={m.id}>{m.title}</option>
-            ))}
-          </Select>
-          <Select label="Ação" value={overrideMode} onChange={(e) => setOverrideMode(e.target.value as 'grant' | 'restrict')}>
-            <option value="grant">Liberar módulo para esta cliente</option>
-            <option value="restrict">Restringir módulo para esta cliente</option>
-          </Select>
-          <Input label="Motivo (opcional)" value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} />
-          <Button type="submit" fullWidth>Aplicar regra</Button>
-        </form>
-      </BottomSheet>
+      {/* Gift & Individual Content Access Sheet */}
+      <ClientGiftModal
+        open={giftModalOpen}
+        initialMode={giftModalMode}
+        clientId={id ?? ''}
+        clientName={data.client.full_name}
+        modules={modules}
+        categories={categories}
+        onClose={() => setGiftModalOpen(false)}
+        onSuccess={loadAll}
+      />
 
       {/* Schedule Individual Mentorship directly from Client Profile */}
       <BottomSheet

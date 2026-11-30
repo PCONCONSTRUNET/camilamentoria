@@ -9,6 +9,7 @@ import { getAuthorizedGroupMentorshipMemberIds } from '../access/AccessService.j
 export type NotificationType =
   | 'payment_approved'
   | 'access_granted'
+  | 'gift_granted'
   | 'content_published'
   | 'mentorship_scheduled'
   | 'mentorship_rescheduled'

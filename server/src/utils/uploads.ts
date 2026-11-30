@@ -101,3 +101,19 @@ export const uploadExerciseAttachment = multer({
     else cb(new Error(`Tipo de arquivo não suportado: ${file.mimetype}`));
   },
 });
+
+export function parseTestimonialPhotos(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 2);
+  }
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .slice(0, 2);
+  } catch {
+    return [];
+  }
+}

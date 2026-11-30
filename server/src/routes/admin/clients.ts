@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import type { DbClient } from '../../db/connection.js';
+import { withTransaction, type DbClient } from '../../db/connection.js';
 import { hashPassword, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { revokeUserSessions } from '../../middleware/auth.js';
@@ -41,7 +41,38 @@ const overrideSchema = z.object({
   moduleId: z.string().optional(),
   lessonId: z.string().optional(),
   accessMode: z.enum(['grant', 'restrict']),
+  isGift: z.boolean().optional().default(false),
+  notifyClient: z.boolean().optional().default(true),
   reason: z.string().optional().default(''),
+});
+
+const createClientGiftSchema = z.object({
+  kind: z.enum(['lesson', 'module']),
+  reason: z.string().max(300).optional().default(''),
+  notifyClient: z.boolean().optional().default(true),
+  targetModuleId: z.string().nullable().optional(),
+  module: z
+    .object({
+      title: z.string().min(2, 'Informe o título do módulo.'),
+      description: z.string().optional().default(''),
+      categoryId: z.string().nullable().optional(),
+      coverImageUrl: z.string().nullable().optional(),
+    })
+    .optional(),
+  lesson: z
+    .object({
+      title: z.string().min(2, 'Informe o título do conteúdo.'),
+      summary: z.string().optional().default(''),
+      contentType: z.enum(['video', 'text', 'pdf', 'audio', 'material', 'link', 'exercise']),
+      bodyText: z.string().optional().default(''),
+      mediaUrl: z.string().optional().default(''),
+      storageFilename: z.string().nullable().optional(),
+      mimeType: z.string().nullable().optional(),
+      fileSizeBytes: z.number().int().nullable().optional(),
+      externalUrl: z.string().optional().default(''),
+      durationSeconds: z.number().int().min(0).default(0),
+    })
+    .optional(),
 });
 
 export function createAdminClientsRouter(getDb: () => DbClient): Router {
@@ -258,15 +289,26 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
         req.params.id,
       );
 
-      const overrides = await db.all(
-        `SELECT o.*, m.title AS module_title, l.title AS lesson_title
+      const rawOverrides = await db.all<Record<string, unknown>>(
+        `SELECT o.*,
+                m.title AS module_title,
+                m.status AS module_status,
+                l.title AS lesson_title,
+                l.content_type AS lesson_content_type,
+                l.status AS lesson_status,
+                lm.title AS lesson_module_title
          FROM user_content_overrides o
          LEFT JOIN modules m ON m.id = o.module_id
          LEFT JOIN lessons l ON l.id = o.lesson_id
+         LEFT JOIN modules lm ON lm.id = l.module_id
          WHERE o.user_id = ?
          ORDER BY o.created_at DESC`,
         req.params.id,
       );
+      const overrides = rawOverrides.map((ov) => ({
+        ...ov,
+        is_gift: ov.is_gift === 1,
+      }));
 
       const exerciseProgress = await db.all<{
         lesson_id: string;
@@ -631,30 +673,316 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       }
 
       const db = getDb();
-      const id = newId();
-      await db.run(
-        `INSERT INTO user_content_overrides (id, user_id, module_id, lesson_id, access_mode, reason, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        id,
+      const client = await db.get<{ id: string; full_name: string }>(
+        "SELECT id, full_name FROM users WHERE id = ? AND role = 'member' LIMIT 1",
         req.params.id,
-        parsed.data.moduleId ?? null,
-        parsed.data.lessonId ?? null,
-        parsed.data.accessMode,
-        parsed.data.reason,
-        nowIso(),
       );
+      if (!client) {
+        res.status(404).json({ error: 'Cliente não encontrada.' });
+        return;
+      }
 
-      await recordAuditLog(db, {
-        actorId: req.user!.id,
-        actorRole: 'admin',
-        action: `content_override.${parsed.data.accessMode}`,
-        entityType: 'user',
-        entityId: req.params.id,
-        summary: `Regra individual (${parsed.data.accessMode}) aplicada ao cliente`,
-        ipAddress: req.ip,
+      const isLessonTarget = Boolean(parsed.data.lessonId);
+      const targetModuleId = isLessonTarget ? null : (parsed.data.moduleId ?? null);
+      const targetLessonId = isLessonTarget ? (parsed.data.lessonId ?? null) : null;
+      let targetLabel = '';
+
+      if (targetLessonId) {
+        const lesson = await db.get<{ id: string; title: string }>(
+          'SELECT id, title FROM lessons WHERE id = ?',
+          targetLessonId,
+        );
+        if (!lesson) {
+          res.status(404).json({ error: 'Aula/conteúdo não encontrado.' });
+          return;
+        }
+        targetLabel = lesson.title;
+      } else if (targetModuleId) {
+        const mod = await db.get<{ id: string; title: string }>(
+          'SELECT id, title FROM modules WHERE id = ?',
+          targetModuleId,
+        );
+        if (!mod) {
+          res.status(404).json({ error: 'Módulo não encontrado.' });
+          return;
+        }
+        targetLabel = mod.title;
+      }
+
+      const isGift = parsed.data.accessMode === 'grant' && parsed.data.isGift ? 1 : 0;
+      const id = newId();
+      const now = nowIso();
+
+      await withTransaction(db, async (tx) => {
+        if (targetLessonId) {
+          await tx.run(
+            'DELETE FROM user_content_overrides WHERE user_id = ? AND lesson_id = ?',
+            client.id,
+            targetLessonId,
+          );
+        } else if (targetModuleId) {
+          await tx.run(
+            'DELETE FROM user_content_overrides WHERE user_id = ? AND module_id = ? AND lesson_id IS NULL',
+            client.id,
+            targetModuleId,
+          );
+        }
+
+        await tx.run(
+          `INSERT INTO user_content_overrides (id, user_id, module_id, lesson_id, access_mode, is_gift, reason, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          client.id,
+          targetModuleId,
+          targetLessonId,
+          parsed.data.accessMode,
+          isGift,
+          parsed.data.reason.trim(),
+          now,
+        );
+
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: isGift ? 'content_override.gift' : `content_override.${parsed.data.accessMode}`,
+          entityType: 'user',
+          entityId: client.id,
+          summary: isGift
+            ? `Brinde liberado para ${client.full_name}: ${targetLabel}`
+            : `Regra individual (${parsed.data.accessMode}) aplicada a ${client.full_name}: ${targetLabel}`,
+          ipAddress: req.ip,
+        });
       });
 
+      if (isGift === 1 && parsed.data.notifyClient) {
+        await createNotification(db, {
+          userId: client.id,
+          type: 'gift_granted',
+          title: 'Você recebeu um conteúdo de brinde!',
+          body: parsed.data.reason.trim()
+            ? `"${targetLabel}" foi liberado para você: ${parsed.data.reason.trim()}`
+            : `"${targetLabel}" já está disponível como brinde na sua área de membros.`,
+          linkUrl: targetLessonId ? `/app/conteudos/aula/${targetLessonId}` : '/app/conteudos',
+          metadata: { moduleId: targetModuleId, lessonId: targetLessonId },
+        });
+      }
+
       res.status(201).json({ id });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/clients/:id/gifts', async (req, res, next) => {
+    try {
+      const parsed = createClientGiftSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados do brinde inválidos.' });
+        return;
+      }
+
+      const d = parsed.data;
+      if (d.kind === 'module' && !d.module) {
+        res.status(400).json({ error: 'Informe os dados do novo módulo de brinde.' });
+        return;
+      }
+      if (d.kind === 'lesson' && !d.lesson) {
+        res.status(400).json({ error: 'Informe os dados do novo vídeo ou conteúdo de brinde.' });
+        return;
+      }
+
+      const db = getDb();
+      const client = await db.get<{ id: string; full_name: string }>(
+        "SELECT id, full_name FROM users WHERE id = ? AND role = 'member' LIMIT 1",
+        req.params.id,
+      );
+      if (!client) {
+        res.status(404).json({ error: 'Cliente não encontrada.' });
+        return;
+      }
+
+      if (d.kind === 'lesson' && d.targetModuleId) {
+        const targetMod = await db.get<{ id: string }>(
+          'SELECT id FROM modules WHERE id = ?',
+          d.targetModuleId,
+        );
+        if (!targetMod) {
+          res.status(404).json({ error: 'Módulo de destino não encontrado.' });
+          return;
+        }
+      }
+
+      const now = nowIso();
+      let createdModuleId: string | null = null;
+      let createdLessonId: string | null = null;
+      let overrideId = newId();
+      let giftTitle = '';
+
+      await withTransaction(db, async (tx) => {
+        if (d.kind === 'module' && d.module) {
+          const modId = newId();
+          createdModuleId = modId;
+          giftTitle = d.module.title.trim();
+
+          const maxRow = await tx.get<{ m: number }>('SELECT COALESCE(MAX(sort_order), 0) AS m FROM modules');
+          const maxOrder = Number(maxRow?.m ?? 0);
+
+          await tx.run(
+            `INSERT INTO modules (id, category_id, title, description, cover_image_url, status, exclusive_user_id, sort_order, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)`,
+            modId,
+            d.module.categoryId || null,
+            giftTitle,
+            d.module.description ?? '',
+            d.module.coverImageUrl || null,
+            client.id,
+            maxOrder + 1,
+            now,
+            now,
+          );
+
+          await tx.run(
+            `INSERT INTO user_content_overrides (id, user_id, module_id, lesson_id, access_mode, is_gift, reason, created_at)
+             VALUES (?, ?, ?, NULL, 'grant', 1, ?, ?)`,
+            overrideId,
+            client.id,
+            modId,
+            d.reason.trim(),
+            now,
+          );
+
+          if (d.lesson) {
+            const lessonId = newId();
+            createdLessonId = lessonId;
+            await tx.run(
+              `INSERT INTO lessons (
+                id, module_id, title, summary, content_type, body_text, media_url,
+                storage_filename, mime_type, file_size_bytes, external_url, cover_image_url,
+                duration_seconds, status, exclusive_user_id, sort_order, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'published', ?, 1, ?, ?)`,
+              lessonId,
+              modId,
+              d.lesson.title.trim(),
+              d.lesson.summary,
+              d.lesson.contentType,
+              d.lesson.bodyText,
+              d.lesson.mediaUrl,
+              d.lesson.storageFilename ?? null,
+              d.lesson.mimeType ?? null,
+              d.lesson.fileSizeBytes ?? null,
+              d.lesson.externalUrl,
+              d.lesson.durationSeconds,
+              client.id,
+              now,
+              now,
+            );
+          }
+        } else if (d.kind === 'lesson' && d.lesson) {
+          let moduleId = d.targetModuleId || null;
+          if (!moduleId) {
+            const existingGiftMod = await tx.get<{ id: string }>(
+              'SELECT id FROM modules WHERE exclusive_user_id = ? ORDER BY created_at ASC LIMIT 1',
+              client.id,
+            );
+            if (existingGiftMod) {
+              moduleId = existingGiftMod.id;
+            } else {
+              moduleId = newId();
+              createdModuleId = moduleId;
+              const maxModRow = await tx.get<{ m: number }>(
+                'SELECT COALESCE(MAX(sort_order), 0) AS m FROM modules',
+              );
+              await tx.run(
+                `INSERT INTO modules (id, category_id, title, description, cover_image_url, status, exclusive_user_id, sort_order, created_at, updated_at)
+                 VALUES (?, NULL, ?, ?, NULL, 'published', ?, ?, ?, ?)`,
+                moduleId,
+                'Brindes Exclusivos',
+                'Conteúdos especiais liberados exclusivamente para você.',
+                client.id,
+                Number(maxModRow?.m ?? 0) + 1,
+                now,
+                now,
+              );
+            }
+          }
+
+          const lessonId = newId();
+          createdLessonId = lessonId;
+          giftTitle = d.lesson.title.trim();
+
+          const maxLessonRow = await tx.get<{ m: number }>(
+            'SELECT COALESCE(MAX(sort_order), 0) AS m FROM lessons WHERE module_id = ?',
+            moduleId,
+          );
+
+          await tx.run(
+            `INSERT INTO lessons (
+              id, module_id, title, summary, content_type, body_text, media_url,
+              storage_filename, mime_type, file_size_bytes, external_url, cover_image_url,
+              duration_seconds, status, exclusive_user_id, sort_order, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'published', ?, ?, ?, ?)`,
+            lessonId,
+            moduleId,
+            giftTitle,
+            d.lesson.summary,
+            d.lesson.contentType,
+            d.lesson.bodyText,
+            d.lesson.mediaUrl,
+            d.lesson.storageFilename ?? null,
+            d.lesson.mimeType ?? null,
+            d.lesson.fileSizeBytes ?? null,
+            d.lesson.externalUrl,
+            d.lesson.durationSeconds,
+            client.id,
+            Number(maxLessonRow?.m ?? 0) + 1,
+            now,
+            now,
+          );
+
+          await tx.run(
+            `INSERT INTO user_content_overrides (id, user_id, module_id, lesson_id, access_mode, is_gift, reason, created_at)
+             VALUES (?, ?, NULL, ?, 'grant', 1, ?, ?)`,
+            overrideId,
+            client.id,
+            lessonId,
+            d.reason.trim(),
+            now,
+          );
+        }
+
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'gift.created',
+          entityType: 'user',
+          entityId: client.id,
+          summary: `Brinde exclusivo criado para ${client.full_name}: ${giftTitle}`,
+          ipAddress: req.ip,
+        });
+      });
+
+      if (d.notifyClient) {
+        await createNotification(db, {
+          userId: client.id,
+          type: 'gift_granted',
+          title: 'Você ganhou um conteúdo exclusivo de brinde!',
+          body: d.reason.trim()
+            ? `"${giftTitle}" já está disponível para você: ${d.reason.trim()}`
+            : `"${giftTitle}" foi adicionado como brinde na sua área de membros.`,
+          linkUrl: createdLessonId
+            ? `/app/conteudos/aula/${createdLessonId}`
+            : createdModuleId
+              ? `/app/conteudos?modulo=${createdModuleId}`
+              : '/app/conteudos',
+          metadata: { moduleId: createdModuleId, lessonId: createdLessonId },
+        });
+      }
+
+      res.status(201).json({
+        overrideId,
+        moduleId: createdModuleId,
+        lessonId: createdLessonId,
+      });
     } catch (err) {
       next(err);
     }

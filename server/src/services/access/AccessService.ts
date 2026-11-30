@@ -49,14 +49,21 @@ export async function getMemberActiveEnrollments(
   }));
 }
 
+export interface MemberContentAccess {
+  accessibleLessonIds: Set<string>;
+  giftModuleIds: Set<string>;
+  giftLessonIds: Set<string>;
+}
+
 /**
- * Compute all published lesson IDs accessible to a given member.
+ * Compute all lesson IDs accessible to a given member plus gift flags.
  * Combines active product enrollments + explicit module/lesson grants - explicit module/lesson restrictions.
+ * Supports hidden/draft items when explicitly granted and isolates per-client exclusive gifts.
  */
-export async function getAccessibleLessonIds(
+export async function getMemberContentAccess(
   db: DbExecutor,
   userId: string,
-): Promise<Set<string>> {
+): Promise<MemberContentAccess> {
   const enrollments = await getMemberActiveEnrollments(db, userId);
   const productIds = enrollments.map((e) => e.productId);
 
@@ -64,22 +71,39 @@ export async function getAccessibleLessonIds(
     module_id: string | null;
     lesson_id: string | null;
     access_mode: 'grant' | 'restrict';
-  }>('SELECT module_id, lesson_id, access_mode FROM user_content_overrides WHERE user_id = ?', userId);
+    is_gift: number;
+  }>(
+    'SELECT module_id, lesson_id, access_mode, is_gift FROM user_content_overrides WHERE user_id = ?',
+    userId,
+  );
 
   const grantedModules = new Set<string>();
   const restrictedModules = new Set<string>();
   const grantedLessons = new Set<string>();
   const restrictedLessons = new Set<string>();
+  const giftModuleIds = new Set<string>();
+  const giftLessonIds = new Set<string>();
 
   for (const ov of overrides) {
     if (ov.lesson_id) {
-      if (ov.access_mode === 'grant') grantedLessons.add(ov.lesson_id);
-      else restrictedLessons.add(ov.lesson_id);
+      if (ov.access_mode === 'grant') {
+        grantedLessons.add(ov.lesson_id);
+        if (ov.is_gift === 1) giftLessonIds.add(ov.lesson_id);
+      } else {
+        restrictedLessons.add(ov.lesson_id);
+      }
     } else if (ov.module_id) {
-      if (ov.access_mode === 'grant') grantedModules.add(ov.module_id);
-      else restrictedModules.add(ov.module_id);
+      if (ov.access_mode === 'grant') {
+        grantedModules.add(ov.module_id);
+        if (ov.is_gift === 1) giftModuleIds.add(ov.module_id);
+      } else {
+        restrictedModules.add(ov.module_id);
+      }
     }
   }
+
+  for (const id of restrictedModules) giftModuleIds.delete(id);
+  for (const id of restrictedLessons) giftLessonIds.delete(id);
 
   const productModules = new Set<string>();
   if (productIds.length > 0) {
@@ -91,27 +115,59 @@ export async function getAccessibleLessonIds(
     for (const r of rows) productModules.add(r.module_id);
   }
 
-  const lessons = await db.all<{ id: string; module_id: string }>(
-    `SELECT l.id, l.module_id
+  const lessons = await db.all<{
+    id: string;
+    module_id: string;
+    lesson_status: string;
+    module_status: string;
+    lesson_exclusive_user_id: string | null;
+    module_exclusive_user_id: string | null;
+  }>(
+    `SELECT l.id, l.module_id, l.status AS lesson_status, m.status AS module_status,
+            l.exclusive_user_id AS lesson_exclusive_user_id,
+            m.exclusive_user_id AS module_exclusive_user_id
      FROM lessons l
-     JOIN modules m ON m.id = l.module_id
-     WHERE l.status = 'published' AND m.status = 'published'`,
+     JOIN modules m ON m.id = l.module_id`,
   );
 
-  const accessible = new Set<string>();
+  const accessibleLessonIds = new Set<string>();
   for (const lesson of lessons) {
     if (restrictedLessons.has(lesson.id)) continue;
     if (grantedLessons.has(lesson.id)) {
-      accessible.add(lesson.id);
+      accessibleLessonIds.add(lesson.id);
       continue;
     }
     if (restrictedModules.has(lesson.module_id)) continue;
-    if (productModules.has(lesson.module_id) || grantedModules.has(lesson.module_id)) {
-      accessible.add(lesson.id);
+    if (lesson.lesson_exclusive_user_id && lesson.lesson_exclusive_user_id !== userId) {
+      continue;
+    }
+    if (lesson.module_exclusive_user_id && lesson.module_exclusive_user_id !== userId) {
+      continue;
+    }
+    if (grantedModules.has(lesson.module_id)) {
+      if (lesson.lesson_status === 'published' || lesson.module_status === 'draft') {
+        accessibleLessonIds.add(lesson.id);
+      }
+      continue;
+    }
+    if (
+      productModules.has(lesson.module_id) &&
+      lesson.module_status === 'published' &&
+      lesson.lesson_status === 'published'
+    ) {
+      accessibleLessonIds.add(lesson.id);
     }
   }
 
-  return accessible;
+  return { accessibleLessonIds, giftModuleIds, giftLessonIds };
+}
+
+export async function getAccessibleLessonIds(
+  db: DbExecutor,
+  userId: string,
+): Promise<Set<string>> {
+  const { accessibleLessonIds } = await getMemberContentAccess(db, userId);
+  return accessibleLessonIds;
 }
 
 export async function canMemberAccessLesson(

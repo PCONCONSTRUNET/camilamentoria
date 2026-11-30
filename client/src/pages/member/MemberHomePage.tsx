@@ -6,6 +6,7 @@ import {
   BookOpen,
   Calendar,
   ChevronRight,
+  Gift,
   Megaphone,
   Play,
   Sparkles,
@@ -36,6 +37,7 @@ interface HomeData {
     moduleTitle: string;
     contentType: string;
     lastPositionSeconds: number;
+    isGift?: boolean;
   } | null;
   nextMentorship: {
     kind: 'individual' | 'group';
@@ -55,6 +57,8 @@ interface HomeData {
     title: string;
     description: string;
     coverImageUrl: string | null;
+    isGift?: boolean;
+    giftLessonsCount?: number;
     totalLessons: number;
     completedLessons: number;
     progressPercent: number;
@@ -247,7 +251,15 @@ export function MemberHomePage() {
                 <Play className="ml-0.5 h-5 w-5 fill-current" />
               </div>
               <div className="min-w-0">
-                <Badge tone="plum">Continuar estudando</Badge>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone="plum">Continuar estudando</Badge>
+                  {data.continueLesson.isGift && (
+                    <Badge tone="gold">
+                      <Gift className="h-3 w-3" />
+                      Brinde
+                    </Badge>
+                  )}
+                </div>
                 <h2 className="mt-2 text-base font-semibold leading-snug text-[#1F1722]">
                   {data.continueLesson.lessonTitle}
                 </h2>
@@ -385,10 +397,23 @@ export function MemberHomePage() {
                   <div className="flex flex-1 flex-col justify-between p-4">
                     <div>
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F4ECF6] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#3E0049]">
-                          <BookOpen className="h-3 w-3" />
-                          Módulo {String(idx + 1).padStart(2, '0')}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F4ECF6] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#3E0049]">
+                            <BookOpen className="h-3 w-3" />
+                            Módulo {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          {mod.isGift ? (
+                            <Badge tone="gold" className="text-[10px] px-2 py-0">
+                              <Gift className="h-3 w-3" />
+                              Brinde
+                            </Badge>
+                          ) : (mod.giftLessonsCount ?? 0) > 0 ? (
+                            <Badge tone="gold" className="text-[10px] px-2 py-0">
+                              <Gift className="h-3 w-3" />
+                              {mod.giftLessonsCount} brinde
+                            </Badge>
+                          ) : null}
+                        </div>
                         <ChevronRight className="h-4 w-4 text-[#8C7F91] transition group-hover:translate-x-0.5 group-hover:text-[#3E0049]" />
                       </div>
                       <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-[#1F1722] group-hover:text-[#3E0049]">

@@ -7,14 +7,14 @@ import type { DbClient } from '../db/connection.js';
 import { requireMember } from '../middleware/auth.js';
 import {
   canMemberAccessLesson,
-  getAccessibleLessonIds,
   getMemberActiveEnrollments,
+  getMemberContentAccess,
 } from '../services/access/AccessService.js';
 import { recordAuditLog } from '../services/audit.js';
 import { runSubscriptionExpirySweep } from '../services/notifications/NotificationService.js';
 import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
-import { uploadExerciseAttachment, uploadPublicImage } from '../utils/uploads.js';
+import { uploadExerciseAttachment, uploadPublicImage, parseTestimonialPhotos } from '../utils/uploads.js';
 import { createPresignedUpload, isR2StorageRef } from '../services/storage/R2StorageService.js';
 
 const REFUND_WINDOW_DAYS = 7;
@@ -171,32 +171,45 @@ export function createMemberRouter(getDb: () => DbClient): Router {
             .then((r) => Number(r?.cnt ?? 0)),
       db.get<{
         id: string;
+        author_name: string;
         rating: number;
         author_role: string;
         quote: string;
+        photos_json: string;
         status: string;
         featured: number;
         created_at: string;
       }>(
-        'SELECT id, rating, author_role, quote, status, featured, created_at FROM testimonials WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
+        'SELECT id, author_name, rating, author_role, quote, photos_json, status, featured, created_at FROM testimonials WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
         userId,
       ),
     ]);
 
     return {
       eligible: completedCount >= 6 || certsCount > 0,
+      canSubmit: !existingTestimonial,
       hasCertificate: certsCount > 0,
       submitted: existingTestimonial
         ? {
-            ...existingTestimonial,
+            id: existingTestimonial.id,
+            author_name: existingTestimonial.author_name,
+            rating: existingTestimonial.rating,
+            author_role: existingTestimonial.author_role,
+            quote: existingTestimonial.quote,
+            photos: parseTestimonialPhotos(existingTestimonial.photos_json),
+            status: existingTestimonial.status,
             featured: existingTestimonial.featured === 1,
+            created_at: existingTestimonial.created_at,
           }
         : null,
     };
   }
 
   async function getAccessibleModulesData(db: DbClient, userId: string) {
-    const accessibleLessonIds = await getAccessibleLessonIds(db, userId);
+    const { accessibleLessonIds, giftModuleIds, giftLessonIds } = await getMemberContentAccess(
+      db,
+      userId,
+    );
     if (accessibleLessonIds.size === 0) {
       return [];
     }
@@ -213,7 +226,6 @@ export function createMemberRouter(getDb: () => DbClient): Router {
               c.name AS category_name
        FROM modules m
        LEFT JOIN categories c ON c.id = m.category_id
-       WHERE m.status = 'published'
        ORDER BY m.sort_order ASC, m.created_at ASC`,
     );
 
@@ -240,12 +252,12 @@ export function createMemberRouter(getDb: () => DbClient): Router {
     }>(
       `SELECT id, module_id, title, summary, content_type, duration_seconds, cover_image_url, sort_order
        FROM lessons
-       WHERE status = 'published'
        ORDER BY sort_order ASC, created_at ASC`,
     );
 
     const result = [];
     for (const mod of modules) {
+      const isModGift = giftModuleIds.has(mod.id);
       const modLessons = allLessons
         .filter((l) => l.module_id === mod.id && accessibleLessonIds.has(l.id))
         .map((l) => {
@@ -257,6 +269,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
             contentType: l.content_type,
             durationSeconds: l.duration_seconds,
             coverImageUrl: l.cover_image_url,
+            isGift: isModGift || giftLessonIds.has(l.id),
             completed: prog?.completed === 1,
             lastPositionSeconds: prog?.last_position_seconds ?? 0,
             lastAccessedAt: prog?.last_accessed_at ?? null,
@@ -265,6 +278,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
 
       if (modLessons.length === 0) continue;
       const completedCount = modLessons.filter((l) => l.completed).length;
+      const giftLessonsCount = modLessons.filter((l) => l.isGift).length;
 
       result.push({
         id: mod.id,
@@ -272,6 +286,8 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         description: mod.description,
         coverImageUrl: mod.cover_image_url,
         categoryName: mod.category_name,
+        isGift: isModGift,
+        giftLessonsCount,
         totalLessons: modLessons.length,
         completedLessons: completedCount,
         progressPercent: Math.round((completedCount / modLessons.length) * 100),
@@ -298,6 +314,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         moduleTitle: string;
         contentType: string;
         lastPositionSeconds: number;
+        isGift: boolean;
       } | null = null;
 
       const allModLessons = modules.flatMap((m) =>
@@ -317,6 +334,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
           moduleTitle: nextUncompleted.moduleTitle,
           contentType: nextUncompleted.contentType,
           lastPositionSeconds: nextUncompleted.lastPositionSeconds,
+          isGift: nextUncompleted.isGift,
         };
       }
 
@@ -440,7 +458,11 @@ export function createMemberRouter(getDb: () => DbClient): Router {
       const userId = req.user!.id;
       const lessonId = req.params.lessonId;
 
-      if (!(await canMemberAccessLesson(db, userId, lessonId))) {
+      const { accessibleLessonIds, giftModuleIds, giftLessonIds } = await getMemberContentAccess(
+        db,
+        userId,
+      );
+      if (!accessibleLessonIds.has(lessonId)) {
         res.status(403).json({ error: 'Você não tem acesso a esta aula ou conteúdo.' });
         return;
       }
@@ -531,6 +553,9 @@ export function createMemberRouter(getDb: () => DbClient): Router {
           mimeType: lesson.mime_type || null,
           coverImageUrl: lesson.cover_image_url || null,
           durationSeconds: lesson.duration_seconds ?? 0,
+          isGift:
+            giftLessonIds.has(String(lesson.id)) ||
+            giftModuleIds.has(String(lesson.module_id)),
         },
         progress: {
           completed: progress?.completed === 1,
@@ -974,6 +999,54 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         'SELECT refund_policy FROM platform_settings WHERE id = 1',
       );
 
+      const accessibleModules = await getAccessibleModulesData(db, userId);
+      const gifts: Array<{
+        kind: 'module' | 'lesson';
+        id: string;
+        moduleId: string;
+        lessonId: string | null;
+        title: string;
+        moduleTitle: string;
+        description: string;
+        contentType?: string;
+        coverImageUrl: string | null;
+        totalLessons?: number;
+        linkUrl: string;
+      }> = [];
+
+      for (const mod of accessibleModules) {
+        if (mod.isGift) {
+          gifts.push({
+            kind: 'module',
+            id: mod.id,
+            moduleId: mod.id,
+            lessonId: mod.lessons[0]?.id ?? null,
+            title: mod.title,
+            moduleTitle: mod.title,
+            description: mod.description,
+            coverImageUrl: mod.coverImageUrl,
+            totalLessons: mod.totalLessons,
+            linkUrl: `/app/conteudos?modulo=${mod.id}`,
+          });
+        } else {
+          for (const l of mod.lessons) {
+            if (!l.isGift) continue;
+            gifts.push({
+              kind: 'lesson',
+              id: l.id,
+              moduleId: mod.id,
+              lessonId: l.id,
+              title: l.title,
+              moduleTitle: mod.title,
+              description: l.summary,
+              contentType: l.contentType,
+              coverImageUrl: mod.coverImageUrl,
+              linkUrl: `/app/conteudos/aula/${l.id}`,
+            });
+          }
+        }
+      }
+
       res.json({
         user: {
           id: user.id,
@@ -987,6 +1060,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         },
         activeEnrollmentsCount: enrollments.length,
         enrollments: allEnrollments,
+        gifts,
         payments,
         refundRequests,
         refundPolicy: settings?.refund_policy ?? '',
@@ -1133,15 +1207,35 @@ export function createMemberRouter(getDb: () => DbClient): Router {
   });
 
   const memberTestimonialSchema = z.object({
+    authorName: z
+      .string()
+      .trim()
+      .min(2, 'Informe seu nome (mínimo 2 caracteres).')
+      .max(120)
+      .optional(),
     rating: z.number().int().min(1).max(5).default(5),
     authorRole: z.string().max(100).optional().default(''),
     quote: z
       .string()
+      .trim()
       .min(10, 'Compartilhe pelo menos 10 caracteres sobre sua experiência.')
       .max(800, 'Limite de 800 caracteres.'),
+    photos: z
+      .array(
+        z
+          .string()
+          .trim()
+          .refine(
+            (v) => v.startsWith('/uploads/public/') || /^https?:\/\//i.test(v),
+            'URL de foto inválida.',
+          ),
+      )
+      .max(2, 'Você pode anexar no máximo 2 fotos.')
+      .optional()
+      .default([]),
   });
 
-  // Member satisfaction survey + testimonial submission (unlocked after 6 sessions or certificate)
+  // Member feedback / testimonial submission (available directly from member profile; pending admin approval)
   router.post('/testimonial', async (req, res, next) => {
     try {
       const parsed = memberTestimonialSchema.safeParse(req.body);
@@ -1154,14 +1248,6 @@ export function createMemberRouter(getDb: () => DbClient): Router {
       const userId = req.user!.id;
       const promptInfo = await getMemberTestimonialPrompt(db, userId);
 
-      if (!promptInfo.eligible) {
-        res.status(403).json({
-          error:
-            'A pesquisa de satisfação e depoimento é liberada após concluir 6 sessões ou receber seu certificado.',
-        });
-        return;
-      }
-
       if (promptInfo.submitted) {
         res.status(409).json({
           error: 'Você já enviou sua avaliação da Mentoria ELO. Obrigada por compartilhar!',
@@ -1172,16 +1258,20 @@ export function createMemberRouter(getDb: () => DbClient): Router {
       const id = newId();
       const now = nowIso();
       const d = parsed.data;
+      const authorName = d.authorName?.trim() || req.user!.fullName;
+      const photosJson = JSON.stringify(d.photos);
+
       await db.run(
         `INSERT INTO testimonials (
-          id, user_id, author_name, author_role, quote, rating, status, featured, sort_order, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)`,
+          id, user_id, author_name, author_role, quote, rating, photos_json, status, featured, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)`,
         id,
         userId,
-        req.user!.fullName,
+        authorName,
         d.authorRole.trim() || 'Aluna Mentoria ELO',
         d.quote.trim(),
         d.rating,
+        photosJson,
         now,
         now,
       );
@@ -1192,17 +1282,23 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         action: 'testimonial.submitted',
         entityType: 'testimonial',
         entityId: id,
-        summary: `${req.user!.fullName} enviou avaliação (${d.rating}★) e depoimento para aprovação.`,
-        metadata: { rating: d.rating },
+        summary: `${authorName} enviou feedback (${d.rating}★) para aprovação.`,
+        metadata: { rating: d.rating, photosCount: d.photos.length },
         ipAddress: req.ip,
       });
 
       const created = await db.get<Record<string, unknown>>(
-        'SELECT id, rating, author_role, quote, status, featured, created_at FROM testimonials WHERE id = ?',
+        'SELECT id, author_name, rating, author_role, quote, photos_json, status, featured, created_at FROM testimonials WHERE id = ?',
         id,
       );
       res.status(201).json({
-        testimonial: created ? { ...created, featured: created.featured === 1 } : null,
+        testimonial: created
+          ? {
+              ...created,
+              featured: created.featured === 1,
+              photos: parseTestimonialPhotos(created.photos_json),
+            }
+          : null,
       });
     } catch (err) {
       next(err);
@@ -1239,7 +1335,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
   router.post('/uploads/presign', async (req, res, next) => {
     try {
       const schema = z.object({
-        scope: z.enum(['avatar', 'exercise-attachment']).default('avatar'),
+        scope: z.enum(['avatar', 'exercise-attachment', 'testimonial-photo']).default('avatar'),
         filename: z.string().min(1).max(240),
         contentType: z.string().min(1).max(160),
         fileSize: z.number().int().positive().optional(),
@@ -1259,6 +1355,14 @@ export function createMemberRouter(getDb: () => DbClient): Router {
     } catch (err) {
       next(err);
     }
+  });
+
+  router.post('/testimonial-photo', uploadPublicImage.single('file'), (req, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Selecione uma imagem PNG, JPG, WEBP ou SVG.' });
+      return;
+    }
+    res.json({ url: `/uploads/public/${req.file.filename}` });
   });
 
   router.post('/profile/avatar', uploadPublicImage.single('avatar'), async (req, res, next) => {

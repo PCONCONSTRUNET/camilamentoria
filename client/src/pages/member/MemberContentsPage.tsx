@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
+  Gift,
   Headphones,
   Paperclip,
   PenLine,
@@ -23,6 +24,7 @@ interface LessonItem {
   summary: string;
   contentType: 'video' | 'text' | 'pdf' | 'audio' | 'material' | 'link' | 'exercise';
   durationSeconds: number;
+  isGift?: boolean;
   completed: boolean;
   lastPositionSeconds: number;
 }
@@ -33,6 +35,8 @@ interface ModuleItem {
   description: string;
   coverImageUrl: string | null;
   categoryName: string | null;
+  isGift?: boolean;
+  giftLessonsCount?: number;
   totalLessons: number;
   completedLessons: number;
   progressPercent: number;
@@ -125,7 +129,20 @@ export function MemberContentsPage() {
                   )}
                   <div className="p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      {mod.categoryName && <Badge tone="gold">{mod.categoryName}</Badge>}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {mod.isGift ? (
+                          <Badge tone="gold">
+                            <Gift className="h-3 w-3" />
+                            Brinde
+                          </Badge>
+                        ) : (mod.giftLessonsCount ?? 0) > 0 ? (
+                          <Badge tone="gold">
+                            <Gift className="h-3 w-3" />
+                            {mod.giftLessonsCount} brinde(s)
+                          </Badge>
+                        ) : null}
+                        {mod.categoryName && <Badge tone="plum">{mod.categoryName}</Badge>}
+                      </div>
                       <span className="text-xs font-semibold text-[#3E0049]">
                         {mod.completedLessons}/{mod.totalLessons} concluídas
                       </span>
@@ -180,9 +197,17 @@ export function MemberContentsPage() {
                               )}
                             </span>
                             <div className="min-w-0">
-                              <p className="line-clamp-2 text-[14px] font-semibold leading-snug text-[#1F1722]">
-                                {lesson.title}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="line-clamp-2 text-[14px] font-semibold leading-snug text-[#1F1722]">
+                                  {lesson.title}
+                                </p>
+                                {lesson.isGift && (
+                                  <Badge tone="gold" className="text-[10px] px-2 py-0">
+                                    <Gift className="h-2.5 w-2.5" />
+                                    Brinde
+                                  </Badge>
+                                )}
+                              </div>
                               <p className="mt-0.5 text-xs font-medium text-[#594E5C]">
                                 {meta.label}
                                 {lesson.lastPositionSeconds > 0 && !lesson.completed

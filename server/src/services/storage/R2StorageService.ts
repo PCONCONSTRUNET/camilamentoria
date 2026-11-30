@@ -9,6 +9,7 @@ export type UploadScope =
   | 'logo'
   | 'mentor-photo'
   | 'avatar'
+  | 'testimonial-photo'
   | 'mentor-cert'
   | 'intro-video'
   | 'lesson-media'
@@ -86,6 +87,12 @@ const SCOPE_RULES: Record<UploadScope, ScopeRule> = {
   avatar: {
     visibility: 'public',
     prefix: 'avatars',
+    maxBytes: 8 * 1024 * 1024,
+    allowedMimes: PUBLIC_IMAGE_MIMES,
+  },
+  'testimonial-photo': {
+    visibility: 'public',
+    prefix: 'testimonials',
     maxBytes: 8 * 1024 * 1024,
     allowedMimes: PUBLIC_IMAGE_MIMES,
   },

@@ -17,7 +17,7 @@ import { normalizeCardFeeConfig } from '../../services/payments/CardFeeService.j
 import type { GatewayName } from '../../services/payments/PaymentGateway.js';
 import { createDatabaseBackup, listDatabaseBackups } from '../../db/backup.js';
 import { recordAuditLog } from '../../services/audit.js';
-import { uploadPublicImage, uploadPublicVideo } from '../../utils/uploads.js';
+import { parseTestimonialPhotos, uploadPublicImage, uploadPublicVideo } from '../../utils/uploads.js';
 import { hashPassword, newId, verifyPassword } from '../../utils/crypto.js';
 import { createSession, revokeUserSessions, setSessionCookie } from '../../middleware/auth.js';
 
@@ -628,6 +628,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
     authorRole: z.string().max(120).optional().default(''),
     quote: z.string().min(10, 'Escreva o depoimento (mínimo 10 caracteres).').max(800),
     rating: z.number().int().min(1).max(5).optional().default(5),
+    photos: z.array(z.string().trim()).max(2, 'Máximo de 2 fotos.').optional().default([]),
     status: z.enum(['pending', 'approved', 'rejected']).optional().default('approved'),
     featured: z.boolean().optional().default(true),
     sortOrder: z.number().int().min(0).max(9999).optional().default(0),
@@ -641,7 +642,11 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
          ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, sort_order ASC, created_at DESC`,
       );
       res.json({
-        testimonials: rows.map((r) => ({ ...r, featured: r.featured === 1 })),
+        testimonials: rows.map((r) => ({
+          ...r,
+          featured: r.featured === 1,
+          photos: parseTestimonialPhotos(r.photos_json),
+        })),
       });
     } catch (err) {
       next(err);
@@ -662,13 +667,14 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
       const now = nowIso();
       await db.run(
         `INSERT INTO testimonials (
-          id, author_name, author_role, quote, rating, featured, sort_order, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, author_name, author_role, quote, rating, photos_json, featured, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         d.authorName.trim(),
         d.authorRole.trim(),
         d.quote.trim(),
         d.rating,
+        JSON.stringify(d.photos),
         d.featured ? 1 : 0,
         d.sortOrder,
         now,
@@ -690,7 +696,13 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         id,
       );
       res.status(201).json({
-        testimonial: created ? { ...created, featured: created.featured === 1 } : null,
+        testimonial: created
+          ? {
+              ...created,
+              featured: created.featured === 1,
+              photos: parseTestimonialPhotos(created.photos_json),
+            }
+          : null,
       });
     } catch (err) {
       next(err);
@@ -718,12 +730,13 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
       const d = parsed.data;
       await db.run(
         `UPDATE testimonials
-         SET author_name = ?, author_role = ?, quote = ?, rating = ?, status = ?, featured = ?, sort_order = ?, updated_at = ?
+         SET author_name = ?, author_role = ?, quote = ?, rating = ?, photos_json = ?, status = ?, featured = ?, sort_order = ?, updated_at = ?
          WHERE id = ?`,
         d.authorName.trim(),
         d.authorRole.trim(),
         d.quote.trim(),
         d.rating,
+        JSON.stringify(d.photos),
         d.status,
         d.status === 'approved' ? (d.featured ? 1 : 0) : 0,
         d.sortOrder,
@@ -746,7 +759,13 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         existing.id,
       );
       res.json({
-        testimonial: updated ? { ...updated, featured: updated.featured === 1 } : null,
+        testimonial: updated
+          ? {
+              ...updated,
+              featured: updated.featured === 1,
+              photos: parseTestimonialPhotos(updated.photos_json),
+            }
+          : null,
       });
     } catch (err) {
       next(err);

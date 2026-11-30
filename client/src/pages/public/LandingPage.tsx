@@ -717,6 +717,22 @@ export function LandingPage() {
                     <p className="text-sm leading-relaxed text-[#332937]">
                       “{t.quote}”
                     </p>
+                    {t.photos && t.photos.length > 0 && (
+                      <div
+                        className={`grid gap-2 pt-1 ${
+                          t.photos.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                        }`}
+                      >
+                        {t.photos.map((photoUrl, idx) => (
+                          <img
+                            key={`${photoUrl}-${idx}`}
+                            src={photoUrl}
+                            alt={`Foto do feedback de ${t.author_name}`}
+                            className="h-32 w-full rounded-xl border border-[#E8E1D9] object-cover"
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="border-t border-[#E8E1D9] pt-2.5">
                     <p className="text-xs font-bold text-[#3E0049]">{t.author_name}</p>

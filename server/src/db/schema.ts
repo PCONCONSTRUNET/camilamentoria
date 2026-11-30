@@ -180,6 +180,7 @@ CREATE TABLE IF NOT EXISTS modules (
   description TEXT DEFAULT '',
   cover_image_url TEXT,
   status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'published')),
+  exclusive_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -206,6 +207,7 @@ CREATE TABLE IF NOT EXISTS lessons (
   cover_image_url TEXT,
   duration_seconds INTEGER DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'published')),
+  exclusive_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -265,6 +267,7 @@ CREATE TABLE IF NOT EXISTS user_content_overrides (
   module_id TEXT REFERENCES modules(id) ON DELETE CASCADE,
   lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE,
   access_mode TEXT NOT NULL CHECK(access_mode IN ('grant', 'restrict')),
+  is_gift INTEGER NOT NULL DEFAULT 0,
   reason TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
@@ -494,6 +497,7 @@ CREATE TABLE IF NOT EXISTS testimonials (
   author_role TEXT NOT NULL DEFAULT '',
   quote TEXT NOT NULL,
   rating INTEGER NOT NULL DEFAULT 5 CHECK(rating >= 1 AND rating <= 5),
+  photos_json TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'approved' CHECK(status IN ('pending', 'approved', 'rejected')),
   featured INTEGER NOT NULL DEFAULT 1,
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -588,6 +592,9 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!testimonialCols.includes('status')) {
       await db.exec("ALTER TABLE testimonials ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'");
     }
+    if (!testimonialCols.includes('photos_json')) {
+      await db.exec("ALTER TABLE testimonials ADD COLUMN photos_json TEXT NOT NULL DEFAULT '[]'");
+    }
 
     const settingsCols = (await db.all<{ name: string }>('PRAGMA table_info(platform_settings)')).map(
       (c) => c.name,
@@ -630,6 +637,23 @@ export async function initializeSchema(db: DbClient): Promise<void> {
         `ALTER TABLE platform_settings ADD COLUMN card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
       );
     }
+
+    const moduleCols = (await db.all<{ name: string }>('PRAGMA table_info(modules)')).map((c) => c.name);
+    if (!moduleCols.includes('exclusive_user_id')) {
+      await db.exec('ALTER TABLE modules ADD COLUMN exclusive_user_id TEXT');
+    }
+
+    const lessonCols = (await db.all<{ name: string }>('PRAGMA table_info(lessons)')).map((c) => c.name);
+    if (!lessonCols.includes('exclusive_user_id')) {
+      await db.exec('ALTER TABLE lessons ADD COLUMN exclusive_user_id TEXT');
+    }
+
+    const overrideCols = (
+      await db.all<{ name: string }>('PRAGMA table_info(user_content_overrides)')
+    ).map((c) => c.name);
+    if (!overrideCols.includes('is_gift')) {
+      await db.exec('ALTER TABLE user_content_overrides ADD COLUMN is_gift INTEGER NOT NULL DEFAULT 0');
+    }
   } else {
     await db.exec(POSTGRES_SCHEMA_SQL);
     await db.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS cpf TEXT DEFAULT ''");
@@ -647,6 +671,7 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_fee_rate_percent REAL NOT NULL DEFAULT 0');
     await db.exec('ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS user_id TEXT');
     await db.exec("ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'approved'");
+    await db.exec("ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS photos_json TEXT NOT NULL DEFAULT '[]'");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS refund_policy TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_title TEXT NOT NULL DEFAULT ''");
     await db.exec("ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS intro_video_description TEXT NOT NULL DEFAULT ''");
@@ -662,6 +687,11 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     );
     await db.exec(
       `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
+    );
+    await db.exec('ALTER TABLE modules ADD COLUMN IF NOT EXISTS exclusive_user_id TEXT');
+    await db.exec('ALTER TABLE lessons ADD COLUMN IF NOT EXISTS exclusive_user_id TEXT');
+    await db.exec(
+      'ALTER TABLE user_content_overrides ADD COLUMN IF NOT EXISTS is_gift INTEGER NOT NULL DEFAULT 0',
     );
   }
 

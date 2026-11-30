@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Gift,
   Mic,
   Paperclip,
   Pause,
@@ -38,6 +39,7 @@ interface LessonDetail {
   externalUrl: string | null;
   mimeType: string | null;
   durationSeconds: number;
+  isGift?: boolean;
 }
 
 interface LessonProgress {
@@ -444,7 +446,15 @@ export function MemberLessonPage() {
           <ArrowLeft className="h-4 w-4" />
           Voltar
         </Link>
-        {progress.completed && <Badge tone="success">Concluída</Badge>}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {lesson.isGift && (
+            <Badge tone="gold">
+              <Gift className="h-3 w-3" />
+              Brinde exclusivo
+            </Badge>
+          )}
+          {progress.completed && <Badge tone="success">Concluída</Badge>}
+        </div>
       </div>
 
       <div>

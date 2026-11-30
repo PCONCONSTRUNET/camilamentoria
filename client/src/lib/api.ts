@@ -91,6 +91,7 @@ export interface TestimonialItem {
   author_role: string;
   quote: string;
   rating: number;
+  photos?: string[];
   status?: 'pending' | 'approved' | 'rejected';
   featured?: boolean;
   sort_order: number;
