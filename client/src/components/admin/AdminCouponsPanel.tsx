@@ -13,6 +13,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { BottomSheet } from '../ui/BottomSheet';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { LoadMoreFooter, useVisiblePagination } from '../ui/LoadMoreFooter';
 import {
   apiFetch,
@@ -43,6 +44,7 @@ export function AdminCouponsPanel() {
   const { showToast } = useToast();
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [confirmDeleteCoupon, setConfirmDeleteCoupon] = useState<CouponItem | null>(null);
 
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -156,8 +158,14 @@ export function AdminCouponsPanel() {
     }
   }
 
-  async function handleDelete(c: CouponItem) {
-    if (!window.confirm(`Excluir o cupom ${c.code}?`)) return;
+  function handleDelete(c: CouponItem) {
+    setConfirmDeleteCoupon(c);
+  }
+
+  async function confirmDeleteCouponAction() {
+    if (!confirmDeleteCoupon) return;
+    const c = confirmDeleteCoupon;
+    setConfirmDeleteCoupon(null);
     try {
       await apiFetch(`/api/admin/coupons/${c.id}`, { method: 'DELETE' });
       showToast('Cupom excluído.', 'info');
@@ -385,6 +393,19 @@ export function AdminCouponsPanel() {
           </Button>
         </form>
       </BottomSheet>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteCoupon)}
+        onClose={() => setConfirmDeleteCoupon(null)}
+        onConfirm={confirmDeleteCouponAction}
+        title="Excluir cupom"
+        message={
+          confirmDeleteCoupon
+            ? `Excluir permanentemente o cupom "${confirmDeleteCoupon.code}"?`
+            : ''
+        }
+        confirmLabel="Excluir"
+      />
     </div>
   );
 }

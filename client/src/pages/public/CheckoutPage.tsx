@@ -604,19 +604,18 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                     </div>
                   )}
                 <div>
-                  <h1 className="font-display text-2xl font-semibold text-[#3E0049]">
+                  <h1 className="font-display text-xl font-semibold text-[#3E0049] sm:text-2xl">
                     Finalize seu pagamento
                   </h1>
-                  <p className="mt-1 text-xs text-[#665B69]">
-                    A liberação do seu acesso acontece automaticamente assim que o Mercado Pago
-                    confirmar o pagamento. Pedidos sem pagamento expiram em 15 minutos.
+                  <p className="mt-0.5 text-[11px] leading-snug text-[#665B69] sm:text-xs">
+                    Liberação imediata após confirmação automática (expira em 15 min).
                   </p>
                 </div>
 
                 {(paymentOrder.pixQrCode || paymentOrder.pixCopyPaste) && (
-                  <div className="space-y-3 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4">
+                  <div className="space-y-2.5 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-3 sm:p-3.5">
                     {paymentOrder.pixQrCode && (
-                      <div className="flex flex-col items-center gap-2 rounded-xl border border-[#E8E1D9] bg-white p-3">
+                      <div className="flex flex-col items-center gap-1.5 rounded-xl border border-[#E8E1D9] bg-white p-2.5">
                         <img
                           src={
                             paymentOrder.pixQrCode.startsWith('data:')
@@ -624,7 +623,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                               : `data:image/png;base64,${paymentOrder.pixQrCode}`
                           }
                           alt="QR Code Pix"
-                          className="h-44 w-44 object-contain"
+                          className="h-32 w-32 object-contain sm:h-36 sm:w-36"
                         />
                         <p className="text-[11px] font-medium text-[#564D58]">
                           Escaneie o QR Code no aplicativo do seu banco
@@ -632,16 +631,17 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                       </div>
                     )}
                     {paymentOrder.pixCopyPaste && (
-                      <>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-[#3E0049]">
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-[#3E0049]">
                           Pix Copia e Cola
                         </p>
-                        <p className="break-all rounded-xl border border-[#E8E1D9] bg-white p-3 font-mono text-xs text-[#1F1722]">
+                        <p className="max-h-14 overflow-y-auto break-all rounded-xl border border-[#E8E1D9] bg-white px-2.5 py-2 font-mono text-[10px] leading-tight text-[#1F1722]">
                           {paymentOrder.pixCopyPaste}
                         </p>
                         <Button
                           size="sm"
                           variant="secondary"
+                          fullWidth
                           onClick={() => {
                             void navigator.clipboard?.writeText(paymentOrder.pixCopyPaste ?? '');
                             showToast('Código Pix copiado.', 'success');
@@ -649,7 +649,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                         >
                           Copiar código Pix
                         </Button>
-                      </>
+                      </div>
                     )}
                   </div>
                 )}
@@ -689,25 +689,26 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </div>
                 )}
 
-                <div className="flex flex-col gap-2.5 sm:flex-row">
+                <div className="grid grid-cols-2 gap-2">
                   <Button
                     type="button"
                     variant="ghost"
+                    size="sm"
                     fullWidth
                     onClick={handleBackStep}
                   >
                     <ArrowLeft className="h-4 w-4" />
-                    Voltar para etapa anterior
+                    Voltar
                   </Button>
-                  <Button variant="outline" fullWidth onClick={refreshStatus}>
-                    Verificar confirmação
+                  <Button variant="outline" size="sm" fullWidth onClick={refreshStatus}>
+                    Verificar pagamento
                   </Button>
-                  {config?.isDevelopment && paymentOrder.mode === 'dev_sandbox' && (
-                    <Button variant="gold" fullWidth onClick={confirmDevSandboxWebhook}>
-                      Simular Webhook Aprovado (Dev)
-                    </Button>
-                  )}
                 </div>
+                {config?.isDevelopment && paymentOrder.mode === 'dev_sandbox' && (
+                  <Button variant="gold" size="sm" fullWidth onClick={confirmDevSandboxWebhook}>
+                    Simular Webhook Aprovado (Dev)
+                  </Button>
+                )}
               </div>
             )}
           </Card>
@@ -1492,7 +1493,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
           !(paymentOrder?.accessUnlocked || paymentOrder?.status === 'approved')
         }
         onClose={() => setCardModalOpen(false)}
-        title="Pagamento com Cartão de Crédito"
+        title="Pagamento com Cartão"
         subtitle={
           paymentOrder
             ? `Total: ${formatCurrencyBrl(paymentOrder.amountCents)}${
@@ -1505,10 +1506,10 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
               }`
             : undefined
         }
-        maxWidthClass="md:max-w-lg"
+        maxWidthClass="sm:max-w-md"
       >
         {paymentOrder && (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {paymentOrder.gateway === 'mercadopago' && config?.mercadoPagoPublicKey ? (
               <TransparentCardForm
                 publicKey={config.mercadoPagoPublicKey}
@@ -1607,9 +1608,9 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
               </>
             )}
 
-            <Button type="button" variant="ghost" fullWidth onClick={handleBackStep}>
+            <Button type="button" variant="ghost" size="sm" fullWidth onClick={handleBackStep}>
               <ArrowLeft className="h-4 w-4" />
-              Voltar para etapa anterior
+              Voltar e trocar método
             </Button>
           </div>
         )}

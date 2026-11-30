@@ -17,6 +17,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { CertificatePreviewModal } from '../../components/certificates/CertificatePreviewModal';
 import {
@@ -110,6 +111,9 @@ export function AdminCertificatesPage() {
   const [mcSortOrder, setMcSortOrder] = useState(0);
   const [mcUploading, setMcUploading] = useState(false);
   const [mcSaving, setMcSaving] = useState(false);
+  const [confirmDeleteMentorCert, setConfirmDeleteMentorCert] = useState<MentorCertificate | null>(
+    null,
+  );
 
   // Modal Emitir Certificado
   const [openIssue, setOpenIssue] = useState(false);
@@ -237,8 +241,14 @@ export function AdminCertificatesPage() {
     }
   }
 
-  async function handleDeleteMentorCert(cert: MentorCertificate) {
-    if (!window.confirm(`Remover o certificado "${cert.title}"?`)) return;
+  function handleDeleteMentorCert(cert: MentorCertificate) {
+    setConfirmDeleteMentorCert(cert);
+  }
+
+  async function confirmDeleteMentorCertAction() {
+    if (!confirmDeleteMentorCert) return;
+    const cert = confirmDeleteMentorCert;
+    setConfirmDeleteMentorCert(null);
     try {
       await apiFetch(`/api/admin/mentor-certificates/${cert.id}`, { method: 'DELETE' });
       showToast('Certificado removido da vitrine.', 'info');
@@ -923,6 +933,19 @@ export function AdminCertificatesPage() {
           </Button>
         </form>
       </BottomSheet>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteMentorCert)}
+        onClose={() => setConfirmDeleteMentorCert(null)}
+        onConfirm={confirmDeleteMentorCertAction}
+        title="Remover certificado"
+        message={
+          confirmDeleteMentorCert
+            ? `Remover o certificado "${confirmDeleteMentorCert.title}" da vitrine?`
+            : ''
+        }
+        confirmLabel="Remover"
+      />
     </div>
   );
 }

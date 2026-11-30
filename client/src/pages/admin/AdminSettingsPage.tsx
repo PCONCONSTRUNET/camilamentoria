@@ -28,6 +28,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { GoogleMeetIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
 import { apiFetch, ApiError, formatDateTimeSp, type TestimonialItem } from '../../lib/api';
@@ -127,6 +128,8 @@ export function AdminSettingsPage() {
   >([]);
   const [saving, setSaving] = useState(false);
   const [disconnectingGoogle, setDisconnectingGoogle] = useState(false);
+  const [confirmGoogleOpen, setConfirmGoogleOpen] = useState(false);
+  const [confirmTestiDelete, setConfirmTestiDelete] = useState<TestimonialItem | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -399,8 +402,14 @@ export function AdminSettingsPage() {
     }
   }
 
-  async function handleDeleteTestimonial(t: TestimonialItem) {
-    if (!window.confirm(`Remover o depoimento de "${t.author_name}"?`)) return;
+  function handleDeleteTestimonial(t: TestimonialItem) {
+    setConfirmTestiDelete(t);
+  }
+
+  async function confirmDeleteTestimonialAction() {
+    if (!confirmTestiDelete) return;
+    const t = confirmTestiDelete;
+    setConfirmTestiDelete(null);
     try {
       await apiFetch(`/api/admin/testimonials/${t.id}`, { method: 'DELETE' });
       showToast('Depoimento removido.', 'info');
@@ -449,17 +458,15 @@ export function AdminSettingsPage() {
     }
   }
 
-  async function disconnectGoogle() {
-    if (
-      !window.confirm(
-        'Deseja realmente desconectar o Google Meet/Agenda? Novos agendamentos não gerarão links automáticos até você conectar novamente.',
-      )
-    ) {
-      return;
-    }
+  function disconnectGoogle() {
+    setConfirmGoogleOpen(true);
+  }
+
+  async function confirmDisconnectGoogle() {
     setDisconnectingGoogle(true);
     try {
       await apiFetch('/api/admin/integrations/google/disconnect', { method: 'POST' });
+      setConfirmGoogleOpen(false);
       showToast('Conta Google desconectada do sistema.', 'info');
       window.dispatchEvent(new Event('cim:admin-integrations-updated'));
       await loadAll();
@@ -1189,6 +1196,29 @@ export function AdminSettingsPage() {
           </Button>
         </form>
       </BottomSheet>
+
+      <ConfirmDialog
+        open={confirmGoogleOpen}
+        onClose={() => setConfirmGoogleOpen(false)}
+        onConfirm={confirmDisconnectGoogle}
+        loading={disconnectingGoogle}
+        title="Desconectar Google Meet"
+        message="Deseja realmente desconectar o Google Meet/Agenda? Novos agendamentos não gerarão links automáticos até você conectar novamente."
+        confirmLabel="Desconectar"
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmTestiDelete)}
+        onClose={() => setConfirmTestiDelete(null)}
+        onConfirm={confirmDeleteTestimonialAction}
+        title="Remover depoimento"
+        message={
+          confirmTestiDelete
+            ? `Remover o depoimento de "${confirmTestiDelete.author_name}" da plataforma?`
+            : ''
+        }
+        confirmLabel="Remover"
+      />
     </div>
   );
 }

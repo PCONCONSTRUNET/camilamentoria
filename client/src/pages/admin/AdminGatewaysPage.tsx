@@ -22,6 +22,7 @@ import { Button } from '../../components/ui/Button';
 import { MercadoPagoIcon } from '../../components/ui/BrandChannelIcon';
 import { Input, Select } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
 import {
   calculateCardInstallmentTable,
@@ -93,6 +94,7 @@ export function AdminGatewaysPage() {
   const [testingMp, setTestingMp] = useState(false);
   const [connectingOAuth, setConnectingOAuth] = useState(false);
   const [disconnectingOAuth, setDisconnectingOAuth] = useState(false);
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -244,17 +246,15 @@ export function AdminGatewaysPage() {
     }
   }
 
-  async function disconnectMercadoPagoOAuth() {
-    if (
-      !window.confirm(
-        'Deseja realmente desconectar o Mercado Pago do sistema? O checkout online será pausado até você conectar novamente.',
-      )
-    ) {
-      return;
-    }
+  function disconnectMercadoPagoOAuth() {
+    setConfirmDisconnectOpen(true);
+  }
+
+  async function confirmDisconnectMercadoPago() {
     setDisconnectingOAuth(true);
     try {
       await apiFetch('/api/admin/integrations/mercadopago/disconnect', { method: 'POST' });
+      setConfirmDisconnectOpen(false);
       showToast('Mercado Pago desconectado do sistema.', 'info');
       window.dispatchEvent(new Event('cim:admin-integrations-updated'));
       await refreshConfig();
@@ -417,36 +417,39 @@ export function AdminGatewaysPage() {
 
       {/* Main Mercado Pago Elevated Card */}
       <Card className="overflow-hidden border-[#C7E5F5] p-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5F2FA] bg-gradient-to-r from-[#F0F9FF] via-[#F9FDFF] to-white px-5 py-4">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#C7E5F5] bg-white shadow-sm">
-              <MercadoPagoIcon size={34} />
+        <div className="flex flex-col gap-3 border-b border-[#E5F2FA] bg-gradient-to-r from-[#F0F9FF] via-[#F9FDFF] to-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#C7E5F5] bg-white shadow-xs sm:h-11 sm:w-11">
+              <MercadoPagoIcon size={28} />
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-2xl font-semibold text-[#1F1722]">Mercado Pago</h2>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="font-display text-xl font-semibold text-[#1F1722] sm:text-2xl">
+                  Mercado Pago
+                </h2>
                 <Badge tone={mpConfigured ? 'success' : 'warning'}>
-                  {mpConfigured ? 'Credenciais configuradas' : 'Pendente de chaves'}
+                  {mpConfigured ? 'Conectado' : 'Pendente'}
                 </Badge>
                 <Badge tone={mpSandbox ? 'warning' : 'plum'}>
-                  {mpSandbox ? 'Ambiente Sandbox' : 'Ambiente Produção'}
+                  {mpSandbox ? 'Sandbox' : 'Produção'}
                 </Badge>
               </div>
-              <p className="mt-0.5 text-xs text-[#594E5C]">
-                QR Code Pix dinâmico + Checkout de Cartão com baixa automática por Webhook HMAC.
+              <p className="mt-0.5 text-[11px] text-[#594E5C] sm:text-xs">
+                Pix automático + Cartão com liberação imediata.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
               loading={testingMp}
               onClick={testMercadoPago}
+              className="flex-1 sm:flex-initial"
             >
-              <Sparkles className="h-4 w-4 text-[#009EE3]" />
+              <Sparkles className="h-3.5 w-3.5 text-[#009EE3]" />
               Testar conexão
             </Button>
             {(mpGateway?.oauth?.connectionMode === 'oauth' || mpConfigured) && (
@@ -456,87 +459,82 @@ export function AdminGatewaysPage() {
                 size="sm"
                 loading={disconnectingOAuth}
                 onClick={disconnectMercadoPagoOAuth}
+                className="flex-1 sm:flex-initial"
               >
-                <Unplug className="h-4 w-4" />
+                <Unplug className="h-3.5 w-3.5" />
                 Desconectar
               </Button>
             )}
-            <Button type="button" variant="secondary" size="sm" onClick={() => setConfigOpen(true)}>
-              <Settings2 className="h-4 w-4" />
-              Avançado / Manual
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfigOpen(true)}
+              className="flex-1 sm:flex-initial"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              Avançado
             </Button>
           </div>
         </div>
 
-        <div className="space-y-4 p-5">
+        <div className="p-3.5 sm:p-4">
           {/* 1-Click Mobile OAuth Connect Card (always visible, same pattern as Google Meet) */}
           {mpGateway?.oauth?.connectionMode === 'oauth' ? (
-            <div className="rounded-2xl border border-[#B8DEC9] bg-gradient-to-r from-[#F1F9F4] to-white p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-2xl border border-[#B8DEC9] bg-gradient-to-r from-[#F1F9F4] to-white p-3.5">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <CheckCircle2 className="h-4 w-4 text-[#1C6445]" />
-                    <p className="text-sm font-bold text-[#154A33]">
-                      Conta Mercado Pago conectada automaticamente
+                    <p className="text-xs font-bold text-[#154A33] sm:text-sm">
+                      Conta conectada automaticamente
                     </p>
-                    <Badge tone="success">1-Clique OAuth</Badge>
+                    <Badge tone="success">OAuth</Badge>
                   </div>
-                  <p className="text-xs text-[#2B5943]">
-                    Conta vinculada:{' '}
+                  <p className="text-[11px] text-[#2B5943] sm:text-xs">
+                    Conta:{' '}
                     <strong>
                       {mpGateway.oauth.connectedAccount?.email ||
                         mpGateway.oauth.connectedAccount?.nickname ||
                         mpGateway.oauth.connectedAccount?.userId ||
                         'Autorizada'}
                     </strong>
-                    . Pix, Cartão, Webhook e renovação automática já estão ativos.
+                    {' '}• Pix, Cartão e Webhook ativos.
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    loading={connectingOAuth}
-                    onClick={connectMercadoPagoOAuth}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Reconectar conta
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="danger"
-                    loading={disconnectingOAuth}
-                    onClick={disconnectMercadoPagoOAuth}
-                  >
-                    <Unplug className="h-3.5 w-3.5" />
-                    Desconectar
-                  </Button>
-                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  loading={connectingOAuth}
+                  onClick={connectMercadoPagoOAuth}
+                  className="shrink-0"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Trocar conta
+                </Button>
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl border border-[#A8DCF5] bg-gradient-to-r from-[#EFF9FF] via-[#F7FCFF] to-white p-4 sm:p-5 space-y-3">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <p className="flex items-center gap-1.5 text-sm font-bold text-[#0F3F5C]">
-                    <Link2 className="h-4 w-4 text-[#009EE3]" />
+            <div className="space-y-2.5 rounded-2xl border border-[#A8DCF5] bg-gradient-to-r from-[#EFF9FF] via-[#F7FCFF] to-white p-3.5 sm:p-4">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-[#0F3F5C] sm:text-sm">
+                    <Link2 className="h-3.5 w-3.5 text-[#009EE3]" />
                     Conectar pelo celular em 1 clique
                   </p>
-                  <p className="text-xs leading-relaxed text-[#355A70]">
-                    Ao tocar no botão, abre o Mercado Pago para autorizar sua conta e tudo já fica
-                    conectado automaticamente (Pix, Cartão e Webhook), sem copiar chaves.
+                  <p className="text-[11px] leading-snug text-[#355A70] sm:text-xs">
+                    Abre o Mercado Pago para autorizar sua conta e já ativa Pix, Cartão e Webhook.
                   </p>
                 </div>
                 <Button
                   type="button"
                   variant="mercadopago"
-                  size="lg"
+                  size="md"
                   disabled={!mpGateway?.oauth?.appConfigured}
                   loading={connectingOAuth}
                   onClick={connectMercadoPagoOAuth}
-                  className="w-full shrink-0 sm:w-auto"
+                  className="w-full shrink-0 whitespace-nowrap sm:w-auto"
                 >
                   <ExternalLink className="h-4 w-4" />
                   Conectar com Mercado Pago
@@ -544,11 +542,9 @@ export function AdminGatewaysPage() {
               </div>
 
               {!mpGateway?.oauth?.appConfigured && (
-                <div className="rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] px-3.5 py-2.5 text-xs leading-relaxed text-[#7A5106]">
-                  Para ativar o botão acima, informe uma única vez o{' '}
-                  <code>MERCADOPAGO_CLIENT_ID</code> e o <code>MERCADOPAGO_CLIENT_SECRET</code> do
-                  seu app integrador na Vercel (igual ao Google Meet). Depois disso, a Camila só
-                  toca em <strong>Conectar com Mercado Pago</strong>.
+                <div className="rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] px-3 py-2 text-[11px] leading-relaxed text-[#7A5106]">
+                  Informe <code>MERCADOPAGO_CLIENT_ID</code> e <code>MERCADOPAGO_CLIENT_SECRET</code>{' '}
+                  na Vercel uma única vez para liberar este botão.
                 </div>
               )}
             </div>
@@ -864,6 +860,16 @@ export function AdminGatewaysPage() {
           </div>
         </form>
       </BottomSheet>
+
+      <ConfirmDialog
+        open={confirmDisconnectOpen}
+        onClose={() => setConfirmDisconnectOpen(false)}
+        onConfirm={confirmDisconnectMercadoPago}
+        loading={disconnectingOAuth}
+        title="Desconectar Mercado Pago"
+        message="Deseja realmente desconectar o Mercado Pago do sistema? O checkout online será pausado até você conectar novamente."
+        confirmLabel="Desconectar"
+      />
     </div>
   );
 }

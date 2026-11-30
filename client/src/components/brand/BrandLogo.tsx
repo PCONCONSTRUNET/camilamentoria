@@ -3,11 +3,12 @@ import logoMentoriaElo from '../../assets/logo-mentoria-elo.webp';
 
 interface BrandLogoProps {
   variant?: 'transparent' | 'solid';
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<BrandLogoProps['size']>, string> = {
+  xs: 'h-7 w-auto max-w-[130px]',
   sm: 'h-9 sm:h-10 w-auto max-w-[170px] sm:max-w-[200px]',
   md: 'h-11 w-auto max-w-[210px]',
   lg: 'h-14 w-auto max-w-[250px]',

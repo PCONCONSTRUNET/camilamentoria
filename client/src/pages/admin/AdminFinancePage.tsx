@@ -721,20 +721,16 @@ export function AdminFinancePage() {
               >
                 <Card
                   padding="sm"
-                  className="flex flex-wrap items-center justify-between gap-3 transition hover:border-[#3E0049] hover:shadow-[0_6px_20px_rgba(41,0,49,0.1)]"
+                  className="space-y-2.5 transition hover:border-[#3E0049] hover:shadow-[0_6px_20px_rgba(41,0,49,0.1)] sm:flex sm:items-center sm:justify-between sm:space-y-0 sm:gap-3"
                 >
                   <div className="flex min-w-0 items-start gap-3">
                     <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DFD4CA] bg-[#FAF8F5]">
-                      <PaymentMethodIcon method={p.payment_method} size={24} />
+                      <PaymentMethodIcon method={p.payment_method} size={22} />
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-sm font-semibold text-[#1F1722]">{p.client_name}</p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 sm:justify-start">
+                        <p className="truncate text-sm font-semibold text-[#1F1722]">{p.client_name}</p>
                         <Badge tone={st.tone}>{st.label}</Badge>
-                        <Badge tone="plum">{GATEWAY_LABELS[p.gateway] ?? p.gateway}</Badge>
-                        <span className="rounded bg-[#F3EFEA] px-1.5 py-0.5 font-mono text-[10px] text-[#564D58]">
-                          #{p.id.slice(0, 8)}
-                        </span>
                       </div>
                       <p className="mt-0.5 truncate text-xs text-[#665B69]">
                         {p.product_name} • {formatDateTimeSp(p.created_at).full}
@@ -742,16 +738,15 @@ export function AdminFinancePage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5">
-                    <div className="text-right">
-                      <p className="text-sm font-bold text-[#3E0049]">
-                        {formatCurrencyBrl(p.amount_cents)}
-                      </p>
-                      <p className="text-[11px] text-[#665B69]">
-                        {METHOD_LABELS[p.payment_method] ?? p.payment_method}
-                      </p>
+                  <div className="flex items-center justify-between gap-2 border-t border-[#EFEAE4] pt-2 sm:border-t-0 sm:pt-0 sm:justify-end">
+                    <p className="text-base font-bold text-[#3E0049] sm:text-sm">
+                      {formatCurrencyBrl(p.amount_cents)}
+                    </p>
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#665B69]">
+                      <Badge tone="plum">{GATEWAY_LABELS[p.gateway] ?? p.gateway}</Badge>
+                      <span>{METHOD_LABELS[p.payment_method] ?? p.payment_method}</span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[#9A909D]" />
                     </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-[#9A909D]" />
                   </div>
                 </Card>
               </button>
@@ -777,16 +772,16 @@ export function AdminFinancePage() {
         maxWidthClass="md:max-w-xl"
       >
         {selectedPayment && (
-          <div className="space-y-5">
+          <div className="space-y-4">
             {/* Top Value & Status Summary */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E3D0E8] bg-[#FAF6FB] p-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#DFD4CA] bg-white">
-                  <PaymentMethodIcon method={selectedPayment.payment_method} size={28} />
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#E3D0E8] bg-[#FAF6FB] p-3.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DFD4CA] bg-white">
+                  <PaymentMethodIcon method={selectedPayment.payment_method} size={24} />
                 </div>
-                <div>
-                  <p className="text-xs font-medium text-[#665B69]">Valor total cobrado</p>
-                  <p className="text-xl font-bold text-[#3E0049]">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#665B69]">Valor cobrado</p>
+                  <p className="text-lg font-bold text-[#3E0049] sm:text-xl">
                     {formatCurrencyBrl(selectedPayment.amount_cents)}
                   </p>
                   {selectedPayment.payment_method === 'credit_card' &&
@@ -817,11 +812,11 @@ export function AdminFinancePage() {
                     )}
                 </div>
               </div>
-              <div className="text-right">
+              <div className="shrink-0 text-right">
                 <Badge tone={STATUS_META[selectedPayment.status].tone}>
                   {STATUS_META[selectedPayment.status].label}
                 </Badge>
-                <p className="mt-1 text-xs text-[#665B69]">
+                <p className="mt-1 text-[11px] text-[#665B69]">
                   {GATEWAY_LABELS[selectedPayment.gateway] ?? selectedPayment.gateway} •{' '}
                   {METHOD_LABELS[selectedPayment.payment_method] ?? selectedPayment.payment_method}
                 </p>
@@ -830,41 +825,42 @@ export function AdminFinancePage() {
 
             <Button
               type="button"
+              size="sm"
               fullWidth
               variant="secondary"
               onClick={() => openPaymentReceipt(selectedPayment)}
             >
               <FileText className="h-4 w-4 text-[#3E0049]" />
-              Gerar Comprovante de Pagamento (PDF / PNG)
+              Gerar Comprovante (PDF / PNG)
             </Button>
 
             {/* IDs & Gateway Identifiers */}
-            <div className="space-y-2 rounded-2xl border border-[#E6DFD6] bg-white p-4 text-xs">
+            <div className="space-y-2 rounded-2xl border border-[#E6DFD6] bg-white p-3.5 text-xs">
               <p className="font-semibold uppercase tracking-wide text-[#594E5C]">
                 Identificadores da Transação
               </p>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[#665B69]">ID Interno:</span>
+                <span className="shrink-0 text-[#665B69]">ID Interno:</span>
                 <button
                   type="button"
                   onClick={() => copyText(selectedPayment.id, 'ID do pagamento')}
-                  className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#3E0049] hover:underline"
+                  className="inline-flex min-w-0 items-center gap-1.5 font-mono font-semibold text-[#3E0049] hover:underline"
                 >
-                  <span className="truncate max-w-[200px] sm:max-w-none">{selectedPayment.id}</span>
+                  <span className="truncate">{selectedPayment.id}</span>
                   <Copy className="h-3.5 w-3.5 shrink-0" />
                 </button>
               </div>
               {selectedPayment.provider_payment_id && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#665B69]">ID no Gateway:</span>
+                  <span className="shrink-0 text-[#665B69]">ID Gateway:</span>
                   <button
                     type="button"
                     onClick={() =>
                       copyText(selectedPayment.provider_payment_id!, 'ID do gateway')
                     }
-                    className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#1F1722] hover:underline"
+                    className="inline-flex min-w-0 items-center gap-1.5 font-mono font-semibold text-[#1F1722] hover:underline"
                   >
-                    <span>{selectedPayment.provider_payment_id}</span>
+                    <span className="truncate">{selectedPayment.provider_payment_id}</span>
                     <Copy className="h-3.5 w-3.5 shrink-0" />
                   </button>
                 </div>

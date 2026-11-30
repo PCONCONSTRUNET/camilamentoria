@@ -229,9 +229,9 @@ export function RenewalCheckoutModal({
               </div>
 
               {order.paymentMethod === 'pix' && (order.pixQrCode || order.pixCopyPaste) && (
-                <div className="space-y-3 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-4">
+                <div className="space-y-2.5 rounded-2xl border border-[#E8E1D9] bg-[#FAF8F5] p-3">
                   {order.pixQrCode && (
-                    <div className="flex flex-col items-center gap-2 rounded-xl border border-[#E8E1D9] bg-white p-3">
+                    <div className="flex flex-col items-center gap-1.5 rounded-xl border border-[#E8E1D9] bg-white p-2.5">
                       <img
                         src={
                           order.pixQrCode.startsWith('data:')
@@ -239,7 +239,7 @@ export function RenewalCheckoutModal({
                             : `data:image/png;base64,${order.pixQrCode}`
                         }
                         alt="QR Code Pix"
-                        className="h-40 w-40 object-contain"
+                        className="h-28 w-28 object-contain sm:h-32 sm:w-32"
                       />
                       <p className="text-[11px] font-medium text-[#564D58]">
                         Escaneie no app do seu banco para confirmar na hora
@@ -247,17 +247,18 @@ export function RenewalCheckoutModal({
                     </div>
                   )}
                   {order.pixCopyPaste && (
-                    <div className="space-y-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-[#3E0049]">
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#3E0049]">
                         Pix Copia e Cola
                       </p>
-                      <p className="break-all rounded-xl border border-[#E8E1D9] bg-white p-2.5 font-mono text-[11px] text-[#1F1722]">
+                      <p className="max-h-12 overflow-y-auto break-all rounded-xl border border-[#E8E1D9] bg-white px-2.5 py-1.5 font-mono text-[10px] leading-tight text-[#1F1722]">
                         {order.pixCopyPaste}
                       </p>
                       <Button
                         type="button"
                         size="sm"
                         variant="secondary"
+                        fullWidth
                         onClick={() => {
                           void navigator.clipboard?.writeText(order.pixCopyPaste ?? '');
                           showToast('Código Pix copiado.', 'success');

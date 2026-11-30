@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CreditCard, Lock } from 'lucide-react';
+import { BrandLogo } from '../brand/BrandLogo';
+import { MercadoPagoIcon } from '../ui/BrandChannelIcon';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
@@ -211,10 +213,14 @@ export function TransparentCardForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3.5">
-      <div className="flex items-center gap-2 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] px-3 py-2 text-[11px] text-[#433946]">
-        <Lock className="h-3.5 w-3.5 shrink-0 text-[#1C6445]" />
-        <span>Dados criptografados direto pelo Mercado Pago (nenhum número fica salvo no site).</span>
+    <form onSubmit={handleSubmit} className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] px-3 py-2">
+        <BrandLogo variant="transparent" size="xs" />
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C7E5F5] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#0F3F5C]">
+          <MercadoPagoIcon size={15} />
+          <Lock className="h-3 w-3 text-[#1C6445]" />
+          Seguro
+        </span>
       </div>
 
       <Input
@@ -280,7 +286,7 @@ export function TransparentCardForm({
       </Select>
 
       {/* Live Transparent Breakdown */}
-      <div className="space-y-1.5 rounded-2xl border border-[#DFD2E3] bg-[#FAF6FB] p-3.5 text-xs">
+      <div className="space-y-1 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-2.5 text-[11px]">
         <div className="flex items-center justify-between gap-2 text-[#594E5C]">
           <span>Valor do plano</span>
           <span className="font-semibold text-[#1F1722]">
@@ -290,16 +296,16 @@ export function TransparentCardForm({
         {selectedQuote.passThroughApplied && (
           <div className="flex items-center justify-between gap-2 text-[#7A5106]">
             <span>
-              Taxa / juros do cartão ({selectedQuote.installments}x •{' '}
+              Taxa do cartão ({selectedQuote.installments}x •{' '}
               {formatPercentBr(selectedQuote.feeRatePercent)})
             </span>
             <span className="font-semibold">+{formatCurrencyBrl(selectedQuote.feeCents)}</span>
           </div>
         )}
-        <div className="flex items-center justify-between gap-2 border-t border-[#DFD2E3] pt-2 text-sm font-bold text-[#3E0049]">
+        <div className="flex items-center justify-between gap-2 border-t border-[#DFD2E3] pt-1.5 text-xs font-bold text-[#3E0049]">
           <span>
-            Total a pagar{' '}
-            <span className="text-xs font-semibold text-[#594E5C]">
+            Total{' '}
+            <span className="text-[11px] font-semibold text-[#594E5C]">
               ({selectedQuote.installments}x de {formatCurrencyBrl(selectedQuote.installmentAmountCents)})
             </span>
           </span>
@@ -308,12 +314,12 @@ export function TransparentCardForm({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-[#F2CAD0] bg-[#FDF0F2] px-3.5 py-2.5 text-xs text-[#942435]">
+        <div className="rounded-xl border border-[#F2CAD0] bg-[#FDF0F2] px-3 py-2 text-xs text-[#942435]">
           {error}
         </div>
       )}
 
-      <Button type="submit" fullWidth size="lg" loading={processing} disabled={!sdkReady}>
+      <Button type="submit" fullWidth size="md" loading={processing} disabled={!sdkReady}>
         <CreditCard className="h-4 w-4" />
         {sdkReady
           ? `Pagar ${formatCurrencyBrl(selectedQuote.totalAmountCents)}${
