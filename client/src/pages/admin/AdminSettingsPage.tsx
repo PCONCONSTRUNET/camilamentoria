@@ -126,6 +126,7 @@ export function AdminSettingsPage() {
     Array<{ filename: string; sizeBytes: number; createdAt: string }>
   >([]);
   const [saving, setSaving] = useState(false);
+  const [disconnectingGoogle, setDisconnectingGoogle] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -212,6 +213,7 @@ export function AdminSettingsPage() {
     if (gParam === 'connected') {
       setTab('google');
       showToast('Conta Google conectada com sucesso!', 'success');
+      window.dispatchEvent(new Event('cim:admin-integrations-updated'));
     } else if (gParam === 'error') {
       setTab('google');
       showToast(`Erro OAuth Google: ${searchParams.get('reason') ?? 'falha'}`, 'error');
@@ -448,9 +450,24 @@ export function AdminSettingsPage() {
   }
 
   async function disconnectGoogle() {
-    await apiFetch('/api/admin/integrations/google/disconnect', { method: 'POST' });
-    showToast('Conta Google desconectada.', 'info');
-    await loadAll();
+    if (
+      !window.confirm(
+        'Deseja realmente desconectar o Google Meet/Agenda? Novos agendamentos não gerarão links automáticos até você conectar novamente.',
+      )
+    ) {
+      return;
+    }
+    setDisconnectingGoogle(true);
+    try {
+      await apiFetch('/api/admin/integrations/google/disconnect', { method: 'POST' });
+      showToast('Conta Google desconectada do sistema.', 'info');
+      window.dispatchEvent(new Event('cim:admin-integrations-updated'));
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao desconectar conta Google.', 'error');
+    } finally {
+      setDisconnectingGoogle(false);
+    }
   }
 
   async function createBackupNow() {
@@ -959,7 +976,12 @@ export function AdminSettingsPage() {
 
           <div className="flex flex-wrap gap-2.5">
             {googleStatus?.connected ? (
-              <Button variant="outline" size="sm" onClick={disconnectGoogle}>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={disconnectingGoogle}
+                onClick={disconnectGoogle}
+              >
                 <Unlink className="h-4 w-4" />
                 Desconectar conta Google
               </Button>

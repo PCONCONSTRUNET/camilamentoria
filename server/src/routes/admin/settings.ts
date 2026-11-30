@@ -11,6 +11,7 @@ import {
   listGatewayStatuses,
   readStoredGatewayCredentials,
   saveStoredGatewayConfig,
+  syncGatewayConfigsFromDb,
 } from '../../services/payments/PaymentService.js';
 import { MercadoPagoAdapter } from '../../services/payments/MercadoPagoAdapter.js';
 import {
@@ -396,6 +397,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
   router.get('/gateways', async (req, res, next) => {
     try {
       const db = getDb();
+      await syncGatewayConfigsFromDb(db);
       const s = await db.get<{
         active_payment_gateway: string;
         card_fee_passthrough_enabled: number;

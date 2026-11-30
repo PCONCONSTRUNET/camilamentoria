@@ -143,6 +143,7 @@ export function AdminGatewaysPage() {
     if (!mpParam) return;
     if (mpParam === 'connected') {
       showToast('Conta Mercado Pago conectada automaticamente!', 'success');
+      window.dispatchEvent(new Event('cim:admin-integrations-updated'));
       void refreshConfig();
       void loadAll();
     } else if (mpParam === 'error') {
@@ -244,10 +245,18 @@ export function AdminGatewaysPage() {
   }
 
   async function disconnectMercadoPagoOAuth() {
+    if (
+      !window.confirm(
+        'Deseja realmente desconectar o Mercado Pago do sistema? O checkout online será pausado até você conectar novamente.',
+      )
+    ) {
+      return;
+    }
     setDisconnectingOAuth(true);
     try {
       await apiFetch('/api/admin/integrations/mercadopago/disconnect', { method: 'POST' });
-      showToast('Conta Mercado Pago desconectada.', 'info');
+      showToast('Mercado Pago desconectado do sistema.', 'info');
+      window.dispatchEvent(new Event('cim:admin-integrations-updated'));
       await refreshConfig();
       await loadAll();
     } catch (err) {
@@ -440,6 +449,18 @@ export function AdminGatewaysPage() {
               <Sparkles className="h-4 w-4 text-[#009EE3]" />
               Testar conexão
             </Button>
+            {(mpGateway?.oauth?.connectionMode === 'oauth' || mpConfigured) && (
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                loading={disconnectingOAuth}
+                onClick={disconnectMercadoPagoOAuth}
+              >
+                <Unplug className="h-4 w-4" />
+                Desconectar
+              </Button>
+            )}
             <Button type="button" variant="secondary" size="sm" onClick={() => setConfigOpen(true)}>
               <Settings2 className="h-4 w-4" />
               Avançado / Manual

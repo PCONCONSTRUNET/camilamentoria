@@ -171,7 +171,7 @@ export function AdminLayout() {
     persistOrder(DEFAULT_ORDER);
   }
 
-  useEffect(() => {
+  const refreshDashboardNav = () => {
     apiFetch<{
       integrations: SidebarIntegrations;
       unreadNotificationsCount?: number;
@@ -185,6 +185,10 @@ export function AdminLayout() {
       .catch(() => {
         // Silent in sidebar if unavailable
       });
+  };
+
+  useEffect(() => {
+    refreshDashboardNav();
   }, [location.pathname]);
 
   useEffect(() => {
@@ -194,8 +198,15 @@ export function AdminLayout() {
         setUnreadNotifications(detail.unreadCount);
       }
     }
+    function handleIntegrationsSync() {
+      refreshDashboardNav();
+    }
     window.addEventListener('cim:admin-notifications-updated', handleNotifSync);
-    return () => window.removeEventListener('cim:admin-notifications-updated', handleNotifSync);
+    window.addEventListener('cim:admin-integrations-updated', handleIntegrationsSync);
+    return () => {
+      window.removeEventListener('cim:admin-notifications-updated', handleNotifSync);
+      window.removeEventListener('cim:admin-integrations-updated', handleIntegrationsSync);
+    };
   }, []);
 
   const google = integrations?.google;

@@ -4,7 +4,11 @@ import type { DbClient } from '../../db/connection.js';
 import { nowIso, SAO_PAULO_TZ } from '../../utils/timezone.js';
 import { newId } from '../../utils/crypto.js';
 import { GoogleCalendarMeetProvider } from '../../services/conference/GoogleCalendarMeetProvider.js';
-import { expireStalePendingPayments, listGatewayStatuses } from '../../services/payments/PaymentService.js';
+import {
+  expireStalePendingPayments,
+  listGatewayStatuses,
+  syncGatewayConfigsFromDb,
+} from '../../services/payments/PaymentService.js';
 import { notifyUsers } from '../../services/notifications/NotificationService.js';
 import { recordAuditLog } from '../../services/audit.js';
 
@@ -20,6 +24,7 @@ export function createAdminOverviewRouter(getDb: () => DbClient): Router {
   router.get('/dashboard', async (_req, res, next) => {
     try {
       const db = getDb();
+      await syncGatewayConfigsFromDb(db);
       await expireStalePendingPayments(db);
       const now = nowIso();
       const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000).toISOString();

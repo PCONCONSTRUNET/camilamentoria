@@ -218,6 +218,23 @@ export class GoogleCalendarMeetProvider implements ConferenceProvider {
   }
 
   async disconnect(): Promise<void> {
+    const rows = await this.db.all<{ access_token_enc: string; refresh_token_enc: string | null }>(
+      'SELECT access_token_enc, refresh_token_enc FROM google_oauth_tokens',
+    );
+    for (const row of rows) {
+      const encToken = row.refresh_token_enc ?? row.access_token_enc;
+      if (!encToken) continue;
+      try {
+        const token = decryptSecret(encToken);
+        await this.fetchFn('https://oauth2.googleapis.com/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token }).toString(),
+        });
+      } catch {
+        // Best-effort remote revocation; always purge local tokens below
+      }
+    }
     await this.db.run('DELETE FROM google_oauth_tokens');
   }
 
