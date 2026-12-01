@@ -46,7 +46,7 @@ export function MemberLoginPage() {
           <BrandLogo variant="transparent" size="xl" />
           <p className="mt-3 max-w-xs text-xs font-medium tracking-wide text-[#665B69]">
             {config?.platformTagline ??
-              'Desenvolvimento pessoal e profissional com hipnose integrativa'}
+              'Posicionamento profissional na prática — humanismo, técnica e resultado'}
           </p>
         </div>
 

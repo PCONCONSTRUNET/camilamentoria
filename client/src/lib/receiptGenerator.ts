@@ -298,7 +298,7 @@ export async function renderReceiptCanvas(input: ReceiptDocumentInput): Promise<
   ctx.textAlign = 'center';
   ctx.fillStyle = '#3E0049';
   ctx.font = '700 24px "Plus Jakarta Sans", Arial, sans-serif';
-  ctx.fillText('Mentoria ELO — Camila Machado (Hipnose Clínica Integrativa)', WIDTH / 2, HEIGHT - 155);
+  ctx.fillText('Mentoria ELO — Camila Machado (Posicionamento & Metodologia Autoral)', WIDTH / 2, HEIGHT - 155);
   ctx.fillStyle = '#665B69';
   ctx.font = '500 19px "Plus Jakarta Sans", Arial, sans-serif';
   ctx.fillText(

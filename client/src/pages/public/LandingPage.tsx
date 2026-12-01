@@ -12,7 +12,6 @@ import {
   ExternalLink,
   Eye,
   FileText,
-  Headphones,
   Layers,
   Lock,
   Menu,
@@ -46,20 +45,20 @@ import {
 
 const FAQ_ITEMS = [
   {
-    q: 'Como funcionam e quanto tempo duram as mentorias ao vivo?',
-    a: 'As sessões individuais têm duração mínima de 2 horas cada e acontecem ao vivo pelo Google Meet ou WhatsApp, em horários definidos no fuso de Brasília. Você acompanha a contagem regressiva e entra com um clique pela própria área de membros.',
+    q: 'Como funcionam as mentorias ao vivo e a entrega particular?',
+    a: 'Cada profissional é único: a entrega é particular e adaptada à sua realidade. As sessões individuais 1:1 têm duração mínima de 2 horas cada pelo Google Meet ou WhatsApp, com agendamentos no fuso de Brasília e lembretes automáticos.',
+  },
+  {
+    q: 'Quantas aulas e conteúdos fazem parte da metodologia?',
+    a: 'Você recebe uma estrutura completa de 6 a 12 aulas com metodologia autoral comprovada na prática, métodos para posicionamento e presença na mídia, estudos de caso e direcionamento para prospectar com segurança.',
+  },
+  {
+    q: 'O que significa o compromisso 50% meu e 50% seu?',
+    a: 'Ninguém cresce esperando apenas pelo outro. A mentoria entrega técnica, humanismo e estratégias já testadas na prática — metade vem do método e acompanhamento da Camila, e a outra metade da sua execução aplicada.',
   },
   {
     q: 'Consigo acessar tudo pelo celular?',
-    a: 'Sim. A plataforma foi desenvolvida prioritariamente para smartphones Android e iOS, funcionando inclusive como aplicativo instalável (PWA) com notificações e player contínuo de áudios e aulas.',
-  },
-  {
-    q: 'Como recebo meu acesso após a inscrição?',
-    a: 'Assim que o pagamento é confirmado, seu acesso aos módulos correspondentes é liberado automaticamente e você recebe as instruções para entrar na área de membros.',
-  },
-  {
-    q: 'Preciso já ter experiência prévia com hipnose integrativa?',
-    a: 'Não. Toda a jornada começa com os fundamentos, guias de respiração, áudios orientados e acompanhamento próximo para que você evolua no seu ritmo.',
+    a: 'Sim. A plataforma da Mentoria ELO funciona direto no celular e como aplicativo instalável (PWA), com notificações de lembretes, anotações pessoais nas aulas e estudos de caso no seu ritmo.',
   },
 ];
 
@@ -211,7 +210,7 @@ export function LandingPage() {
                   </Link>
                   {[
                     { href: '#apresentacao', label: 'Apresentação em Vídeo', icon: PlayCircle },
-                    { href: '#metodo', label: 'Método Integrativo', icon: Compass },
+                    { href: '#metodo', label: 'Metodologia ELO', icon: Compass },
                     ...(hasMentorBio
                       ? [{ href: '#sobre', label: 'Sobre a Mentora', icon: UserCheck }]
                       : []),
@@ -360,12 +359,12 @@ export function LandingPage() {
       <section className="mx-auto max-w-5xl px-4 pb-10 pt-8 md:px-6 md:pb-14 md:pt-12">
         <div className="mx-auto max-w-2xl text-center">
           <h1 className="font-display text-3xl font-semibold leading-[1.12] text-[#3E0049] sm:text-5xl">
-            Desenvolvimento pessoal e profissional com profundidade e clareza
+            Posicionamento profissional definitivo na prática e com resultado
           </h1>
 
           <p className="mt-3.5 text-sm leading-relaxed text-[#564D58] sm:text-base">
-            Um ambiente reservado e acolhedor para fortalecer sua autonomia emocional e acelerar
-            seus próximos passos com acompanhamento próximo.
+            Humanismo e técnica unidos em uma metodologia autoral comprovada para você demonstrar o
+            que entrega de fato, ganhar presença na mídia, prospectar clientes e prosperar.
           </p>
 
           <div className="mt-5 flex justify-center">
@@ -413,23 +412,24 @@ export function LandingPage() {
         <div className="mx-auto max-w-5xl px-4 md:px-6">
           <div className="mb-6 text-center md:mb-8">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
-              Método Integrativo
+              Metodologia ELO
             </p>
             <h2 className="mt-1 font-display text-2xl font-semibold text-[#3E0049] sm:text-4xl">
-              Estrutura pensada para sua evolução contínua
+              Entrega particular pensada para o seu posicionamento
             </h2>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4">
             <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F4ECF6] text-[#3E0049] sm:h-11 sm:w-11 sm:rounded-2xl">
-                <Headphones className="h-4 w-4 sm:h-5 sm:w-5" />
+                <Sparkles className="h-4 w-4 sm:h-5 sm:w-5" />
               </span>
               <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                Hipnose Integrativa
+                Método Autoral na Prática
               </h3>
               <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Áudios guiados e práticas para foco, tranquilidade emocional e clareza mental.
+                Práticas autorais testadas com resultado real, unindo humanismo e técnica para
+                posicionar e prospectar.
               </p>
             </Card>
 
@@ -438,10 +438,11 @@ export function LandingPage() {
                 <Calendar className="h-4 w-4 sm:h-5 sm:w-5" />
               </span>
               <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                Mentorias ao Vivo
+                Entrega Particular 1:1
               </h3>
               <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Sessões individuais 1:1 com duração mínima de 2 horas via Google Meet ou WhatsApp e lembretes automáticos.
+                Cada profissional é único: sessões individuais (mín. 2h) via Google Meet ou WhatsApp
+                adaptadas ao seu momento.
               </p>
             </Card>
 
@@ -450,10 +451,11 @@ export function LandingPage() {
                 <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" />
               </span>
               <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                Experiência Mobile
+                6 a 12 Aulas &amp; Mídia
               </h3>
               <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Área de membros simples no celular ou instalada como app (PWA), pronta no seu ritmo.
+                Estrutura completa com estudos de caso, métodos para desenvolvimento na mídia e
+                demonstração real do que você entrega.
               </p>
             </Card>
 
@@ -462,10 +464,11 @@ export function LandingPage() {
                 <Compass className="h-4 w-4 sm:h-5 sm:w-5" />
               </span>
               <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                Trilha Progressiva
+                Parceria 50% / 50%
               </h3>
               <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Aulas organizadas por módulos com anotações pessoais e retomada de onde parou.
+                Ninguém cresce esperando só pelo outro: 50% de método e entrega da mentora, 50% de
+                execução aplicada por você.
               </p>
             </Card>
           </div>

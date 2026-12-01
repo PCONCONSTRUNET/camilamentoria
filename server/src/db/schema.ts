@@ -1,9 +1,9 @@
 import type { DbClient } from './connection.js';
 
-const DEFAULT_TERMS = `TERMOS DE USO — CAMILA INTEGRATIVA MENTORIA
+const DEFAULT_TERMS = `TERMOS DE USO — MENTORIA ELO
 
 1. Objeto e Aceite
-A plataforma Camila Integrativa Mentoria oferece programas de desenvolvimento pessoal e profissional com hipnose integrativa, conteúdos gravados, materiais complementares e mentorias ao vivo. Ao acessar a área de membros ou contratar qualquer programa, o usuário concorda integralmente com estes termos.
+A plataforma Mentoria ELO oferece programas de posicionamento profissional e metodologia autoral na prática, de 6 a 12 aulas, estudos de caso, métodos para desenvolvimento na mídia, materiais complementares e mentorias ao vivo. Ao acessar a área de membros ou contratar qualquer programa, o usuário concorda integralmente com estes termos.
 
 2. Acesso Individual e Intransferível
 O acesso à área de membros, aulas e links de mentoria é estritamente pessoal e intransferível, sendo vedado o compartilhamento de credenciais, reprodução, distribuição ou comercialização dos materiais protegidos.
@@ -12,9 +12,9 @@ O acesso à área de membros, aulas e links de mentoria é estritamente pessoal 
 As sessões ao vivo acontecem na data e horário agendados (fuso America/Sao_Paulo) via link de videoconferência oficial disponibilizado na plataforma.
 
 4. Propriedade Intelectual
-Todo o conteúdo da plataforma pertence à Camila Integrativa Mentoria, protegido pela legislação aplicável.`;
+Todo o conteúdo da plataforma pertence à Mentoria ELO, protegido pela legislação aplicável.`;
 
-const DEFAULT_PRIVACY = `POLÍTICA DE PRIVACIDADE (LGPD) — CAMILA INTEGRATIVA MENTORIA
+const DEFAULT_PRIVACY = `POLÍTICA DE PRIVACIDADE (LGPD) — MENTORIA ELO
 
 1. Tratamento de Dados Pessoais
 Em conformidade com a Lei Geral de Proteção de Dados (Lei nº 13.709/2018), coletamos apenas os dados necessários para autenticação, gestão de mentorias, histórico financeiro e entrega dos conteúdos contratados (nome completo, e-mail, telefone e registros de progresso).
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
 CREATE TABLE IF NOT EXISTS platform_settings (
   id INTEGER PRIMARY KEY CHECK(id = 1),
   platform_name TEXT NOT NULL DEFAULT 'Mentoria ELO',
-  platform_tagline TEXT NOT NULL DEFAULT 'Desenvolvimento pessoal e profissional com hipnose integrativa',
+  platform_tagline TEXT NOT NULL DEFAULT 'Posicionamento profissional na prática — humanismo, técnica e resultado',
   logo_variant TEXT NOT NULL DEFAULT 'transparent',
   primary_color TEXT NOT NULL DEFAULT '#3E0049',
   accent_color TEXT NOT NULL DEFAULT '#C98C0E',
@@ -698,16 +698,19 @@ export async function initializeSchema(db: DbClient): Promise<void> {
   const existingSettings = await db.get<{
     id: number;
     platform_name?: string;
+    platform_tagline?: string;
     whatsapp_number?: string;
     contact_email?: string;
     instagram_url?: string;
     privacy_policy?: string;
     refund_policy?: string;
   }>(
-    'SELECT id, platform_name, whatsapp_number, contact_email, instagram_url, privacy_policy, refund_policy FROM platform_settings WHERE id = 1',
+    'SELECT id, platform_name, platform_tagline, whatsapp_number, contact_email, instagram_url, privacy_policy, refund_policy FROM platform_settings WHERE id = 1',
   );
 
   const OFFICIAL_PLATFORM_NAME = 'Mentoria ELO';
+  const OFFICIAL_PLATFORM_TAGLINE =
+    'Posicionamento profissional na prática — humanismo, técnica e resultado';
   const OFFICIAL_WHATSAPP = '5548999287685';
   const OFFICIAL_EMAIL = 'mentoriaelo@proton.me';
   const OFFICIAL_INSTAGRAM = 'https://www.instagram.com/eu.camilahipnoseintegrativa/';
@@ -716,9 +719,10 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     const now = new Date().toISOString();
     await db.run(
       `INSERT INTO platform_settings (
-        id, platform_name, whatsapp_number, contact_email, instagram_url, terms_of_use, privacy_policy, refund_policy, updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, platform_name, platform_tagline, whatsapp_number, contact_email, instagram_url, terms_of_use, privacy_policy, refund_policy, updated_at
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       OFFICIAL_PLATFORM_NAME,
+      OFFICIAL_PLATFORM_TAGLINE,
       OFFICIAL_WHATSAPP,
       OFFICIAL_EMAIL,
       OFFICIAL_INSTAGRAM,
@@ -737,6 +741,16 @@ export async function initializeSchema(db: DbClient): Promise<void> {
       await db.run(
         'UPDATE platform_settings SET platform_name = ? WHERE id = 1',
         OFFICIAL_PLATFORM_NAME,
+      );
+    }
+    if (
+      !existingSettings.platform_tagline ||
+      existingSettings.platform_tagline ===
+        'Desenvolvimento pessoal e profissional com hipnose integrativa'
+    ) {
+      await db.run(
+        'UPDATE platform_settings SET platform_tagline = ? WHERE id = 1',
+        OFFICIAL_PLATFORM_TAGLINE,
       );
     }
     if (!existingSettings.whatsapp_number || existingSettings.whatsapp_number === '5511999990000') {

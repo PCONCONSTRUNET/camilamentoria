@@ -70,8 +70,9 @@ export function PlansPage() {
             Planos disponíveis para a sua jornada
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-[#564D58] sm:text-base">
-            Escolha o acompanhamento ideal para o seu momento. Todos os programas contam com acesso
-            individual e liberação automática após confirmação.
+            Escolha o acompanhamento ideal para o seu posicionamento profissional. Entrega
+            particular (1:1), de 6 a 12 aulas práticas, estudos de caso e acesso imediato após a
+            confirmação.
           </p>
           <div className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#1C6445]">
             <ShieldCheck className="h-4 w-4" />
