@@ -4,6 +4,7 @@ import { newId } from '../../utils/crypto.js';
 import { nowIso, formatDateTimeBr } from '../../utils/timezone.js';
 import { sendEmail } from '../email/mailer.js';
 import { dispatchPushToUser } from './WebPushService.js';
+import { isOneSignalConfigured, sendOneSignalPush } from './OneSignalService.js';
 import { getAuthorizedGroupMentorshipMemberIds } from '../access/AccessService.js';
 
 export type NotificationType =
@@ -69,6 +70,27 @@ export async function notifyUsers(
     await createNotification(db, { ...payload, userId });
   }
   return uniqueIds.length;
+}
+
+/**
+ * Dispatches real-time OneSignal push notifications to active admin accounts
+ * when key management events occur (payments, refunds, testimonials, etc.).
+ */
+export async function notifyAdminsPush(
+  db: DbExecutor,
+  payload: { title: string; body: string; url?: string },
+): Promise<void> {
+  if (!isOneSignalConfigured()) return;
+  const admins = await db.all<{ id: string }>(
+    "SELECT id FROM users WHERE role = 'admin' AND status = 'active'",
+  );
+  if (admins.length === 0) return;
+  await sendOneSignalPush({
+    externalUserIds: admins.map((a) => a.id),
+    title: payload.title,
+    body: payload.body,
+    url: payload.url ?? '/studio-elo-7k9m/notificacoes',
+  });
 }
 
 /**

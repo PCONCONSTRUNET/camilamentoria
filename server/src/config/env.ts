@@ -59,6 +59,11 @@ export const env = {
   stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
 
+  // OneSignal Web Push
+  oneSignalAppId: (process.env.ONESIGNAL_APP_ID ?? '').trim(),
+  oneSignalSafariWebId: (process.env.ONESIGNAL_SAFARI_WEB_ID ?? '').trim(),
+  oneSignalRestApiKey: (process.env.ONESIGNAL_REST_API_KEY ?? '').trim(),
+
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? '',
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? '',
   vapidSubject: process.env.VAPID_SUBJECT ?? 'mailto:contato@camilaintegrativa.com.br',

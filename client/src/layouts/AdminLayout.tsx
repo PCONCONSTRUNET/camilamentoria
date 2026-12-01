@@ -29,6 +29,7 @@ import { GoogleMeetIcon } from '../components/ui/BrandChannelIcon';
 import { BrandLogo } from '../components/brand/BrandLogo';
 import { useAuth } from '../context/AuthContext';
 import { BottomSheet } from '../components/ui/BottomSheet';
+import { PushOptInPrompt } from '../components/ui/PushOptInPrompt';
 import { apiFetch } from '../lib/api';
 
 interface SidebarIntegrations {
@@ -612,6 +613,8 @@ export function AdminLayout() {
           Encerrar sessão administrativa
         </button>
       </BottomSheet>
+
+      <PushOptInPrompt portal="admin" user={user} />
     </div>
   );
 }

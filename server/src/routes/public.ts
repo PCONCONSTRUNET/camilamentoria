@@ -69,6 +69,8 @@ export function createPublicRouter(getDb: () => DbClient): Router {
         },
         mercadoPagoPublicKey: env.mercadoPagoPublicKey || null,
         vapidPublicKey: vapid.publicKey,
+        oneSignalAppId: env.oneSignalAppId || null,
+        oneSignalSafariWebId: env.oneSignalSafariWebId || null,
         isDevelopment: !env.isProd,
       });
     } catch (err) {

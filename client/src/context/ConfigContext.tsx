@@ -41,6 +41,8 @@ export interface PublicConfig {
   };
   mercadoPagoPublicKey?: string | null;
   vapidPublicKey: string | null;
+  oneSignalAppId?: string | null;
+  oneSignalSafariWebId?: string | null;
   isDevelopment: boolean;
 }
 

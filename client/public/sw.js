@@ -1,9 +1,6 @@
-const CACHE_NAME = 'mentoria-elo-shell-v3';
+const CACHE_NAME = 'mentoria-elo-shell-v4';
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
-  '/brand/logo-sem-fundo.png',
-  '/brand/logo-com-fundo.png',
-  '/brand/selo-garantia.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/pix.png',
@@ -54,46 +51,4 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then((cached) => cached || fetch(request)),
     );
   }
-});
-
-self.addEventListener('push', (event) => {
-  let payload = {
-    title: 'Mentoria ELO',
-    body: 'Você tem uma nova atualização na sua área de membros.',
-    url: '/app',
-  };
-  try {
-    if (event.data) {
-      payload = { ...payload, ...event.data.json() };
-    }
-  } catch {
-    if (event.data) {
-      payload.body = event.data.text();
-    }
-  }
-
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      data: { url: payload.url || '/app' },
-    }),
-  );
-});
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/app';
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if ('focus' in client) {
-          client.navigate(targetUrl);
-          return client.focus();
-        }
-      }
-      return self.clients.openWindow(targetUrl);
-    }),
-  );
 });

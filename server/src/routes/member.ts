@@ -11,7 +11,7 @@ import {
   getMemberContentAccess,
 } from '../services/access/AccessService.js';
 import { recordAuditLog } from '../services/audit.js';
-import { runSubscriptionExpirySweep } from '../services/notifications/NotificationService.js';
+import { notifyAdminsPush, runSubscriptionExpirySweep } from '../services/notifications/NotificationService.js';
 import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { uploadExerciseAttachment, uploadPublicImage, parseTestimonialPhotos } from '../utils/uploads.js';
@@ -1199,6 +1199,12 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         ipAddress: req.ip,
       });
 
+      void notifyAdminsPush(db, {
+        title: 'Nova solicitação de reembolso',
+        body: `${req.user!.fullName} solicitou reembolso de "${payment.product_name}".`,
+        url: '/studio-elo-7k9m/reembolsos',
+      }).catch(() => {});
+
       const created = await db.get('SELECT * FROM refund_requests WHERE id = ?', id);
       res.status(201).json({ refundRequest: created });
     } catch (err) {
@@ -1286,6 +1292,12 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         metadata: { rating: d.rating, photosCount: d.photos.length },
         ipAddress: req.ip,
       });
+
+      void notifyAdminsPush(db, {
+        title: 'Novo depoimento para aprovar',
+        body: `${authorName} enviou uma avaliação (${d.rating}★) na Mentoria ELO.`,
+        url: '/studio-elo-7k9m/configuracoes?tab=sobre',
+      }).catch(() => {});
 
       const created = await db.get<Record<string, unknown>>(
         'SELECT id, author_name, rating, author_role, quote, photos_json, status, featured, created_at FROM testimonials WHERE id = ?',

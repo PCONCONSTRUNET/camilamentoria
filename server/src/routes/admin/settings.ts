@@ -107,6 +107,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
           gateways: listGatewayStatuses(),
           livekitReady: LiveKitPlaceholderProvider.isConfigured(),
           vapidConfigured: Boolean(env.vapidPublicKey && env.vapidPrivateKey),
+          oneSignalConfigured: Boolean(env.oneSignalAppId && env.oneSignalRestApiKey),
           smtpConfigured: Boolean(env.smtpHost && env.smtpUser),
         },
       });

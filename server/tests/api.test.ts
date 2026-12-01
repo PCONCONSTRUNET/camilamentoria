@@ -1857,3 +1857,98 @@ test('Simultaneous Admin and Member browser sessions stay isolated and scoped on
     await db.close();
   }
 });
+
+test('OneSignal push delivery targets member/admin external_id and public config exposes only safe IDs', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevFetch = globalThis.fetch;
+  const prevAppId = env.oneSignalAppId;
+  const prevSafariId = env.oneSignalSafariWebId;
+  const prevRestKey = env.oneSignalRestApiKey;
+
+  try {
+    env.oneSignalAppId = '2747a5f5-9052-4558-a8ec-3bd02316f2a8';
+    env.oneSignalSafariWebId = 'web.onesignal.auto.15df0189-2d21-4404-bd16-e27bc91473d8';
+    env.oneSignalRestApiKey = 'os_v2_app_test_secret_key';
+
+    const cfgRes = await prevFetch(`${baseUrl}/api/public/config`);
+    assert.equal(cfgRes.status, 200);
+    const cfgData = (await cfgRes.json()) as Record<string, unknown>;
+    assert.equal(cfgData.oneSignalAppId, env.oneSignalAppId);
+    assert.equal(cfgData.oneSignalSafariWebId, env.oneSignalSafariWebId);
+    assert.equal('oneSignalRestApiKey' in cfgData, false);
+
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const settingsRes = await prevFetch(`${baseUrl}/api/admin/settings`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(settingsRes.status, 200);
+    const settingsData = (await settingsRes.json()) as {
+      integrations: { oneSignalConfigured?: boolean };
+    };
+    assert.equal(settingsData.integrations.oneSignalConfigured, true);
+
+    const pushCalls: Array<{ url: string; auth: string; body: Record<string, unknown> }> = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://api.onesignal.com/')) {
+        const headers = new Headers(init?.headers);
+        pushCalls.push({
+          url,
+          auth: headers.get('Authorization') ?? '',
+          body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+        });
+        return new Response(JSON.stringify({ id: 'os-msg-1', recipients: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return prevFetch(input as string | URL | Request, init);
+    }) as typeof fetch;
+
+    const { createNotification, notifyAdminsPush } = await import(
+      '../src/services/notifications/NotificationService.js'
+    );
+
+    const marianaRow = await db.get<{ id: string }>(
+      "SELECT id FROM users WHERE email = 'mariana@exemplo.com' LIMIT 1",
+    );
+    assert.ok(marianaRow?.id);
+
+    await createNotification(db, {
+      userId: marianaRow.id,
+      type: 'mentorship_scheduled',
+      title: 'Mentoria agendada',
+      body: 'Sua sessão foi marcada para amanhã.',
+      linkUrl: '/app/mentorias',
+    });
+
+    await notifyAdminsPush(db, {
+      title: 'Novo pagamento aprovado!',
+      body: 'Pagamento confirmado.',
+      url: '/studio-elo-7k9m/financeiro',
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(pushCalls.length, 2);
+    assert.equal(pushCalls[0].url, 'https://api.onesignal.com/notifications?c=push');
+    assert.equal(pushCalls[0].auth, 'Basic os_v2_app_test_secret_key');
+    assert.deepEqual((pushCalls[0].body.include_aliases as { external_id: string[] }).external_id, [
+      marianaRow.id,
+    ]);
+
+    const adminRow = await db.get<{ id: string }>(
+      "SELECT id FROM users WHERE role = 'admin' LIMIT 1",
+    );
+    assert.deepEqual((pushCalls[1].body.include_aliases as { external_id: string[] }).external_id, [
+      adminRow!.id,
+    ]);
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.oneSignalAppId = prevAppId;
+    env.oneSignalSafariWebId = prevSafariId;
+    env.oneSignalRestApiKey = prevRestKey;
+    server.close();
+    await db.close();
+  }
+});

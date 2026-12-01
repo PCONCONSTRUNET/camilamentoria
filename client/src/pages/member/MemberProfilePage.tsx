@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Award,
-  BellRing,
   CalendarClock,
   Camera,
   CheckCircle2,
@@ -30,6 +29,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
+import { PushDeviceControl } from '../../components/ui/PushDeviceControl';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
 import { CertificatePreviewModal } from '../../components/certificates/CertificatePreviewModal';
 import {
@@ -51,7 +51,6 @@ import {
   formatCurrencyBrl,
   formatDateTimeSp,
   formatPhoneBrMask,
-  urlBase64ToUint8Array,
   type BillingCycle,
 } from '../../lib/api';
 import { uploadFileSmart } from '../../lib/r2Upload';
@@ -229,11 +228,6 @@ export function MemberProfilePage() {
   const [renewTarget, setRenewTarget] = useState<RenewableSubscriptionInfo | null>(null);
   const [evalModalOpen, setEvalModalOpen] = useState(false);
 
-  const [pushSupported] = useState(
-    () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window,
-  );
-  const [pushActive, setPushActive] = useState(false);
-
   async function loadProfile() {
     const res = await apiFetch<ProfileData>('/api/member/profile');
     setProfile(res);
@@ -261,14 +255,6 @@ export function MemberProfilePage() {
       setSearchParams(next, { replace: true });
     }
   }, [profile, searchParams]);
-
-  useEffect(() => {
-    if (!pushSupported) return;
-    navigator.serviceWorker.ready
-      .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => setPushActive(Boolean(sub)))
-      .catch(() => {});
-  }, [pushSupported]);
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -335,34 +321,6 @@ export function MemberProfilePage() {
       showToast(err instanceof ApiError ? err.message : 'Erro ao alterar senha.', 'error');
     } finally {
       setChangingPass(false);
-    }
-  }
-
-  async function enablePushNotifications() {
-    if (!pushSupported || !config?.vapidPublicKey) {
-      showToast('Notificações push não suportadas neste navegador.', 'info');
-      return;
-    }
-    try {
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        showToast('Permissão de notificação negada no dispositivo.', 'error');
-        return;
-      }
-      const reg = await navigator.serviceWorker.ready;
-      const appServerKey = urlBase64ToUint8Array(config.vapidPublicKey);
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey.buffer as ArrayBuffer,
-      });
-      await apiFetch('/api/member/push/subscribe', {
-        method: 'POST',
-        body: JSON.stringify(sub.toJSON()),
-      });
-      setPushActive(true);
-      showToast('Notificações push ativadas no dispositivo!', 'success');
-    } catch {
-      showToast('Não foi possível ativar notificações push neste dispositivo.', 'error');
     }
   }
 
@@ -1180,29 +1138,7 @@ export function MemberProfilePage() {
             'Gerencie suas notificações, senha de acesso e documentos legais.',
           )}
           <Card className="space-y-4">
-            {pushSupported && (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] p-3.5">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#1F1722]">
-                    Notificações no dispositivo
-                  </p>
-                  <p className="text-xs text-[#665B69]">
-                    Receba lembretes de mentorias e novos conteúdos via PWA.
-                  </p>
-                </div>
-                {pushActive ? (
-                  <Badge tone="success">
-                    <CheckCircle2 className="h-3 w-3" />
-                    Ativo
-                  </Badge>
-                ) : (
-                  <Button size="sm" variant="secondary" onClick={enablePushNotifications}>
-                    <BellRing className="h-4 w-4" />
-                    Ativar
-                  </Button>
-                )}
-              </div>
-            )}
+            <PushDeviceControl userId={profile.user.id} role="member" />
 
             <form
               onSubmit={handlePasswordChange}

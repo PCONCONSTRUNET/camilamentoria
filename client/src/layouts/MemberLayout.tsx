@@ -20,6 +20,8 @@ import { FloatingNavbar } from '../components/ui/FloatingNavbar';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { PageSkeleton } from '../components/ui/PageSkeleton';
+import { PushOptInPrompt } from '../components/ui/PushOptInPrompt';
+import { useAuth } from '../context/AuthContext';
 import { useConfig } from '../context/ConfigContext';
 import { useToast } from '../context/ToastContext';
 import { apiFetch, ApiError, formatDateTimeSp } from '../lib/api';
@@ -44,6 +46,7 @@ interface MemberNotificationItem {
 }
 
 export function MemberLayout() {
+  const { user } = useAuth();
   const { config } = useConfig();
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -393,6 +396,8 @@ export function MemberLayout() {
         </div>,
           document.body,
         )}
+
+      <PushOptInPrompt portal="member" user={user} />
     </div>
   );
 }

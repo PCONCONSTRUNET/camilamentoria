@@ -3,7 +3,7 @@ import { env } from '../../config/env.js';
 import { decryptSecret, encryptSecret, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { recordAuditLog } from '../audit.js';
-import { createNotification } from '../notifications/NotificationService.js';
+import { createNotification, notifyAdminsPush } from '../notifications/NotificationService.js';
 import { EfiAdapter } from './EfiAdapter.js';
 import { MercadoPagoAdapter } from './MercadoPagoAdapter.js';
 import { StripeAdapter } from './StripeAdapter.js';
@@ -136,7 +136,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
   paymentId: string | null;
   enrollmentCreated: boolean;
 }> {
-  return input.db.transaction(async (tx) => {
+  const result = await input.db.transaction(async (tx) => {
     if (input.provider && input.eventId) {
       const existingEvent = await tx.get(
         'SELECT id FROM webhook_events WHERE provider = ? AND event_id = ?',
@@ -361,6 +361,16 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
       enrollmentCreated,
     };
   });
+
+  if (result.ok && !result.deduplicated && input.targetStatus === 'approved') {
+    void notifyAdminsPush(input.db, {
+      title: 'Novo pagamento aprovado!',
+      body: `Pagamento confirmado (${input.provider ?? 'gateway'}). Acesse o financeiro para ver detalhes.`,
+      url: '/studio-elo-7k9m/financeiro',
+    }).catch(() => {});
+  }
+
+  return result;
 }
 
 export const PENDING_PAYMENT_EXPIRY_MINUTES = 15;

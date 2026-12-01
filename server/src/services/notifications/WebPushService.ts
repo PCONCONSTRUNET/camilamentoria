@@ -1,6 +1,7 @@
 import webPush from 'web-push';
 import type { DbExecutor } from '../../db/connection.js';
 import { env } from '../../config/env.js';
+import { isOneSignalConfigured, sendOneSignalPush } from './OneSignalService.js';
 
 let generatedDevKeys: { publicKey: string; privateKey: string } | null = null;
 
@@ -30,6 +31,15 @@ export async function dispatchPushToUser(
   userId: string,
   payload: { title: string; body: string; url?: string },
 ): Promise<void> {
+  if (isOneSignalConfigured()) {
+    await sendOneSignalPush({
+      externalUserIds: [userId],
+      title: payload.title,
+      body: payload.body,
+      url: payload.url ?? '/app',
+    });
+  }
+
   const keys = getVapidKeys();
   if (!keys) return;
 

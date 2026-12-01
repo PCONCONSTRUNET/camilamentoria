@@ -64,6 +64,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       setMemberUser(data.user);
     }
+    try {
+      sessionStorage.setItem(`elo_fresh_login_${data.user.role}`, '1');
+      localStorage.removeItem(`elo_push_dismissed_${data.user.role}_${data.user.id}`);
+    } catch {
+      // ignore storage errors
+    }
     return data.user;
   }
 

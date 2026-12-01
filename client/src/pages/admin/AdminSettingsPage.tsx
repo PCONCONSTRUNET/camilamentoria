@@ -29,10 +29,12 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { PushDeviceControl } from '../../components/ui/PushDeviceControl';
 import { GoogleMeetIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
 import { apiFetch, ApiError, formatDateTimeSp, type TestimonialItem } from '../../lib/api';
 import { uploadFileSmart } from '../../lib/r2Upload';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useConfig } from '../../context/ConfigContext';
 
@@ -48,11 +50,12 @@ const TABS: Array<{
   { id: 'video', label: 'Vídeo na Home', icon: Video },
   { id: 'mentorias', label: 'Mentorias & Pagamentos', icon: CreditCard },
   { id: 'google', label: 'Google Meet / Agenda', icon: Calendar },
-  { id: 'seguranca', label: 'Segurança & Senha', icon: LockKeyhole },
+  { id: 'seguranca', label: 'Segurança & Push', icon: LockKeyhole },
   { id: 'backups', label: 'Backups', icon: Database },
 ];
 
 export function AdminSettingsPage() {
+  const { user } = useAuth();
   const { showToast } = useToast();
   const { refreshConfig } = useConfig();
   const [searchParams] = useSearchParams();
@@ -1006,13 +1009,26 @@ export function AdminSettingsPage() {
         </Card>
       )}
 
-      {/* Tab 5: Admin Security & Password */}
+      {/* Tab 5: Admin Security, Push & Password */}
       {tab === 'seguranca' && (
-        <Card className="max-w-xl space-y-4">
-          <div>
-            <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
-              Alterar Senha da Administradora
-            </h2>
+        <div className="max-w-xl space-y-4">
+          <Card className="space-y-3">
+            <div>
+              <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                Notificações Push (OneSignal)
+              </h2>
+              <p className="mt-0.5 text-xs text-[#665B69]">
+                Ative ou desative alertas neste aparelho para acompanhar vendas, pedidos de reembolso e depoimentos em tempo real.
+              </p>
+            </div>
+            <PushDeviceControl userId={user?.id} role="admin" />
+          </Card>
+
+          <Card className="space-y-4">
+            <div>
+              <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                Alterar Senha da Administradora
+              </h2>
             <p className="mt-0.5 text-xs text-[#665B69]">
               Substitua a senha inicial da conta administrativa com segurança. Sessões antigas em
               outros dispositivos serão encerradas automaticamente.
@@ -1043,14 +1059,15 @@ export function AdminSettingsPage() {
               onChange={(e) => setConfirmPassword(e.target.value)}
               required
             />
-            <div className="flex justify-end pt-1">
-              <Button type="submit" loading={savingPassword}>
-                <LockKeyhole className="h-4 w-4" />
-                Atualizar senha administrativa
-              </Button>
-            </div>
-          </form>
-        </Card>
+              <div className="flex justify-end pt-1">
+                <Button type="submit" loading={savingPassword}>
+                  <LockKeyhole className="h-4 w-4" />
+                  Atualizar senha administrativa
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
       )}
 
       {/* Tab 6: Backups */}
