@@ -8,6 +8,7 @@ import { hashPassword, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { revokeUserSessions } from '../../middleware/auth.js';
 import { recordAuditLog } from '../../services/audit.js';
+import { sendEmail } from '../../services/email/mailer.js';
 import { createNotification } from '../../services/notifications/NotificationService.js';
 import { expireStalePendingPayments } from '../../services/payments/PaymentService.js';
 import { isR2StorageRef } from '../../services/storage/R2StorageService.js';
@@ -20,6 +21,16 @@ const createClientSchema = z.object({
   status: z.enum(['active', 'pending', 'suspended']).default('active'),
   adminNotes: z.string().optional().default(''),
   initialProductId: z.string().optional(),
+  initialProductIds: z.array(z.string().min(1)).optional(),
+  accessDurationDays: z.number().int().positive().nullable().optional(),
+  individualMentorshipsGranted: z.number().int().min(0).optional(),
+  sendWelcomeEmail: z.boolean().optional().default(true),
+});
+
+const resetClientPasswordSchema = z.object({
+  password: z.string().min(8, 'A nova senha deve ter ao menos 8 caracteres.'),
+  activateIfPending: z.boolean().optional().default(true),
+  sendEmailNotification: z.boolean().optional().default(true),
 });
 
 const updateClientSchema = z.object({
@@ -175,37 +186,58 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       const id = newId();
       const now = nowIso();
       const passwordHash = await hashPassword(parsed.data.password);
+      const cleanName = parsed.data.fullName.trim();
+      const cleanPhone = parsed.data.phone.trim();
 
-      await db.run(
-        `INSERT INTO users (
-          id, role, full_name, email, phone, password_hash, status, admin_notes, lgpd_consent_at, created_at, updated_at
-        ) VALUES (?, 'member', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        id,
-        parsed.data.fullName.trim(),
-        email,
-        parsed.data.phone.trim(),
-        passwordHash,
-        parsed.data.status,
-        parsed.data.adminNotes,
-        now,
-        now,
-        now,
+      const productIds = Array.from(
+        new Set([
+          ...(parsed.data.initialProductIds ?? []),
+          ...(parsed.data.initialProductId ? [parsed.data.initialProductId] : []),
+        ].filter(Boolean)),
       );
 
-      if (parsed.data.initialProductId) {
-        const product = await db.get<{
-          id: string;
-          name: string;
-          individual_mentorships_count: number;
-          group_mentorships_access: number;
-          access_duration_days: number | null;
-        }>('SELECT * FROM products WHERE id = ?', parsed.data.initialProductId);
+      const grantedProducts: Array<{ id: string; name: string }> = [];
 
-        if (product) {
-          const expiresAt = product.access_duration_days
-            ? addDaysIso(now, product.access_duration_days)
-            : null;
-          await db.run(
+      await withTransaction(db, async (tx) => {
+        await tx.run(
+          `INSERT INTO users (
+            id, role, full_name, email, phone, password_hash, status, admin_notes, lgpd_consent_at, created_at, updated_at
+          ) VALUES (?, 'member', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          cleanName,
+          email,
+          cleanPhone,
+          passwordHash,
+          parsed.data.status,
+          parsed.data.adminNotes,
+          now,
+          now,
+          now,
+        );
+
+        for (let idx = 0; idx < productIds.length; idx += 1) {
+          const productId = productIds[idx];
+          const product = await tx.get<{
+            id: string;
+            name: string;
+            individual_mentorships_count: number;
+            group_mentorships_access: number;
+            access_duration_days: number | null;
+          }>('SELECT * FROM products WHERE id = ?', productId);
+
+          if (!product) continue;
+
+          const durationDays =
+            idx === 0 && parsed.data.accessDurationDays !== undefined
+              ? parsed.data.accessDurationDays
+              : product.access_duration_days;
+          const expiresAt = durationDays ? addDaysIso(now, durationDays) : null;
+          const mentorshipsGranted =
+            idx === 0 && parsed.data.individualMentorshipsGranted !== undefined
+              ? parsed.data.individualMentorshipsGranted
+              : product.individual_mentorships_count;
+
+          await tx.run(
             `INSERT INTO enrollments (
               id, user_id, product_id, source, status,
               individual_mentorships_granted, group_mentorships_access,
@@ -214,7 +246,7 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
             newId(),
             id,
             product.id,
-            product.individual_mentorships_count,
+            mentorshipsGranted,
             product.group_mentorships_access,
             now,
             expiresAt,
@@ -222,14 +254,41 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
             now,
           );
 
-          await createNotification(db, {
+          grantedProducts.push({ id: product.id, name: product.name });
+
+          await createNotification(tx, {
             userId: id,
             type: 'access_granted',
             title: `Acesso liberado: ${product.name}`,
-            body: 'Sua conta e seus conteúdos já estão disponíveis.',
+            body: 'Sua conta e seus conteúdos já estão disponíveis na área de membros.',
             linkUrl: '/app/conteudos',
           });
         }
+      });
+
+      const loginUrl = `${env.appUrl.replace(/\/+$/, '')}/membros/login`;
+
+      if (parsed.data.sendWelcomeEmail && parsed.data.status === 'active') {
+        void sendEmail({
+          to: email,
+          subject: 'Seu acesso à Área de Membros — Mentoria ELO',
+          text: [
+            `Olá ${cleanName}!`,
+            '',
+            'Seu acesso à Área de Membros da Mentoria ELO foi criado.',
+            grantedProducts.length > 0
+              ? `Programa(s) liberado(s): ${grantedProducts.map((p) => p.name).join(', ')}`
+              : '',
+            '',
+            `Link de acesso: ${loginUrl}`,
+            `E-mail: ${email}`,
+            `Senha inicial: ${parsed.data.password}`,
+            '',
+            'Recomendamos alterar sua senha após entrar, na aba Perfil.',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        }).catch(() => {});
       }
 
       await recordAuditLog(db, {
@@ -238,11 +297,23 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
         action: 'client.created',
         entityType: 'user',
         entityId: id,
-        summary: `Cliente cadastrada manualmente: ${parsed.data.fullName} (${email})`,
+        summary: `Cliente cadastrada manualmente: ${cleanName} (${email})`,
+        metadata: { grantedProducts: grantedProducts.map((p) => p.name) },
         ipAddress: req.ip,
       });
 
-      res.status(201).json({ id });
+      res.status(201).json({
+        id,
+        client: {
+          id,
+          fullName: cleanName,
+          email,
+          phone: cleanPhone,
+          status: parsed.data.status,
+        },
+        grantedProducts,
+        loginUrl,
+      });
     } catch (err) {
       next(err);
     }
@@ -494,6 +565,75 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       });
 
       res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/clients/:id/password', async (req, res, next) => {
+    try {
+      const parsed = resetClientPasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Senha inválida.' });
+        return;
+      }
+
+      const db = getDb();
+      const existing = await db.get<{
+        id: string;
+        full_name: string;
+        email: string;
+        status: string;
+      }>("SELECT id, full_name, email, status FROM users WHERE id = ? AND role = 'member'", req.params.id);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Cliente não encontrada.' });
+        return;
+      }
+
+      const now = nowIso();
+      const nextHash = await hashPassword(parsed.data.password);
+      const nextStatus =
+        parsed.data.activateIfPending && existing.status === 'pending' ? 'active' : existing.status;
+
+      await db.run(
+        'UPDATE users SET password_hash = ?, status = ?, updated_at = ? WHERE id = ?',
+        nextHash,
+        nextStatus,
+        now,
+        existing.id,
+      );
+      await revokeUserSessions(db, existing.id);
+
+      const loginUrl = `${env.appUrl.replace(/\/+$/, '')}/membros/login`;
+
+      if (parsed.data.sendEmailNotification && nextStatus === 'active') {
+        void sendEmail({
+          to: existing.email,
+          subject: 'Nova senha de acesso — Mentoria ELO',
+          text: [
+            `Olá ${existing.full_name}!`,
+            '',
+            'Uma nova senha provisória foi definida para a sua Área de Membros da Mentoria ELO.',
+            '',
+            `Link de acesso: ${loginUrl}`,
+            `E-mail: ${existing.email}`,
+            `Nova senha: ${parsed.data.password}`,
+          ].join('\n'),
+        }).catch(() => {});
+      }
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'client.password_reset',
+        entityType: 'user',
+        entityId: existing.id,
+        summary: `Senha manual definida para ${existing.full_name} (${existing.email})`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true, status: nextStatus, loginUrl });
     } catch (err) {
       next(err);
     }

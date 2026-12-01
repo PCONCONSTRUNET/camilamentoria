@@ -7,10 +7,12 @@ import {
   Clock,
   CreditCard,
   Eye,
+  KeyRound,
   MoreVertical,
   Plus,
   Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
   Users,
@@ -33,6 +35,11 @@ import {
   formatPhoneBrMask,
 } from '../../lib/api';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
+import {
+  generateManualAccessPassword,
+  ManualAccessCredentialsSheet,
+  type ManualAccessCredentials,
+} from '../../components/admin/ManualAccessCredentialsSheet';
 import { useToast } from '../../context/ToastContext';
 
 interface ClientRow {
@@ -67,6 +74,8 @@ interface ClientSummary {
 interface ProductOption {
   id: string;
   name: string;
+  access_duration_days?: number | null;
+  individual_mentorships_count?: number;
 }
 
 const STATUS_BADGE: Record<
@@ -162,19 +171,25 @@ export function AdminClientsPage() {
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const clientsPage = useVisiblePagination(clients, `${search}|${statusFilter}`);
 
-  // Quick Status Inspection BottomSheet & 3-dots Action BottomSheet
+  // Quick Status Inspection BottomSheet, 3-dots Action & Manual Access Credentials
   const [inspectClient, setInspectClient] = useState<ClientRow | null>(null);
   const [actionClient, setActionClient] = useState<ClientRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClientRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [sharedCredentials, setSharedCredentials] = useState<ManualAccessCredentials | null>(null);
+  const [resetTarget, setResetTarget] = useState<ClientRow | null>(null);
+  const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [resettingPassword, setResettingPassword] = useState(false);
 
   // Create Modal
   const [createOpen, setCreateOpen] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [initialProductId, setInitialProductId] = useState('');
+  const [password, setPassword] = useState(() => generateManualAccessPassword());
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [customDurationDays, setCustomDurationDays] = useState('');
+  const [customSessions, setCustomSessions] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   async function loadClients(q = search, st = statusFilter): Promise<ClientRow[]> {
@@ -291,11 +306,32 @@ export function AdminClientsPage() {
     }
   }
 
+  function openCreateModal() {
+    setFullName('');
+    setEmail('');
+    setPhone('');
+    setPassword(generateManualAccessPassword());
+    setSelectedProductIds([]);
+    setCustomDurationDays('');
+    setCustomSessions('');
+    setCreateOpen(true);
+  }
+
+  function toggleProductSelection(productId: string) {
+    setSelectedProductIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId],
+    );
+  }
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await apiFetch('/api/admin/clients', {
+      const res = await apiFetch<{
+        id: string;
+        grantedProducts?: Array<{ id: string; name: string }>;
+        loginUrl?: string;
+      }>('/api/admin/clients', {
         method: 'POST',
         body: JSON.stringify({
           fullName,
@@ -303,21 +339,66 @@ export function AdminClientsPage() {
           phone,
           password,
           status: 'active',
-          initialProductId: initialProductId || undefined,
+          initialProductIds: selectedProductIds,
+          ...(customDurationDays.trim()
+            ? { accessDurationDays: Math.max(1, Number(customDurationDays)) }
+            : {}),
+          ...(customSessions.trim()
+            ? { individualMentorshipsGranted: Math.max(0, Number(customSessions)) }
+            : {}),
         }),
       });
-      showToast('Cliente cadastrada com sucesso!', 'success');
+      showToast('Acesso manual criado com sucesso!', 'success');
       setCreateOpen(false);
-      setFullName('');
-      setEmail('');
-      setPhone('');
-      setPassword('');
-      setInitialProductId('');
+      setSharedCredentials({
+        clientId: res.id,
+        fullName,
+        email: email.trim().toLowerCase(),
+        phone,
+        password,
+        grantedProducts: res.grantedProducts?.map((p) => p.name) ?? [],
+        loginUrl: res.loginUrl,
+      });
       await loadClients();
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Erro ao cadastrar cliente.', 'error');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleResetPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setResettingPassword(true);
+    try {
+      const target = resetTarget;
+      const res = await apiFetch<{ ok: boolean; loginUrl?: string }>(
+        `/api/admin/clients/${target.id}/password`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            password: resetPasswordValue,
+            activateIfPending: true,
+          }),
+        },
+      );
+      setResetTarget(null);
+      setSharedCredentials({
+        clientId: target.id,
+        fullName: target.full_name,
+        email: target.email,
+        phone: target.phone,
+        password: resetPasswordValue,
+        loginUrl: res.loginUrl,
+        isPasswordReset: true,
+      });
+      showToast(`Senha definida para ${target.full_name}!`, 'success');
+      await loadClients();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao definir senha.', 'error');
+    } finally {
+      setResettingPassword(false);
     }
   }
 
@@ -332,12 +413,12 @@ export function AdminClientsPage() {
         <div>
           <h1 className="font-display text-3xl font-semibold text-[#3E0049]">Clientes</h1>
           <p className="text-sm text-[#665B69]">
-            Gerencie acessos, verifique pendências de pagamento, confirme ativações e abra fichas.
+            Gerencie acessos, crie logins manuais, confirme ativações e abra fichas.
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
+        <Button onClick={openCreateModal}>
           <Plus className="h-4 w-4" />
-          Nova cliente
+          Criar acesso manual
         </Button>
       </div>
 
@@ -577,6 +658,19 @@ export function AdminClientsPage() {
               >
                 <Eye className="h-4 w-4 shrink-0 text-[#3E0049]" />
                 Ver status e histórico rápido
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActionClient(null);
+                  setResetPasswordValue(generateManualAccessPassword());
+                  setResetTarget(c);
+                }}
+                className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-[#E8E1D9] bg-white px-4 py-3 text-left text-sm font-medium text-[#1F1722] transition hover:bg-[#FAF6FB]"
+              >
+                <KeyRound className="h-4 w-4 shrink-0 text-[#A86F05]" />
+                Definir senha / Reenviar acesso
               </button>
 
               {waPhone && (
@@ -843,8 +937,8 @@ export function AdminClientsPage() {
       <BottomSheet
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Cadastrar Cliente"
-        subtitle="Crie uma conta de membro e libere um programa opcionalmente."
+        title="Criar Acesso Manual"
+        subtitle="Crie a conta na Área de Membros e libere os programas desejados."
       >
         <form onSubmit={handleCreate} className="space-y-4">
           <Input
@@ -854,7 +948,7 @@ export function AdminClientsPage() {
             required
           />
           <Input
-            label="E-mail"
+            label="E-mail de acesso"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -868,31 +962,131 @@ export function AdminClientsPage() {
             value={phone}
             onChange={(e) => setPhone(formatPhoneBrMask(e.target.value))}
           />
-          <Input
-            label="Senha provisória (mínimo 8 caracteres)"
-            type="password"
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          <Select
-            label="Liberar produto imediatamente (opcional)"
-            value={initialProductId}
-            onChange={(e) => setInitialProductId(e.target.value)}
-          >
-            <option value="">Nenhum no momento</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-sm font-medium text-[#1F1722]">
+                Senha inicial (mín. 8 caracteres)
+              </label>
+              <button
+                type="button"
+                onClick={() => setPassword(generateManualAccessPassword())}
+                className="inline-flex items-center gap-1 rounded-full border border-[#DFD2E3] bg-[#FAF6FB] px-2.5 py-0.5 text-[11px] font-semibold text-[#3E0049] hover:bg-[#F4ECF6]"
+              >
+                <Sparkles className="h-3 w-3 text-[#C98C0E]" />
+                Gerar senha
+              </button>
+            </div>
+            <Input
+              type="text"
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-[#1F1722]">
+              Programas para liberar agora (opcional)
+            </p>
+            {products.length === 0 ? (
+              <p className="text-xs text-[#665B69]">Nenhum produto ativo cadastrado.</p>
+            ) : (
+              <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                {products.map((p) => {
+                  const checked = selectedProductIds.includes(p.id);
+                  return (
+                    <label
+                      key={p.id}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                        checked
+                          ? 'border-[#3E0049] bg-[#FAF6FB] font-semibold text-[#3E0049]'
+                          : 'border-[#E5DCE7] bg-white text-[#1F1722]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleProductSelection(p.id)}
+                          className="h-4 w-4 accent-[#3E0049]"
+                        />
+                        <span className="truncate">{p.name}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {selectedProductIds.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[#EFEAE4] bg-[#FAF8F5] p-3 sm:grid-cols-2">
+              <Input
+                label="Validade em dias (opcional)"
+                type="number"
+                min={1}
+                placeholder="Padrão do plano"
+                value={customDurationDays}
+                onChange={(e) => setCustomDurationDays(e.target.value)}
+              />
+              <Input
+                label="Sessões 1:1 extras/total (opcional)"
+                type="number"
+                min={0}
+                placeholder="Padrão do plano"
+                value={customSessions}
+                onChange={(e) => setCustomSessions(e.target.value)}
+              />
+            </div>
+          )}
+
           <Button type="submit" fullWidth size="lg" loading={submitting}>
-            Cadastrar cliente
+            Criar acesso e gerar credenciais
           </Button>
         </form>
       </BottomSheet>
+
+      <BottomSheet
+        open={Boolean(resetTarget)}
+        onClose={() => !resettingPassword && setResetTarget(null)}
+        title="Definir Nova Senha"
+        subtitle={resetTarget ? `${resetTarget.full_name} • ${resetTarget.email}` : undefined}
+      >
+        <form onSubmit={handleResetPassword} className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-sm font-medium text-[#1F1722]">
+                Nova senha provisória
+              </label>
+              <button
+                type="button"
+                onClick={() => setResetPasswordValue(generateManualAccessPassword())}
+                className="inline-flex items-center gap-1 rounded-full border border-[#DFD2E3] bg-[#FAF6FB] px-2.5 py-0.5 text-[11px] font-semibold text-[#3E0049] hover:bg-[#F4ECF6]"
+              >
+                <Sparkles className="h-3 w-3 text-[#C98C0E]" />
+                Gerar senha
+              </button>
+            </div>
+            <Input
+              type="text"
+              minLength={8}
+              value={resetPasswordValue}
+              onChange={(e) => setResetPasswordValue(e.target.value)}
+              required
+            />
+          </div>
+          <Button type="submit" fullWidth size="lg" loading={resettingPassword}>
+            <KeyRound className="h-4 w-4" />
+            Salvar senha e gerar mensagem de acesso
+          </Button>
+        </form>
+      </BottomSheet>
+
+      <ManualAccessCredentialsSheet
+        credentials={sharedCredentials}
+        onClose={() => setSharedCredentials(null)}
+      />
     </div>
   );
 }

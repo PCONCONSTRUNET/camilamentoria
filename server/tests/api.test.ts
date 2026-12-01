@@ -1952,3 +1952,76 @@ test('OneSignal push delivery targets member/admin external_id and public config
     await db.close();
   }
 });
+
+test('Admin can create manual client access with multiple products and reset password cleanly', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const prodsRes = await fetch(`${baseUrl}/api/admin/products`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(prodsRes.status, 200);
+    const { products } = (await prodsRes.json()) as { products: Array<{ id: string; name: string }> };
+    assert.ok(products.length >= 1);
+
+    const createRes = await fetch(`${baseUrl}/api/admin/clients`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookie,
+      },
+      body: JSON.stringify({
+        fullName: 'Aluna Manual Teste',
+        email: 'manual.teste@exemplo.com',
+        phone: '48999887766',
+        password: 'Elo@1234A',
+        status: 'active',
+        initialProductIds: [products[0].id],
+        accessDurationDays: 45,
+        individualMentorshipsGranted: 3,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createData = (await createRes.json()) as {
+      id: string;
+      grantedProducts: Array<{ id: string; name: string }>;
+      loginUrl: string;
+    };
+    assert.ok(createData.id);
+    assert.equal(createData.grantedProducts.length, 1);
+    assert.ok(createData.loginUrl.endsWith('/membros/login'));
+
+    const memberLogin = await loginAs(baseUrl, 'manual.teste@exemplo.com', 'Elo@1234A', 'member');
+    assert.equal(memberLogin.res.status, 200);
+
+    const homeRes = await fetch(`${baseUrl}/api/member/home`, {
+      headers: { Cookie: memberLogin.cookie },
+    });
+    assert.equal(homeRes.status, 200);
+
+    // Admin resets password -> old session revoked & new password succeeds
+    const resetRes = await fetch(`${baseUrl}/api/admin/clients/${createData.id}/password`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookie,
+      },
+      body: JSON.stringify({
+        password: 'Luz@9876B',
+        activateIfPending: true,
+      }),
+    });
+    assert.equal(resetRes.status, 200);
+
+    const oldCookieCheck = await fetch(`${baseUrl}/api/member/home`, {
+      headers: { Cookie: memberLogin.cookie },
+    });
+    assert.equal(oldCookieCheck.status, 401);
+
+    const relogin = await loginAs(baseUrl, 'manual.teste@exemplo.com', 'Luz@9876B', 'member');
+    assert.equal(relogin.res.status, 200);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

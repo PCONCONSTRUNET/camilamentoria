@@ -12,6 +12,7 @@ import {
   FileEdit,
   FileText,
   Gift,
+  KeyRound,
   Layers,
   Megaphone,
   MessageCircle,
@@ -19,6 +20,7 @@ import {
   PackageCheck,
   Plus,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
   Video,
@@ -36,6 +38,11 @@ import {
   type CatalogModuleOption,
   type GiftModalMode,
 } from '../../components/admin/ClientGiftModal';
+import {
+  generateManualAccessPassword,
+  ManualAccessCredentialsSheet,
+  type ManualAccessCredentials,
+} from '../../components/admin/ManualAccessCredentialsSheet';
 import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -168,6 +175,11 @@ export function AdminClientDetailPage() {
   const [giftModalOpen, setGiftModalOpen] = useState(false);
   const [giftModalMode, setGiftModalMode] = useState<GiftModalMode>('new');
 
+  const [resetPassOpen, setResetPassOpen] = useState(false);
+  const [resetPassValue, setResetPassValue] = useState('');
+  const [resettingPass, setResettingPass] = useState(false);
+  const [sharedCredentials, setSharedCredentials] = useState<ManualAccessCredentials | null>(null);
+
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [mTitle, setMTitle] = useState('Mentoria Individual Integrativa');
   const [mDate, setMDate] = useState('');
@@ -250,6 +262,45 @@ export function AdminClientDetailPage() {
   function openGiftModal(mode: GiftModalMode) {
     setGiftModalMode(mode);
     setGiftModalOpen(true);
+  }
+
+  function openResetPassModal() {
+    setResetPassValue(generateManualAccessPassword());
+    setResetPassOpen(true);
+  }
+
+  async function handleResetClientPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id || !data) return;
+    setResettingPass(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; loginUrl?: string }>(
+        `/api/admin/clients/${id}/password`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            password: resetPassValue,
+            activateIfPending: true,
+          }),
+        },
+      );
+      setResetPassOpen(false);
+      setSharedCredentials({
+        clientId: id,
+        fullName: data.client.full_name,
+        email: data.client.email,
+        phone: data.client.phone,
+        password: resetPassValue,
+        loginUrl: res.loginUrl,
+        isPasswordReset: true,
+      });
+      showToast('Nova senha definida com sucesso!', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao definir senha.', 'error');
+    } finally {
+      setResettingPass(false);
+    }
   }
 
   async function handleScheduleMentorship(e: React.FormEvent) {
@@ -504,6 +555,15 @@ export function AdminClientDetailPage() {
           >
             <Gift className="h-3.5 w-3.5" />
             Adicionar brinde
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={openResetPassModal}
+            className="whitespace-nowrap text-xs"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Acesso &amp; Senha
           </Button>
           {waPhone && (
             <a
@@ -1319,6 +1379,47 @@ export function AdminClientDetailPage() {
           </Button>
         </form>
       </BottomSheet>
+
+      <BottomSheet
+        open={resetPassOpen}
+        onClose={() => !resettingPass && setResetPassOpen(false)}
+        title="Definir Acesso & Senha"
+        subtitle={data ? `${data.client.full_name} • ${data.client.email}` : undefined}
+      >
+        <form onSubmit={handleResetClientPassword} className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-sm font-medium text-[#1F1722]">
+                Nova senha provisória (mín. 8 caracteres)
+              </label>
+              <button
+                type="button"
+                onClick={() => setResetPassValue(generateManualAccessPassword())}
+                className="inline-flex items-center gap-1 rounded-full border border-[#DFD2E3] bg-[#FAF6FB] px-2.5 py-0.5 text-[11px] font-semibold text-[#3E0049] hover:bg-[#F4ECF6]"
+              >
+                <Sparkles className="h-3 w-3 text-[#C98C0E]" />
+                Gerar senha
+              </button>
+            </div>
+            <Input
+              type="text"
+              minLength={8}
+              value={resetPassValue}
+              onChange={(e) => setResetPassValue(e.target.value)}
+              required
+            />
+          </div>
+          <Button type="submit" fullWidth size="lg" loading={resettingPass}>
+            <KeyRound className="h-4 w-4" />
+            Salvar senha e enviar acesso
+          </Button>
+        </form>
+      </BottomSheet>
+
+      <ManualAccessCredentialsSheet
+        credentials={sharedCredentials}
+        onClose={() => setSharedCredentials(null)}
+      />
     </div>
   );
 }
