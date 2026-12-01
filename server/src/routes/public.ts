@@ -274,5 +274,53 @@ export function createPublicRouter(getDb: () => DbClient): Router {
     }
   });
 
+  router.get('/payment-links/:slug', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const slug = String(req.params.slug || '').trim().toLowerCase();
+      const row = await db.get<{
+        id: string;
+        slug: string;
+        title: string;
+        description: string;
+        amount_cents: number;
+        product_id: string | null;
+        product_name: string | null;
+        allow_pix: number;
+        allow_card: number;
+        active: number;
+      }>(
+        `SELECT pl.id, pl.slug, pl.title, pl.description, pl.amount_cents, pl.product_id,
+                pl.allow_pix, pl.allow_card, pl.active, pr.name AS product_name
+         FROM payment_links pl
+         LEFT JOIN products pr ON pr.id = pl.product_id
+         WHERE LOWER(pl.slug) = ? AND pl.active = 1
+         LIMIT 1`,
+        slug,
+      );
+
+      if (!row) {
+        res.status(404).json({ error: 'Link de pagamento não encontrado ou indisponível no momento.' });
+        return;
+      }
+
+      res.json({
+        paymentLink: {
+          id: row.id,
+          slug: row.slug,
+          title: row.title,
+          description: row.description,
+          amountCents: row.amount_cents,
+          productId: row.product_id,
+          productName: row.product_name ?? null,
+          allowPix: row.allow_pix === 1,
+          allowCard: row.allow_card === 1,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   return router;
 }

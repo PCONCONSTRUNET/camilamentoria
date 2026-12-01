@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/connection.js';
 import { newId } from '../../utils/crypto.js';
 import { nowIso, SAO_PAULO_TZ } from '../../utils/timezone.js';
@@ -9,6 +10,37 @@ import {
   listGatewayStatuses,
 } from '../../services/payments/PaymentService.js';
 import { recordAuditLog } from '../../services/audit.js';
+
+const paymentLinkCreateSchema = z.object({
+  title: z.string().trim().min(2, 'Informe o título da cobrança.').max(140),
+  description: z.string().trim().max(500).optional().default(''),
+  amountCents: z.number().int().min(100, 'Valor mínimo de R$ 1,00.'),
+  productId: z.string().trim().optional().nullable(),
+  allowPix: z.boolean().optional().default(true),
+  allowCard: z.boolean().optional().default(true),
+});
+
+const paymentLinkUpdateSchema = z.object({
+  title: z.string().trim().min(2).max(140).optional(),
+  description: z.string().trim().max(500).optional(),
+  amountCents: z.number().int().min(100).optional(),
+  productId: z.string().trim().optional().nullable(),
+  allowPix: z.boolean().optional(),
+  allowCard: z.boolean().optional(),
+  active: z.boolean().optional(),
+});
+
+function slugifyTitle(title: string): string {
+  const base = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36);
+  const suffix = newId().replace(/[^a-z0-9]/gi, '').slice(0, 5).toLowerCase();
+  return `${base || 'cobranca'}-${suffix}`;
+}
 
 const manualPaymentSchema = z.object({
   userId: z.string().min(1, 'Selecione o cliente.'),
@@ -161,7 +193,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
                u.email AS client_email,
                u.phone AS client_phone,
                u.cpf AS client_cpf,
-               pr.name AS product_name,
+               COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name,
                pr.billing_cycle AS product_billing_cycle,
                e.id AS enrollment_id,
                e.status AS enrollment_status,
@@ -193,7 +225,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
       }
       if (search) {
         sql += ` AND (
-          LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(pr.name) LIKE ?
+          LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(COALESCE(NULLIF(p.custom_title, ''), pr.name)) LIKE ?
           OR LOWER(p.id) LIKE ? OR LOWER(COALESCE(p.provider_payment_id, '')) LIKE ?
         )`;
         const like = `%${search}%`;
@@ -216,7 +248,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
                 u.full_name AS client_name,
                 u.email AS client_email,
                 u.phone AS client_phone,
-                pr.name AS product_name,
+                COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name,
                 pr.billing_cycle AS product_billing_cycle,
                 e.id AS enrollment_id,
                 e.status AS enrollment_status,
@@ -390,6 +422,193 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
         activeGateway: settings?.active_payment_gateway ?? 'none',
         gateways: listGatewayStatuses(),
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Payment Links CRUD
+  router.get('/finance/payment-links', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        `SELECT pl.*,
+                pr.name AS product_name,
+                (SELECT COUNT(*) FROM payments pay WHERE pay.payment_link_id = pl.id) AS orders_count,
+                (SELECT COUNT(*) FROM payments pay WHERE pay.payment_link_id = pl.id AND pay.status = 'approved') AS approved_count,
+                (SELECT COALESCE(SUM(pay.amount_cents), 0) FROM payments pay WHERE pay.payment_link_id = pl.id AND pay.status = 'approved') AS approved_cents
+         FROM payment_links pl
+         LEFT JOIN products pr ON pr.id = pl.product_id
+         ORDER BY pl.created_at DESC
+         LIMIT 100`,
+      );
+      const baseUrl = env.appUrl.replace(/\/+$/, '');
+      res.json({
+        paymentLinks: rows.map((r) => ({
+          ...r,
+          active: r.active === 1,
+          allow_pix: r.allow_pix === 1,
+          allow_card: r.allow_card === 1,
+          orders_count: Number(r.orders_count ?? 0),
+          approved_count: Number(r.approved_count ?? 0),
+          approved_cents: Number(r.approved_cents ?? 0),
+          url: `${baseUrl}/pagar/${String(r.slug)}`,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/finance/payment-links', async (req, res, next) => {
+    try {
+      const parsed = paymentLinkCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+      const d = parsed.data;
+      if (!d.allowPix && !d.allowCard) {
+        res.status(400).json({ error: 'Habilite ao menos Pix ou Cartão de Crédito.' });
+        return;
+      }
+
+      const db = getDb();
+      let resolvedProductId: string | null = null;
+      if (d.productId) {
+        const prod = await db.get<{ id: string }>(
+          "SELECT id FROM products WHERE id = ? AND id != 'custom-link-avulso' LIMIT 1",
+          d.productId,
+        );
+        if (!prod) {
+          res.status(404).json({ error: 'Produto vinculado não encontrado.' });
+          return;
+        }
+        resolvedProductId = prod.id;
+      }
+
+      const id = newId();
+      const slug = slugifyTitle(d.title);
+      const now = nowIso();
+
+      await db.run(
+        `INSERT INTO payment_links (
+          id, slug, title, description, amount_cents, product_id,
+          active, allow_pix, allow_card, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+        id,
+        slug,
+        d.title,
+        d.description,
+        d.amountCents,
+        resolvedProductId,
+        d.allowPix ? 1 : 0,
+        d.allowCard ? 1 : 0,
+        req.user!.id,
+        now,
+        now,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'payment_link.created',
+        entityType: 'payment_link',
+        entityId: id,
+        summary: `Link de pagamento criado: ${d.title} (R$ ${(d.amountCents / 100).toFixed(2).replace('.', ',')})`,
+        ipAddress: req.ip,
+      });
+
+      const created = await db.get<Record<string, unknown>>(
+        `SELECT pl.*, pr.name AS product_name
+         FROM payment_links pl
+         LEFT JOIN products pr ON pr.id = pl.product_id
+         WHERE pl.id = ? LIMIT 1`,
+        id,
+      );
+
+      const url = `${env.appUrl.replace(/\/+$/, '')}/pagar/${slug}`;
+      res.status(201).json({
+        paymentLink: created
+          ? {
+              ...created,
+              active: created.active === 1,
+              allow_pix: created.allow_pix === 1,
+              allow_card: created.allow_card === 1,
+              orders_count: 0,
+              approved_count: 0,
+              approved_cents: 0,
+              url,
+            }
+          : null,
+        url,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/finance/payment-links/:id', async (req, res, next) => {
+    try {
+      const parsed = paymentLinkUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const existing = await db.get<{
+        id: string;
+        title: string;
+        description: string;
+        amount_cents: number;
+        product_id: string | null;
+        allow_pix: number;
+        allow_card: number;
+        active: number;
+      }>('SELECT * FROM payment_links WHERE id = ? LIMIT 1', req.params.id);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Link de pagamento não encontrado.' });
+        return;
+      }
+
+      const d = parsed.data;
+      const nextAllowPix = d.allowPix !== undefined ? (d.allowPix ? 1 : 0) : existing.allow_pix;
+      const nextAllowCard = d.allowCard !== undefined ? (d.allowCard ? 1 : 0) : existing.allow_card;
+      if (!nextAllowPix && !nextAllowCard) {
+        res.status(400).json({ error: 'Habilite ao menos Pix ou Cartão de Crédito.' });
+        return;
+      }
+
+      await db.run(
+        `UPDATE payment_links
+         SET title = ?, description = ?, amount_cents = ?, product_id = ?,
+             allow_pix = ?, allow_card = ?, active = ?, updated_at = ?
+         WHERE id = ?`,
+        d.title ?? existing.title,
+        d.description !== undefined ? d.description : existing.description,
+        d.amountCents ?? existing.amount_cents,
+        d.productId !== undefined ? d.productId || null : existing.product_id,
+        nextAllowPix,
+        nextAllowCard,
+        d.active !== undefined ? (d.active ? 1 : 0) : existing.active,
+        nowIso(),
+        existing.id,
+      );
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/finance/payment-links/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      await db.run('UPDATE payments SET payment_link_id = NULL WHERE payment_link_id = ?', req.params.id);
+      await db.run('DELETE FROM payment_links WHERE id = ?', req.params.id);
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }

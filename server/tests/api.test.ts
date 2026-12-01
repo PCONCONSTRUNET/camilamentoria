@@ -2114,3 +2114,142 @@ test('Admin announcements center supports audience segmentation (product/client)
     await db.close();
   }
 });
+
+test('Admin payment links support custom title/amount and checkout with Nome + CPF via Pix or Credit Card', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+
+    // Placeholder internal product must not leak into admin catalog
+    const prodsRes = await fetch(`${baseUrl}/api/admin/products`, {
+      headers: { Cookie: admin.cookie },
+    });
+    const prodsData = (await prodsRes.json()) as { products: Array<{ id: string }> };
+    assert.equal(prodsData.products.some((p) => p.id === 'custom-link-avulso'), false);
+
+    // 1. Admin creates standalone payment link
+    const createRes = await fetch(`${baseUrl}/api/admin/finance/payment-links`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookie,
+      },
+      body: JSON.stringify({
+        title: 'Sessão Avulsa Camila',
+        description: 'Valor combinado no WhatsApp',
+        amountCents: 35000,
+        allowPix: true,
+        allowCard: true,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createData = (await createRes.json()) as {
+      paymentLink: { id: string; slug: string; title: string; amount_cents: number };
+      url: string;
+    };
+    assert.equal(createData.paymentLink.title, 'Sessão Avulsa Camila');
+    assert.equal(createData.paymentLink.amount_cents, 35000);
+    assert.ok(createData.url.endsWith(`/pagar/${createData.paymentLink.slug}`));
+
+    // 2. Public route exposes link details
+    const pubRes = await fetch(
+      `${baseUrl}/api/public/payment-links/${encodeURIComponent(createData.paymentLink.slug)}`,
+    );
+    assert.equal(pubRes.status, 200);
+    const pubData = (await pubRes.json()) as {
+      paymentLink: { title: string; amountCents: number; allowPix: boolean; allowCard: boolean };
+    };
+    assert.equal(pubData.paymentLink.title, 'Sessão Avulsa Camila');
+    assert.equal(pubData.paymentLink.amountCents, 35000);
+
+    // 3. Guest initiates Pix payment providing only Nome + CPF
+    const pixInitRes = await fetch(
+      `${baseUrl}/api/checkout/payment-links/${encodeURIComponent(createData.paymentLink.slug)}/initiate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentMethod: 'pix',
+          customer: {
+            fullName: 'João Carlos Silva',
+            cpf: '52998224725',
+          },
+        }),
+      },
+    );
+    assert.equal(pixInitRes.status, 201);
+    const pixCookie = pixInitRes.headers.getSetCookie().map((c) => c.split(';')[0])[0] ?? '';
+    assert.ok(pixCookie.includes('cim_member_session='));
+    const pixInit = (await pixInitRes.json()) as {
+      payment: { id: string; amountCents: number; paymentMethod: string };
+    };
+    assert.equal(pixInit.payment.amountCents, 35000);
+    assert.equal(pixInit.payment.paymentMethod, 'pix');
+
+    // Status query works for guest payer and shows custom link title
+    const statusRes = await fetch(`${baseUrl}/api/checkout/status/${pixInit.payment.id}`, {
+      headers: { Cookie: pixCookie },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusData = (await statusRes.json()) as {
+      payment: { product_name: string };
+    };
+    assert.equal(statusData.payment.product_name, 'Sessão Avulsa Camila');
+
+    // 4. Approve payment -> standalone link must NOT create fake course enrollment
+    const approveRes = await fetch(
+      `${baseUrl}/api/admin/finance/payments/${pixInit.payment.id}/status`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: admin.cookie,
+        },
+        body: JSON.stringify({ status: 'approved' }),
+      },
+    );
+    assert.equal(approveRes.status, 200);
+    const approveData = (await approveRes.json()) as { enrollmentCreated: boolean };
+    assert.equal(approveData.enrollmentCreated, false);
+
+    // 5. Credit card 3x initiation applies installment fee on base R$ 350,00
+    const cardInitRes = await fetch(
+      `${baseUrl}/api/checkout/payment-links/${encodeURIComponent(createData.paymentLink.slug)}/initiate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentMethod: 'credit_card',
+          installments: 3,
+          customer: {
+            fullName: 'Maria Fernanda',
+            cpf: '52998224725',
+          },
+        }),
+      },
+    );
+    assert.equal(cardInitRes.status, 201);
+    const cardInit = (await cardInitRes.json()) as {
+      payment: { amountCents: number; baseAmountCents: number; installments: number };
+    };
+    assert.equal(cardInit.payment.baseAmountCents, 35000);
+    assert.equal(cardInit.payment.installments, 3);
+    assert.ok(cardInit.payment.amountCents > 35000);
+
+    // 6. Admin links list reflects approved_count = 1 and approved_cents = 35000
+    const linksRes = await fetch(`${baseUrl}/api/admin/finance/payment-links`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(linksRes.status, 200);
+    const linksData = (await linksRes.json()) as {
+      paymentLinks: Array<{ id: string; approved_count: number; approved_cents: number }>;
+    };
+    const found = linksData.paymentLinks.find((l) => l.id === createData.paymentLink.id);
+    assert.ok(found);
+    assert.equal(found.approved_count, 1);
+    assert.equal(found.approved_cents, 35000);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

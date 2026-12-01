@@ -69,7 +69,7 @@ export async function ensureStandardOnboardingCurriculum(db: DbClient): Promise<
       now,
     );
 
-    const products = await db.all<{ id: string }>('SELECT id FROM products');
+    const products = await db.all<{ id: string }>("SELECT id FROM products WHERE id != 'custom-link-avulso'");
     for (const p of products) {
       await db.run(
         'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
@@ -174,7 +174,7 @@ export async function ensureStandardOnboardingCurriculum(db: DbClient): Promise<
         }
       }
 
-      const products = await db.all<{ id: string }>('SELECT id FROM products');
+      const products = await db.all<{ id: string }>("SELECT id FROM products WHERE id != 'custom-link-avulso'");
       for (const p of products) {
         await db.run(
           'INSERT INTO product_modules (product_id, module_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
@@ -206,7 +206,7 @@ export async function seedDevelopmentData(db: DbClient): Promise<{ seeded: boole
   const [existingMember, existingCategory, existingProduct] = await Promise.all([
     db.get<{ id: string }>("SELECT id FROM users WHERE role = 'member' LIMIT 1"),
     db.get<{ id: string }>('SELECT id FROM categories LIMIT 1'),
-    db.get<{ id: string }>('SELECT id FROM products LIMIT 1'),
+    db.get<{ id: string }>("SELECT id FROM products WHERE id != 'custom-link-avulso' LIMIT 1"),
   ]);
 
   if (existingMember || existingCategory || existingProduct) {

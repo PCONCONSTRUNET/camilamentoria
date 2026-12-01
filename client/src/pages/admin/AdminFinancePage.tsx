@@ -10,6 +10,7 @@ import {
   CreditCard,
   ExternalLink,
   FileText,
+  Link2,
   Plus,
   RotateCcw,
   Search,
@@ -24,6 +25,7 @@ import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { ReceiptPreviewModal } from '../../components/receipts/ReceiptPreviewModal';
+import { AdminPaymentLinksPanel } from '../../components/admin/AdminPaymentLinksPanel';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import type { ReceiptDocumentInput } from '../../lib/receiptGenerator';
 import {
@@ -139,6 +141,8 @@ export function AdminFinancePage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [showCustomDates, setShowCustomDates] = useState(false);
+  const [financeTab, setFinanceTab] = useState<'overview' | 'links'>('overview');
+  const [linkCreateSignal, setLinkCreateSignal] = useState(0);
   const paymentsPage = useVisiblePagination(
     payments,
     `${statusFilter}|${gatewayFilter}|${search}|${from}|${to}`,
@@ -381,24 +385,74 @@ export function AdminFinancePage() {
             Faturamento, métricas de conversão, histórico detalhado e gestão de status.
           </p>
         </div>
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+        <div className="grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:items-center sm:gap-2">
           <Link to="/studio-elo-7k9m/reembolsos" className="min-w-0">
-            <Button size="sm" variant="outline" fullWidth className="whitespace-nowrap px-2.5 sm:px-3.5">
+            <Button size="sm" variant="outline" fullWidth className="whitespace-nowrap px-2 sm:px-3">
               <RotateCcw className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">Reembolsos</span>
             </Button>
           </Link>
           <Button
             size="sm"
+            variant="secondary"
+            fullWidth
+            onClick={() => {
+              setFinanceTab('links');
+              setLinkCreateSignal((n) => n + 1);
+            }}
+            className="whitespace-nowrap px-2 sm:w-auto sm:px-3"
+          >
+            <Link2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Link pgto</span>
+          </Button>
+          <Button
+            size="sm"
             fullWidth
             onClick={() => setCreateOpen(true)}
-            className="whitespace-nowrap px-2.5 sm:w-auto sm:px-3.5"
+            className="whitespace-nowrap px-2 sm:w-auto sm:px-3"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Registrar pgto</span>
+            <span className="truncate">Registrar</span>
           </Button>
         </div>
       </div>
+
+      {/* Section Switcher: Visão & Lançamentos vs Links de Pagamento */}
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <button
+          type="button"
+          onClick={() => setFinanceTab('overview')}
+          className={`flex min-h-[42px] items-center justify-center gap-2 rounded-xl border px-4 text-xs font-semibold transition sm:text-sm ${
+            financeTab === 'overview'
+              ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
+              : 'border-[#D4C4D8] bg-white text-[#433946] hover:border-[#3E0049]'
+          }`}
+        >
+          <BarChart3 className="h-4 w-4 shrink-0" />
+          <span>Lançamentos &amp; Métricas</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFinanceTab('links')}
+          className={`flex min-h-[42px] items-center justify-center gap-2 rounded-xl border px-4 text-xs font-semibold transition sm:text-sm ${
+            financeTab === 'links'
+              ? 'border-[#3E0049] bg-[#3E0049] text-white shadow-xs'
+              : 'border-[#D4C4D8] bg-white text-[#433946] hover:border-[#3E0049]'
+          }`}
+        >
+          <Link2 className="h-4 w-4 shrink-0" />
+          <span>Links de Pagamento</span>
+        </button>
+      </div>
+
+      {financeTab === 'links' ? (
+        <AdminPaymentLinksPanel
+          products={products}
+          createSignal={linkCreateSignal}
+          onLinksChanged={() => void loadAll()}
+        />
+      ) : (
+        <>
 
       {/* Compact Period Filter */}
       <Card padding="sm" className="space-y-2.5 p-3 sm:p-4">
@@ -767,6 +821,8 @@ export function AdminFinancePage() {
           </>
         )}
       </div>
+      </>
+      )}
 
       {/* Payment Detail & Status Management Modal */}
       <BottomSheet

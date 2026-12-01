@@ -234,6 +234,8 @@ CREATE TABLE IF NOT EXISTS payments (
   installments INTEGER NOT NULL DEFAULT 1,
   card_fee_cents INTEGER NOT NULL DEFAULT 0,
   card_fee_rate_percent REAL NOT NULL DEFAULT 0,
+  payment_link_id TEXT,
+  custom_title TEXT DEFAULT '',
   paid_at TEXT,
   refunded_at TEXT,
   notes TEXT DEFAULT '',
@@ -243,6 +245,23 @@ CREATE TABLE IF NOT EXISTS payments (
 
 CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_payments_provider ON payments(gateway, provider_payment_id);
+
+CREATE TABLE IF NOT EXISTS payment_links (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+  product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  allow_pix INTEGER NOT NULL DEFAULT 1,
+  allow_card INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_links_slug ON payment_links(slug);
 
 CREATE TABLE IF NOT EXISTS enrollments (
   id TEXT PRIMARY KEY,
@@ -584,6 +603,12 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!paymentCols.includes('card_fee_rate_percent')) {
       await db.exec('ALTER TABLE payments ADD COLUMN card_fee_rate_percent REAL NOT NULL DEFAULT 0');
     }
+    if (!paymentCols.includes('payment_link_id')) {
+      await db.exec('ALTER TABLE payments ADD COLUMN payment_link_id TEXT');
+    }
+    if (!paymentCols.includes('custom_title')) {
+      await db.exec("ALTER TABLE payments ADD COLUMN custom_title TEXT DEFAULT ''");
+    }
 
     const testimonialCols = (await db.all<{ name: string }>('PRAGMA table_info(testimonials)')).map((c) => c.name);
     if (!testimonialCols.includes('user_id')) {
@@ -669,6 +694,8 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS installments INTEGER NOT NULL DEFAULT 1');
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_fee_cents INTEGER NOT NULL DEFAULT 0');
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_fee_rate_percent REAL NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS payment_link_id TEXT');
+    await db.exec("ALTER TABLE payments ADD COLUMN IF NOT EXISTS custom_title TEXT DEFAULT ''");
     await db.exec('ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS user_id TEXT');
     await db.exec("ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'approved'");
     await db.exec("ALTER TABLE testimonials ADD COLUMN IF NOT EXISTS photos_json TEXT NOT NULL DEFAULT '[]'");
@@ -692,6 +719,26 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec('ALTER TABLE lessons ADD COLUMN IF NOT EXISTS exclusive_user_id TEXT');
     await db.exec(
       'ALTER TABLE user_content_overrides ADD COLUMN IF NOT EXISTS is_gift INTEGER NOT NULL DEFAULT 0',
+    );
+  }
+
+  const existingCustomPlaceholder = await db.get<{ id: string }>(
+    "SELECT id FROM products WHERE id = 'custom-link-avulso' LIMIT 1",
+  );
+  if (!existingCustomPlaceholder) {
+    const ts = new Date().toISOString();
+    await db.run(
+      `INSERT INTO products (
+        id, slug, name, description, price_cents, currency, billing_cycle, mentorship_format,
+        individual_mentorships_count, group_mentorships_access, status, featured, show_on_landing,
+        sort_order, created_at, updated_at
+      ) VALUES (
+        'custom-link-avulso', 'cobranca-avulsa-elo', 'Cobrança Avulsa / Link de Pagamento',
+        'Item interno para links de pagamento avulsos sem vínculo obrigatório de pacote.',
+        0, 'BRL', 'avulsa', 'individual', 0, 0, 'archived', 0, 0, 9999, ?, ?
+      )`,
+      ts,
+      ts,
     );
   }
 

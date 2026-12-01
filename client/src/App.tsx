@@ -12,6 +12,7 @@ import { CheckoutPage } from './pages/public/CheckoutPage';
 import { LandingPage } from './pages/public/LandingPage';
 import { LegalPage } from './pages/public/LegalPage';
 import { NotFoundPage } from './pages/public/NotFoundPage';
+import { PaymentLinkCheckoutPage } from './pages/public/PaymentLinkCheckoutPage';
 import { PlansPage } from './pages/public/PlansPage';
 import { ValidateCertificatePage } from './pages/public/ValidateCertificatePage';
 import { CookieConsentBanner } from './components/brand/CookieConsentBanner';
@@ -94,6 +95,7 @@ export function App() {
               <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
               <Route path="/checkout" element={<CheckoutPage />} />
               <Route path="/checkout/:slug" element={<CheckoutPage />} />
+              <Route path="/pagar/:slug" element={<PaymentLinkCheckoutPage />} />
               <Route path="/termos" element={<LegalPage type="terms" />} />
               <Route path="/privacidade" element={<LegalPage type="privacy" />} />
               <Route path="/reembolso" element={<LegalPage type="refund" />} />

@@ -162,6 +162,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           amount_cents: number;
           gateway: string;
           coupon_id?: string | null;
+          custom_title?: string | null;
           status: NormalizedPaymentStatus;
         }>('SELECT * FROM payments WHERE id = ?', input.paymentId)
       : await tx.get<{
@@ -171,6 +172,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           amount_cents: number;
           gateway: string;
           coupon_id?: string | null;
+          custom_title?: string | null;
           status: NormalizedPaymentStatus;
         }>('SELECT * FROM payments WHERE provider_payment_id = ? LIMIT 1', input.providerPaymentId ?? '');
 
@@ -248,7 +250,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           access_duration_days: number | null;
         }>('SELECT * FROM products WHERE id = ?', payment.product_id);
 
-        if (product) {
+        if (product && product.id !== 'custom-link-avulso') {
           const prevEnroll = await tx.get<{
             id: string;
             status: string;

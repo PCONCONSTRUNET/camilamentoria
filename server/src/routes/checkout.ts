@@ -59,6 +59,17 @@ const checkoutSchema = z.object({
     .optional(),
 });
 
+const paymentLinkCheckoutSchema = z.object({
+  paymentMethod: z.enum(['pix', 'credit_card']),
+  installments: z.number().int().min(1).max(12).optional().default(1),
+  customer: z.object({
+    fullName: z.string().trim().min(2, 'Informe seu nome completo.'),
+    cpf: z.string().refine(isValidCpf, 'Informe um CPF válido.'),
+    email: z.string().trim().email('E-mail inválido.').optional().or(z.literal('')),
+    phone: z.string().trim().max(30).optional().default(''),
+  }),
+});
+
 export function createCheckoutRouter(getDb: () => DbClient): Router {
   const router = Router();
 
@@ -448,7 +459,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           cpf: string | null;
         }>(
           `SELECT p.id, p.user_id, p.product_id, p.amount_cents, p.base_amount_cents, p.status,
-                  pr.name AS product_name, u.full_name, u.email, u.cpf
+                  COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name, u.full_name, u.email, u.cpf
            FROM payments p
            JOIN products pr ON pr.id = p.product_id
            JOIN users u ON u.id = p.user_id
@@ -568,7 +579,9 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           `SELECT p.id, p.status, p.gateway, p.payment_method, p.provider_payment_id,
                   p.amount_cents, p.base_amount_cents, p.installments, p.card_fee_cents,
                   p.card_fee_rate_percent, p.paid_at, p.checkout_url, p.pix_copy_paste,
-                  p.pix_qr_code AS "pixQrCode", pr.name AS product_name,
+                  p.pix_qr_code AS "pixQrCode",
+                  COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name,
+                  p.payment_link_id,
                   e.id AS enrollment_id, e.expires_at
            FROM payments p
            JOIN products pr ON pr.id = p.product_id
@@ -629,6 +642,273 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       }
 
       res.json({ payment: row, accessUnlocked: Boolean(row?.enrollment_id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/payment-links/:slug/initiate', async (req, res, next) => {
+    try {
+      const parsed = paymentLinkCheckoutSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados de pagamento inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const slug = String(req.params.slug || '').trim().toLowerCase();
+
+      const [link, settings] = await Promise.all([
+        db.get<{
+          id: string;
+          slug: string;
+          title: string;
+          description: string;
+          amount_cents: number;
+          product_id: string | null;
+          allow_pix: number;
+          allow_card: number;
+          active: number;
+        }>('SELECT * FROM payment_links WHERE LOWER(slug) = ? AND active = 1 LIMIT 1', slug),
+        db.get<{
+          active_payment_gateway: string;
+          card_fee_passthrough_enabled: number;
+          card_max_installments: number;
+          card_fee_rates_json: string;
+        }>(
+          'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
+        ),
+      ]);
+
+      if (!link) {
+        res.status(404).json({ error: 'Link de pagamento não encontrado ou encerrado.' });
+        return;
+      }
+      if (parsed.data.paymentMethod === 'pix' && link.allow_pix !== 1) {
+        res.status(400).json({ error: 'Este link aceita apenas pagamento por Cartão de Crédito.' });
+        return;
+      }
+      if (parsed.data.paymentMethod === 'credit_card' && link.allow_card !== 1) {
+        res.status(400).json({ error: 'Este link aceita apenas pagamento via Pix.' });
+        return;
+      }
+
+      const cleanCpf = normalizeCpf(parsed.data.customer.cpf);
+      const cleanName = parsed.data.customer.fullName.trim();
+      const rawEmail = (parsed.data.customer.email ?? '').trim().toLowerCase();
+      const cleanPhone = (parsed.data.customer.phone ?? '').trim();
+      const now = nowIso();
+
+      let userId = '';
+      let customerEmail = rawEmail;
+
+      const existingByEmail = rawEmail
+        ? await db.get<{ id: string; role: string; cpf: string }>(
+            'SELECT id, role, cpf FROM users WHERE email = ? LIMIT 1',
+            rawEmail,
+          )
+        : undefined;
+
+      if (existingByEmail) {
+        if (existingByEmail.role !== 'member') {
+          res.status(403).json({ error: 'Este e-mail pertence à administração.' });
+          return;
+        }
+        userId = existingByEmail.id;
+        if (!existingByEmail.cpf) {
+          await db.run('UPDATE users SET cpf = ?, updated_at = ? WHERE id = ?', cleanCpf, now, userId);
+        }
+      } else {
+        const existingByCpf = await db.get<{ id: string; email: string }>(
+          "SELECT id, email FROM users WHERE role = 'member' AND cpf = ? LIMIT 1",
+          cleanCpf,
+        );
+        if (existingByCpf) {
+          userId = existingByCpf.id;
+          customerEmail = rawEmail || existingByCpf.email;
+        } else {
+          userId = newId();
+          customerEmail =
+            rawEmail || `pagador+${cleanCpf.slice(-4)}.${userId.slice(0, 6)}@mentoriaelo.com.br`;
+          const randomPasswordHash = await hashPassword(newId() + newId());
+          await db.run(
+            `INSERT INTO users (
+              id, role, full_name, email, cpf, phone, password_hash, status, lgpd_consent_at, created_at, updated_at
+            ) VALUES (?, 'member', ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+            userId,
+            cleanName,
+            customerEmail,
+            cleanCpf,
+            cleanPhone,
+            randomPasswordHash,
+            now,
+            now,
+            now,
+          );
+        }
+      }
+
+      const session = await createSession(db, userId, req);
+      setSessionCookie(res, session.rawToken, session.expiresAt, 'member');
+
+      const selectedGateway = (settings && settings.active_payment_gateway !== 'none'
+        ? settings.active_payment_gateway
+        : 'mercadopago') as GatewayName;
+
+      if (selectedGateway === 'mercadopago') {
+        await ensureFreshMercadoPagoToken(db).catch(() => null);
+      }
+
+      const adapter = getGatewayAdapter(selectedGateway);
+      const adapterStatus = adapter.getStatus();
+      const cardFeeConfig = normalizeCardFeeConfig(settings);
+
+      if (
+        parsed.data.paymentMethod === 'credit_card' &&
+        parsed.data.installments > cardFeeConfig.maxInstallments
+      ) {
+        res.status(400).json({
+          error: `Parcelamento no cartão disponível em até ${cardFeeConfig.maxInstallments}x.`,
+        });
+        return;
+      }
+
+      const cardCharge =
+        parsed.data.paymentMethod === 'credit_card'
+          ? calculateCardInstallmentOption(link.amount_cents, parsed.data.installments, cardFeeConfig)
+          : null;
+      const finalAmountCents = cardCharge ? cardCharge.totalAmountCents : link.amount_cents;
+      const baseAmountCents = link.amount_cents;
+      const selectedInstallments = cardCharge ? cardCharge.installments : 1;
+      const cardFeeCents = cardCharge ? cardCharge.feeCents : 0;
+      const cardFeeRatePercent = cardCharge ? cardCharge.feeRatePercent : 0;
+      const installmentAmountCents = cardCharge ? cardCharge.installmentAmountCents : link.amount_cents;
+
+      const paymentId = newId();
+      const productIdForRow = link.product_id || 'custom-link-avulso';
+
+      if (adapterStatus.configured) {
+        const gatewayResult = await adapter.createCheckout({
+          paymentId,
+          amountCents: finalAmountCents,
+          currency: 'BRL',
+          productName: link.title,
+          customerName: cleanName,
+          customerEmail,
+          customerCpf: cleanCpf,
+          paymentMethod: parsed.data.paymentMethod,
+          installments: selectedInstallments,
+          maxInstallments: cardFeeConfig.maxInstallments,
+          successUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=retorno`,
+          cancelUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=cancelado`,
+        });
+
+        await db.run(
+          `INSERT INTO payments (
+            id, user_id, product_id, payment_link_id, custom_title,
+            amount_cents, base_amount_cents, installments, card_fee_cents, card_fee_rate_percent,
+            currency, gateway, payment_method, provider_payment_id, status,
+            checkout_url, pix_copy_paste, pix_qr_code, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          paymentId,
+          userId,
+          productIdForRow,
+          link.id,
+          link.title,
+          finalAmountCents,
+          baseAmountCents,
+          selectedInstallments,
+          cardFeeCents,
+          cardFeeRatePercent,
+          selectedGateway,
+          parsed.data.paymentMethod,
+          gatewayResult.providerPaymentId,
+          gatewayResult.status,
+          gatewayResult.checkoutUrl ?? null,
+          gatewayResult.pixCopyPaste ?? null,
+          gatewayResult.pixQrCode ?? null,
+          now,
+          now,
+        );
+
+        await recordAuditLog(db, {
+          actorId: userId,
+          actorRole: 'member',
+          action: 'payment_link.checkout_initiated',
+          entityType: 'payment',
+          entityId: paymentId,
+          summary: `Link de pagamento iniciado (${parsed.data.paymentMethod.toUpperCase()}): ${cleanName} — ${link.title}`,
+          ipAddress: req.ip,
+        });
+
+        res.status(201).json({
+          payment: {
+            id: paymentId,
+            providerPaymentId: gatewayResult.providerPaymentId,
+            status: gatewayResult.status,
+            gateway: selectedGateway,
+            paymentMethod: parsed.data.paymentMethod,
+            amountCents: finalAmountCents,
+            baseAmountCents,
+            installments: selectedInstallments,
+            installmentAmountCents,
+            cardFeeCents,
+            cardFeeRatePercent,
+            checkoutUrl: gatewayResult.checkoutUrl ?? null,
+            pixCopyPaste: gatewayResult.pixCopyPaste ?? null,
+            pixQrCode: gatewayResult.pixQrCode ?? null,
+          },
+          gatewayConfigured: true,
+          mode: adapterStatus.mode,
+        });
+        return;
+      }
+
+      const providerPaymentId = `pending-${selectedGateway}-${paymentId.slice(0, 12)}`;
+      await db.run(
+        `INSERT INTO payments (
+          id, user_id, product_id, payment_link_id, custom_title,
+          amount_cents, base_amount_cents, installments, card_fee_cents, card_fee_rate_percent,
+          currency, gateway, payment_method, provider_payment_id, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, 'pending', ?, ?, ?)`,
+        paymentId,
+        userId,
+        productIdForRow,
+        link.id,
+        link.title,
+        finalAmountCents,
+        baseAmountCents,
+        selectedInstallments,
+        cardFeeCents,
+        cardFeeRatePercent,
+        selectedGateway,
+        parsed.data.paymentMethod,
+        providerPaymentId,
+        `Link de pagamento: ${link.title}`,
+        now,
+        now,
+      );
+
+      res.status(201).json({
+        payment: {
+          id: paymentId,
+          providerPaymentId,
+          status: 'pending',
+          gateway: selectedGateway,
+          paymentMethod: parsed.data.paymentMethod,
+          amountCents: finalAmountCents,
+          baseAmountCents,
+          installments: selectedInstallments,
+          installmentAmountCents,
+          cardFeeCents,
+          cardFeeRatePercent,
+          checkoutUrl: null,
+          pixCopyPaste: null,
+          pixQrCode: null,
+        },
+        gatewayConfigured: false,
+        mode: adapterStatus.mode,
+      });
     } catch (err) {
       next(err);
     }

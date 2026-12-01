@@ -186,7 +186,7 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
     try {
       const db = getDb();
       const products = await db.all<Record<string, unknown>>(
-        'SELECT * FROM products ORDER BY featured DESC, sort_order ASC, created_at DESC',
+        "SELECT * FROM products WHERE id != 'custom-link-avulso' ORDER BY featured DESC, sort_order ASC, created_at DESC",
       );
 
       const links = await db.all<{ product_id: string; module_id: string }>(
