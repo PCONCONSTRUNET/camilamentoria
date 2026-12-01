@@ -10,12 +10,20 @@ import {
   syncGatewayConfigsFromDb,
 } from '../../services/payments/PaymentService.js';
 import { notifyUsers } from '../../services/notifications/NotificationService.js';
+import { isOneSignalConfigured, sendOneSignalPush } from '../../services/notifications/OneSignalService.js';
 import { recordAuditLog } from '../../services/audit.js';
 
 const announcementSchema = z.object({
   title: z.string().min(2, 'Informe o título do aviso.').max(140),
   body: z.string().min(2, 'Informe o conteúdo do aviso.').max(2000),
   status: z.enum(['draft', 'published']).default('published'),
+  audience: z.enum(['all', 'product', 'client']).default('all'),
+  productId: z.string().optional(),
+  userId: z.string().optional(),
+  linkUrl: z
+    .enum(['/app', '/app/conteudos', '/app/mentorias', '/app/perfil', '/app/contato'])
+    .default('/app'),
+  saveToBoard: z.boolean().optional().default(true),
 });
 
 export function createAdminOverviewRouter(getDb: () => DbClient): Router {
@@ -353,7 +361,32 @@ export function createAdminOverviewRouter(getDb: () => DbClient): Router {
       const announcements = await db.all(
         'SELECT * FROM announcements ORDER BY created_at DESC LIMIT 50',
       );
-      res.json({ announcements });
+      res.json({ announcements, oneSignalConfigured: isOneSignalConfigured() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/announcements/test-push', async (req, res, next) => {
+    try {
+      const bodyObj = (req.body ?? {}) as { title?: string; body?: string };
+      const title = String(bodyObj.title || '').trim() || 'Teste de Push — Mentoria ELO';
+      const body =
+        String(bodyObj.body || '').trim() ||
+        'Se você recebeu esta notificação, o OneSignal está ativo no seu aparelho!';
+
+      const result = await sendOneSignalPush({
+        externalUserIds: [req.user!.id],
+        title,
+        body,
+        url: '/studio-elo-7k9m/avisos',
+      });
+
+      res.json({
+        ok: result.sent,
+        oneSignalConfigured: isOneSignalConfigured(),
+        result,
+      });
     } catch (err) {
       next(err);
     }
@@ -367,38 +400,81 @@ export function createAdminOverviewRouter(getDb: () => DbClient): Router {
         return;
       }
 
+      const d = parsed.data;
+      if (d.audience === 'product' && !d.productId) {
+        res.status(400).json({ error: 'Selecione o programa de destino.' });
+        return;
+      }
+      if (d.audience === 'client' && !d.userId) {
+        res.status(400).json({ error: 'Selecione a cliente de destino.' });
+        return;
+      }
+
       const db = getDb();
-      const id = newId();
       const now = nowIso();
-      const publishedAt = parsed.data.status === 'published' ? now : null;
+      let targetIds: string[] = [];
 
-      await db.run(
-        `INSERT INTO announcements (id, title, body, status, created_by, published_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        id,
-        parsed.data.title.trim(),
-        parsed.data.body.trim(),
-        parsed.data.status,
-        req.user!.id,
-        publishedAt,
-        now,
-      );
+      if (d.status === 'published') {
+        if (d.audience === 'all') {
+          const rows = await db.all<{ id: string }>(
+            "SELECT id FROM users WHERE role = 'member' AND status = 'active'",
+          );
+          targetIds = rows.map((r) => r.id);
+        } else if (d.audience === 'product') {
+          const rows = await db.all<{ id: string }>(
+            `SELECT DISTINCT u.id
+             FROM users u
+             JOIN enrollments e ON e.user_id = u.id
+             WHERE u.role = 'member' AND u.status = 'active'
+               AND e.status = 'active' AND e.product_id = ?
+               AND (e.expires_at IS NULL OR e.expires_at > ?)`,
+            d.productId!,
+            now,
+          );
+          targetIds = rows.map((r) => r.id);
+        } else {
+          const row = await db.get<{ id: string }>(
+            "SELECT id FROM users WHERE id = ? AND role = 'member' LIMIT 1",
+            d.userId!,
+          );
+          if (!row) {
+            res.status(404).json({ error: 'Cliente de destino não encontrada.' });
+            return;
+          }
+          targetIds = [row.id];
+        }
+      }
 
-      if (parsed.data.status === 'published') {
-        const members = await db.all<{ id: string }>(
-          "SELECT id FROM users WHERE role = 'member' AND status = 'active'",
+      const id = newId();
+      const shouldPersistBoard = d.status === 'draft' || (d.saveToBoard && d.audience === 'all');
+
+      if (shouldPersistBoard) {
+        const publishedAt = d.status === 'published' ? now : null;
+        await db.run(
+          `INSERT INTO announcements (id, title, body, status, created_by, published_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          d.title.trim(),
+          d.body.trim(),
+          d.status,
+          req.user!.id,
+          publishedAt,
+          now,
         );
-        await notifyUsers(
-          db,
-          members.map((m) => m.id),
-          {
-            type: 'admin_announcement',
-            title: parsed.data.title.trim(),
-            body: parsed.data.body.trim().slice(0, 160),
-            linkUrl: '/app',
-            metadata: { announcementId: id },
+      }
+
+      if (d.status === 'published' && targetIds.length > 0) {
+        await notifyUsers(db, targetIds, {
+          type: 'admin_announcement',
+          title: d.title.trim(),
+          body: d.body.trim().slice(0, 160),
+          linkUrl: d.linkUrl,
+          metadata: {
+            announcementId: shouldPersistBoard ? id : null,
+            audience: d.audience,
+            productId: d.productId ?? null,
           },
-        );
+        });
       }
 
       await recordAuditLog(db, {
@@ -407,11 +483,22 @@ export function createAdminOverviewRouter(getDb: () => DbClient): Router {
         action: 'announcement.created',
         entityType: 'announcement',
         entityId: id,
-        summary: `Aviso criado: ${parsed.data.title}`,
+        summary: `Aviso/Push enviado (${d.audience}, ${targetIds.length} destinatário(s)): ${d.title}`,
+        metadata: {
+          audience: d.audience,
+          recipientsCount: targetIds.length,
+          linkUrl: d.linkUrl,
+          savedToBoard: shouldPersistBoard,
+        },
         ipAddress: req.ip,
       });
 
-      res.status(201).json({ id });
+      res.status(201).json({
+        id,
+        recipientsCount: targetIds.length,
+        savedToBoard: shouldPersistBoard,
+        oneSignalConfigured: isOneSignalConfigured(),
+      });
     } catch (err) {
       next(err);
     }

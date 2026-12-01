@@ -2025,3 +2025,92 @@ test('Admin can create manual client access with multiple products and reset pas
     await db.close();
   }
 });
+
+test('Admin announcements center supports audience segmentation (product/client), linkUrl, and test-push', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevFetch = globalThis.fetch;
+  const prevAppId = env.oneSignalAppId;
+  const prevRestKey = env.oneSignalRestApiKey;
+
+  try {
+    env.oneSignalAppId = '2747a5f5-9052-4558-a8ec-3bd02316f2a8';
+    env.oneSignalRestApiKey = 'os_v2_app_test_secret_key';
+
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+
+    const pushBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://api.onesignal.com/')) {
+        pushBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({ id: 'os-seg-1', recipients: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return prevFetch(input as string | URL | Request, init);
+    }) as typeof fetch;
+
+    const prodsRes = await prevFetch(`${baseUrl}/api/admin/products`, {
+      headers: { Cookie: admin.cookie },
+    });
+    const { products } = (await prodsRes.json()) as { products: Array<{ id: string }> };
+
+    const segRes = await prevFetch(`${baseUrl}/api/admin/announcements`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookie,
+      },
+      body: JSON.stringify({
+        title: 'Aviso Exclusivo Mentorias',
+        body: 'Confira os novos horários abertos.',
+        status: 'published',
+        audience: 'product',
+        productId: products[0].id,
+        linkUrl: '/app/mentorias',
+        saveToBoard: false,
+      }),
+    });
+    assert.equal(segRes.status, 201);
+    const segData = (await segRes.json()) as { recipientsCount: number; savedToBoard: boolean };
+    assert.ok(segData.recipientsCount >= 1);
+    assert.equal(segData.savedToBoard, false);
+
+    // Member notification bell has the segmented alert pointing to /app/mentorias
+    const notifsRes = await prevFetch(`${baseUrl}/api/member/notifications`, {
+      headers: { Cookie: mariana.cookie },
+    });
+    assert.equal(notifsRes.status, 200);
+    const notifsData = (await notifsRes.json()) as {
+      notifications: Array<{ title: string; link_url: string }>;
+    };
+    const found = notifsData.notifications.find((n) => n.title === 'Aviso Exclusivo Mentorias');
+    assert.ok(found);
+    assert.equal(found.link_url, '/app/mentorias');
+
+    // Admin test push targets admin user
+    const testPushRes = await prevFetch(`${baseUrl}/api/admin/announcements/test-push`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookie,
+      },
+      body: JSON.stringify({ title: 'Ping Admin' }),
+    });
+    assert.equal(testPushRes.status, 200);
+    const testPushData = (await testPushRes.json()) as { ok: boolean; oneSignalConfigured: boolean };
+    assert.equal(testPushData.ok, true);
+    assert.equal(testPushData.oneSignalConfigured, true);
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(pushBodies.length >= 2);
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.oneSignalAppId = prevAppId;
+    env.oneSignalRestApiKey = prevRestKey;
+    server.close();
+    await db.close();
+  }
+});
