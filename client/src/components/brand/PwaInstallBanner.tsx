@@ -65,7 +65,7 @@ export function PwaInstallBanner() {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-[#3E0049]">
-            Instale o aplicativo no seu celular
+            Instale o app Mentoria ELO no seu celular
           </p>
           {deferredPrompt ? (
             <p className="mt-1 text-[13px] leading-relaxed text-[#433946]">

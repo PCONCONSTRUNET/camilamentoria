@@ -70,6 +70,11 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     void refreshConfig();
   }, []);
 
+  useEffect(() => {
+    const title = config?.platformName?.trim();
+    document.title = title || 'Mentoria ELO';
+  }, [config?.platformName]);
+
   return (
     <ConfigContext.Provider value={{ config, refreshConfig }}>
       {children}

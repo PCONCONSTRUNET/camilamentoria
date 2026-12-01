@@ -113,7 +113,7 @@ export function NotFoundPage() {
       </main>
 
       <footer className="mx-auto w-full max-w-4xl text-center text-xs text-[#665B69]">
-        Camila Integrativa Mentoria
+        Mentoria ELO
       </footer>
     </div>
   );

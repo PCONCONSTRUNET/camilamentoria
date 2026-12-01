@@ -232,7 +232,7 @@ export async function downloadSingleAuditProofPdf(entry: AuditLogRecord): Promis
     footerY + 138,
   );
   ctx.fillText(
-    'Camila Integrativa Mentoria • Base de Auditoria e Conformidade LGPD.',
+    'Mentoria ELO • Base de Auditoria e Conformidade LGPD.',
     110,
     footerY + 170,
   );

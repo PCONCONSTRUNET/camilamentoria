@@ -67,7 +67,7 @@ export const env = {
   smtpPort: Number(process.env.SMTP_PORT ?? 587),
   smtpUser: process.env.SMTP_USER ?? '',
   smtpPass: process.env.SMTP_PASS ?? '',
-  smtpFrom: process.env.SMTP_FROM ?? 'Camila Integrativa Mentoria <no-reply@camilaintegrativa.com.br>',
+  smtpFrom: process.env.SMTP_FROM ?? 'Mentoria ELO <no-reply@mentoriaelo.com.br>',
 
   livekitUrl: process.env.LIVEKIT_URL ?? '',
   livekitApiKey: process.env.LIVEKIT_API_KEY ?? '',

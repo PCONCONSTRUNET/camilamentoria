@@ -236,7 +236,7 @@ export function createAuthRouter(getDb: () => DbClient): Router {
         const resetUrl = `${env.appUrl}/redefinir-senha?token=${encodeURIComponent(raw)}`;
         await sendEmail({
           to: user.email,
-          subject: 'Recuperação de senha — Camila Integrativa Mentoria',
+          subject: 'Recuperação de senha — Mentoria ELO',
           text: `Olá ${user.full_name},\n\nRecebemos uma solicitação para redefinir sua senha.\nAcesse o link abaixo (válido por 1 hora):\n${resetUrl}\n\nSe não foi você, ignore este e-mail.`,
         });
       }

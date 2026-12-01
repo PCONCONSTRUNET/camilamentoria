@@ -1,7 +1,7 @@
 {
-  "name": "Camila Integrativa Mentoria",
-  "short_name": "Camila Mentoria",
-  "description": "Desenvolvimento pessoal e profissional com hipnose integrativa.",
+  "name": "Mentoria ELO",
+  "short_name": "Mentoria ELO",
+  "description": "Mentoria ELO — Camila Machado • Desenvolvimento pessoal e profissional com hipnose integrativa.",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",

@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
 
 CREATE TABLE IF NOT EXISTS platform_settings (
   id INTEGER PRIMARY KEY CHECK(id = 1),
-  platform_name TEXT NOT NULL DEFAULT 'Camila Integrativa Mentoria',
+  platform_name TEXT NOT NULL DEFAULT 'Mentoria ELO',
   platform_tagline TEXT NOT NULL DEFAULT 'Desenvolvimento pessoal e profissional com hipnose integrativa',
   logo_variant TEXT NOT NULL DEFAULT 'transparent',
   primary_color TEXT NOT NULL DEFAULT '#3E0049',
@@ -697,13 +697,17 @@ export async function initializeSchema(db: DbClient): Promise<void> {
 
   const existingSettings = await db.get<{
     id: number;
+    platform_name?: string;
     whatsapp_number?: string;
     contact_email?: string;
     instagram_url?: string;
     privacy_policy?: string;
     refund_policy?: string;
-  }>('SELECT id, whatsapp_number, contact_email, instagram_url, privacy_policy, refund_policy FROM platform_settings WHERE id = 1');
+  }>(
+    'SELECT id, platform_name, whatsapp_number, contact_email, instagram_url, privacy_policy, refund_policy FROM platform_settings WHERE id = 1',
+  );
 
+  const OFFICIAL_PLATFORM_NAME = 'Mentoria ELO';
   const OFFICIAL_WHATSAPP = '5548999287685';
   const OFFICIAL_EMAIL = 'mentoriaelo@proton.me';
   const OFFICIAL_INSTAGRAM = 'https://www.instagram.com/eu.camilahipnoseintegrativa/';
@@ -712,8 +716,9 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     const now = new Date().toISOString();
     await db.run(
       `INSERT INTO platform_settings (
-        id, whatsapp_number, contact_email, instagram_url, terms_of_use, privacy_policy, refund_policy, updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+        id, platform_name, whatsapp_number, contact_email, instagram_url, terms_of_use, privacy_policy, refund_policy, updated_at
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      OFFICIAL_PLATFORM_NAME,
       OFFICIAL_WHATSAPP,
       OFFICIAL_EMAIL,
       OFFICIAL_INSTAGRAM,
@@ -723,6 +728,17 @@ export async function initializeSchema(db: DbClient): Promise<void> {
       now,
     );
   } else {
+    if (
+      !existingSettings.platform_name ||
+      existingSettings.platform_name === 'Camila Integrativa Mentoria' ||
+      existingSettings.platform_name === 'Camila Machado Mentoria' ||
+      existingSettings.platform_name === 'Camila Mentoria'
+    ) {
+      await db.run(
+        'UPDATE platform_settings SET platform_name = ? WHERE id = 1',
+        OFFICIAL_PLATFORM_NAME,
+      );
+    }
     if (!existingSettings.whatsapp_number || existingSettings.whatsapp_number === '5511999990000') {
       await db.run(
         'UPDATE platform_settings SET whatsapp_number = ? WHERE id = 1',

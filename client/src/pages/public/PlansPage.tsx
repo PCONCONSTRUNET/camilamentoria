@@ -28,7 +28,7 @@ export function PlansPage() {
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
   const waHref = cleanWhatsApp
     ? `https://wa.me/${cleanWhatsApp}?text=${encodeURIComponent(
-        'Olá! Gostaria de tirar dúvidas sobre os planos da Camila Integrativa Mentoria.',
+        'Olá! Gostaria de tirar dúvidas sobre os planos da Mentoria ELO.',
       )}`
     : '';
   const contactEmail = config?.contact.contactEmail?.trim() ?? '';
@@ -169,7 +169,7 @@ export function PlansPage() {
           <div className="mt-6 flex flex-col items-center gap-3 border-t border-[#D4C4D8] pt-5 text-xs md:flex-row md:justify-between">
             <div className="flex flex-col items-center gap-1.5 text-center md:items-start md:text-left">
               <span className="font-medium text-[#564D58]">
-                © {new Date().getFullYear()} Camila Machado Mentoria
+                © {new Date().getFullYear()} Mentoria ELO
               </span>
               <a
                 href="https://www.instagram.com/pconconstrunet/"

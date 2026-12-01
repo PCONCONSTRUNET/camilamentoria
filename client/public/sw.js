@@ -1,4 +1,4 @@
-const CACHE_NAME = 'camila-mentoria-shell-v2';
+const CACHE_NAME = 'mentoria-elo-shell-v3';
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/brand/logo-sem-fundo.png',
@@ -58,7 +58,7 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Camila Integrativa Mentoria',
+    title: 'Mentoria ELO',
     body: 'Você tem uma nova atualização na sua área de membros.',
     url: '/app',
   };

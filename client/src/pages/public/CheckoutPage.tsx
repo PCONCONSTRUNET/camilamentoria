@@ -1481,7 +1481,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
             </Link>
           </div>
           <p className="text-[11px] text-[#9A909D]">
-            © {new Date().getFullYear()} Camila Machado Mentoria
+            © {new Date().getFullYear()} Mentoria ELO
           </p>
         </div>
       </footer>

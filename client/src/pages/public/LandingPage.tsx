@@ -108,7 +108,7 @@ export function LandingPage() {
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
   const waHref = cleanWhatsApp
     ? `https://wa.me/${cleanWhatsApp}?text=${encodeURIComponent(
-        'Olá! Gostaria de saber mais sobre os programas da Camila Integrativa Mentoria.',
+        'Olá! Gostaria de saber mais sobre os programas da Mentoria ELO.',
       )}`
     : '';
   const contactEmail = config?.contact.contactEmail?.trim() ?? '';
@@ -340,7 +340,7 @@ export function LandingPage() {
 
             <div className="border-t border-[#E3D4E7] bg-white px-5 py-4 text-center space-y-2">
               <p className="text-[11px] font-medium text-[#564D58]">
-                © {new Date().getFullYear()} Camila Machado Mentoria
+                © {new Date().getFullYear()} Mentoria ELO
               </p>
               <a
                 href="https://www.instagram.com/pconconstrunet/"
@@ -832,7 +832,7 @@ export function LandingPage() {
           <div className="mt-6 flex flex-col items-center gap-3 border-t border-[#D4C4D8] pt-5 text-xs md:flex-row md:justify-between">
             <div className="flex flex-col items-center gap-1.5 text-center md:items-start md:text-left">
               <span className="font-medium text-[#564D58]">
-                © {new Date().getFullYear()} Camila Machado Mentoria
+                © {new Date().getFullYear()} Mentoria ELO
               </span>
               <a
                 href="https://www.instagram.com/pconconstrunet/"

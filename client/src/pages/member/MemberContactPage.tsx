@@ -33,7 +33,7 @@ export function MemberContactPage() {
       : `55${cleanWhatsApp}`
     : '';
   const waHref = fullWhatsApp
-    ? `https://wa.me/${fullWhatsApp}?text=${encodeURIComponent('Olá! Sou membro da Camila Integrativa Mentoria e gostaria de falar com o suporte.')}`
+    ? `https://wa.me/${fullWhatsApp}?text=${encodeURIComponent('Olá! Sou membro da Mentoria ELO e gostaria de falar com o suporte.')}`
     : '';
 
   return (
