@@ -180,7 +180,7 @@ export function LandingPage() {
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-safe">
               {/* Área de Membros */}
               <Link
-                to="/membros/login"
+                to="/app"
                 onClick={() => setMenuOpen(false)}
                 className="flex min-h-[42px] items-center justify-between gap-2.5 rounded-xl bg-[#3E0049] px-3.5 py-2 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#530A61] active:scale-[0.99]"
               >

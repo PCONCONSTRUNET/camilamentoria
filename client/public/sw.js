@@ -1,6 +1,6 @@
-const CACHE_NAME = 'mentoria-elo-shell-v4';
+const CACHE_NAME = 'mentoria-elo-shell-v5';
+const MANIFEST_PATHS = ['/manifest.webmanifest', '/admin-manifest.webmanifest'];
 const SHELL_ASSETS = [
-  '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/pix.png',
@@ -13,7 +13,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) => cache.addAll([...SHELL_ASSETS, ...MANIFEST_PATHS]))
       .then(() => self.skipWaiting()),
   );
 });
@@ -42,6 +42,22 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(() => caches.match('/')),
+    );
+    return;
+  }
+
+  // Manifests always use Network-First so manifest updates apply immediately
+  if (MANIFEST_PATHS.includes(url.pathname)) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(request)),
     );
     return;
   }

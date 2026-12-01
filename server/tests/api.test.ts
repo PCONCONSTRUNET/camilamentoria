@@ -2253,3 +2253,80 @@ test('Admin payment links support custom title/amount and checkout with Nome + C
     await db.close();
   }
 });
+
+test('PWA serves isolated Admin manifest (/studio-elo-7k9m) and Member manifest (/app)', async () => {
+  const repoRoot = path.resolve(process.cwd(), '..');
+  const memberManifestPath = path.join(repoRoot, 'client', 'public', 'manifest.webmanifest');
+  const adminManifestPath = path.join(repoRoot, 'client', 'public', 'admin-manifest.webmanifest');
+  const clientHtmlPath = path.join(repoRoot, 'client', 'index.html');
+
+  const memberManifest = JSON.parse(fs.readFileSync(memberManifestPath, 'utf8')) as {
+    id: string;
+    name: string;
+    short_name: string;
+    start_url: string;
+    scope: string;
+  };
+  const adminManifest = JSON.parse(fs.readFileSync(adminManifestPath, 'utf8')) as {
+    id: string;
+    name: string;
+    short_name: string;
+    start_url: string;
+    scope: string;
+  };
+
+  assert.equal(memberManifest.id, '/app');
+  assert.equal(memberManifest.start_url, '/app');
+  assert.equal(memberManifest.scope, '/app');
+  assert.equal(memberManifest.short_name, 'Mentoria ELO');
+
+  assert.equal(adminManifest.id, '/studio-elo-7k9m');
+  assert.equal(adminManifest.start_url, '/studio-elo-7k9m');
+  assert.equal(adminManifest.scope, '/studio-elo-7k9m');
+  assert.equal(adminManifest.short_name, 'ELO Admin');
+
+  const tmpDist = fs.mkdtempSync(path.join(os.tmpdir(), 'elo-pwa-dist-'));
+  fs.copyFileSync(clientHtmlPath, path.join(tmpDist, 'index.html'));
+  fs.copyFileSync(memberManifestPath, path.join(tmpDist, 'manifest.webmanifest'));
+  fs.copyFileSync(adminManifestPath, path.join(tmpDist, 'admin-manifest.webmanifest'));
+
+  const db = await createDatabase(':memory:');
+  await ensureAdminAccount(db);
+  const app = createApp(() => db, { clientDistDir: tmpDist });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  const addr = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    for (const adminRoute of ['/studio-elo-7k9m', '/studio-elo-7k9m/entrar', '/studio-elo-7k9m/financeiro']) {
+      const res = await fetch(`${baseUrl}${adminRoute}`);
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.ok(html.includes('href="/admin-manifest.webmanifest"'), `Expected admin manifest on ${adminRoute}`);
+      assert.ok(html.includes('content="ELO Admin"'), `Expected ELO Admin meta on ${adminRoute}`);
+      assert.ok(html.includes('<title>Admin — Mentoria ELO</title>'), `Expected admin title on ${adminRoute}`);
+      assert.equal(html.includes('href="/manifest.webmanifest"'), false);
+    }
+
+    for (const memberRoute of ['/app', '/app/entrar', '/membros/login']) {
+      const res = await fetch(`${baseUrl}${memberRoute}`);
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.ok(html.includes('href="/manifest.webmanifest"'), `Expected member manifest on ${memberRoute}`);
+      assert.ok(html.includes('<title>Mentoria ELO</title>'), `Expected member title on ${memberRoute}`);
+      assert.equal(html.includes('/admin-manifest.webmanifest'), false);
+    }
+
+    const adminManifestRes = await fetch(`${baseUrl}/admin-manifest.webmanifest`);
+    assert.equal(adminManifestRes.status, 200);
+    const fetchedAdminManifest = (await adminManifestRes.json()) as { start_url: string; scope: string };
+    assert.equal(fetchedAdminManifest.start_url, '/studio-elo-7k9m');
+    assert.equal(fetchedAdminManifest.scope, '/studio-elo-7k9m');
+  } finally {
+    server.close();
+    await db.close();
+    fs.rmSync(tmpDist, { recursive: true, force: true });
+  }
+});

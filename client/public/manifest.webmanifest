@@ -1,9 +1,10 @@
 {
+  "id": "/app",
   "name": "Mentoria ELO",
   "short_name": "Mentoria ELO",
-  "description": "Mentoria ELO — Posicionamento profissional na prática, aulas, estudos de caso e mentorias individuais.",
+  "description": "Mentoria ELO — Área de Membros, posicionamento profissional na prática, aulas, estudos de caso e mentorias individuais.",
   "start_url": "/app",
-  "scope": "/",
+  "scope": "/app",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#FAF8F5",

@@ -17,7 +17,28 @@ import { createAdminRouter } from './routes/admin/index.js';
 import { createGoogleCallbackRouter } from './routes/googleCallback.js';
 import { createMercadoPagoCallbackRouter } from './routes/mercadoPagoCallback.js';
 
-export function createApp(getDb: () => DbClient) {
+export function isAdminSpaPath(pathname: string): boolean {
+  return pathname === '/studio-elo-7k9m' || pathname.startsWith('/studio-elo-7k9m/');
+}
+
+export function buildAdminHtmlVariant(html: string): string {
+  return html
+    .replace(
+      /<link\s+rel=["']manifest["']\s+href=["']\/manifest\.webmanifest["']\s*\/?>/i,
+      '<link rel="manifest" href="/admin-manifest.webmanifest" />',
+    )
+    .replace(
+      /<meta\s+name=["']application-name["']\s+content=["'][^"']*["']\s*\/?>/i,
+      '<meta name="application-name" content="ELO Admin" />',
+    )
+    .replace(
+      /<meta\s+name=["']apple-mobile-web-app-title["']\s+content=["'][^"']*["']\s*\/?>/i,
+      '<meta name="apple-mobile-web-app-title" content="ELO Admin" />',
+    )
+    .replace(/<title>[^<]*<\/title>/i, '<title>Admin — Mentoria ELO</title>');
+}
+
+export function createApp(getDb: () => DbClient, options?: { clientDistDir?: string }) {
   const app = express();
 
   app.set('trust proxy', 1);
@@ -52,9 +73,23 @@ export function createApp(getDb: () => DbClient) {
   fs.mkdirSync(publicUploads, { recursive: true });
   app.use('/uploads/public', express.static(publicUploads));
 
-  const clientIndex = path.join(env.clientDistDir, 'index.html');
-  if (fs.existsSync(clientIndex)) {
-    app.use(express.static(env.clientDistDir));
+  const distDir = options?.clientDistDir ?? env.clientDistDir;
+  const clientIndex = path.join(distDir, 'index.html');
+  const hasClientDist = fs.existsSync(clientIndex);
+  if (hasClientDist) {
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (
+            filePath.endsWith('.webmanifest') ||
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('OneSignalSDKWorker.js')
+          ) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
   }
 
   app.use(attachAuthMiddleware(getDb));
@@ -71,10 +106,18 @@ export function createApp(getDb: () => DbClient) {
   app.use('/api/integrations/mercadopago', createMercadoPagoCallbackRouter(getDb));
 
   // Serve built client SPA fallback when available (production / preview)
-  if (fs.existsSync(clientIndex)) {
+  if (hasClientDist) {
+    const rawHtml = fs.readFileSync(clientIndex, 'utf8');
+    const adminHtml = buildAdminHtmlVariant(rawHtml);
+
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
         next();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
+      if (isAdminSpaPath(req.path)) {
+        res.type('html').send(adminHtml);
         return;
       }
       res.sendFile(clientIndex);

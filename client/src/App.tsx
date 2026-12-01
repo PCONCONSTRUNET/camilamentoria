@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ConfigProvider } from './context/ConfigContext';
@@ -66,9 +66,38 @@ function FullScreenLoader() {
 function RequireMemberRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <FullScreenLoader />;
-  if (!user || user.role !== 'member') return <Navigate to="/membros/login" replace />;
-  if (user.status !== 'active') return <Navigate to="/membros/login" replace />;
+  if (!user || user.role !== 'member') return <Navigate to="/app/entrar" replace />;
+  if (user.status !== 'active') return <Navigate to="/app/entrar" replace />;
   return <>{children}</>;
+}
+
+function PwaHeadSync() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const isAdminRoute =
+      pathname === '/studio-elo-7k9m' || pathname.startsWith('/studio-elo-7k9m/');
+    const manifestHref = isAdminRoute ? '/admin-manifest.webmanifest' : '/manifest.webmanifest';
+    const appTitle = isAdminRoute ? 'ELO Admin' : 'Mentoria ELO';
+    const pageTitle = isAdminRoute ? 'Admin — Mentoria ELO' : 'Mentoria ELO';
+
+    const manifestLink = document.querySelector('link[rel="manifest"]');
+    if (manifestLink && manifestLink.getAttribute('href') !== manifestHref) {
+      manifestLink.setAttribute('href', manifestHref);
+    }
+
+    const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (appleTitle) appleTitle.setAttribute('content', appTitle);
+
+    const appName = document.querySelector('meta[name="application-name"]');
+    if (appName) appName.setAttribute('content', appTitle);
+
+    if (document.title === 'Mentoria ELO' || document.title === 'Admin — Mentoria ELO') {
+      document.title = pageTitle;
+    }
+  }, [pathname]);
+
+  return null;
 }
 
 function RequireAdminRoute({ children }: { children: React.ReactNode }) {
@@ -81,6 +110,7 @@ function RequireAdminRoute({ children }: { children: React.ReactNode }) {
 export function App() {
   return (
     <BrowserRouter>
+      <PwaHeadSync />
       <ConfigProvider>
         <AuthProvider>
           <ToastProvider>
@@ -90,6 +120,7 @@ export function App() {
 
               {/* Public & Auth */}
               <Route path="/membros/login" element={<MemberLoginPage />} />
+              <Route path="/app/entrar" element={<MemberLoginPage />} />
               <Route path="/studio-elo-7k9m/entrar" element={<AdminLoginPage />} />
               <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
               <Route path="/redefinir-senha" element={<ResetPasswordPage />} />

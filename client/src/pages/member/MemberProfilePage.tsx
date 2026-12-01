@@ -353,7 +353,7 @@ export function MemberProfilePage() {
 
   async function handleLogout() {
     await logout('member');
-    navigate('/membros/login');
+    navigate('/app/entrar');
   }
 
   function openRenewalModal(en: EnrollmentRow) {

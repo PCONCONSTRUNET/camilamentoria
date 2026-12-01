@@ -13,6 +13,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
+import { PwaInstallBanner } from '../../components/brand/PwaInstallBanner';
 import {
   apiFetch,
   BILLING_CYCLE_LABELS,
@@ -250,6 +251,8 @@ export function AdminDashboardPage() {
           Mentoria ELO — Camila Machado • Controle de sessões, assinaturas, conteúdos e faturamento.
         </p>
       </div>
+
+      <PwaInstallBanner variant="admin" />
 
       {/* 4x2 Balanced KPI Grid (2-col on mobile to eliminate vertical bloat) */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
