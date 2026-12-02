@@ -38,24 +38,31 @@ const LESSON_MEDIA_MIMES = new Set([
   'audio/wav',
   'audio/ogg',
   'audio/webm',
+  'audio/aac',
+  'audio/x-m4a',
+  'audio/mp4a-latm',
   'application/pdf',
   'application/zip',
+  'application/x-zip-compressed',
   'text/plain',
+  'text/csv',
+  'application/csv',
   'image/jpeg',
   'image/jpg',
   'image/png',
   'image/webp',
-]);
-
-const EXERCISE_ATTACHMENT_MIMES = new Set([
-  ...LESSON_MEDIA_MIMES,
-  'audio/aac',
-  'audio/x-m4a',
-  'audio/mp4a-latm',
+  'image/gif',
+  'image/svg+xml',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
+const EXERCISE_ATTACHMENT_MIMES = new Set([
+  ...LESSON_MEDIA_MIMES,
 ]);
 
 interface ScopeRule {

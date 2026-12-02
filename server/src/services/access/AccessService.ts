@@ -51,6 +51,7 @@ export async function getMemberActiveEnrollments(
 
 export interface MemberContentAccess {
   accessibleLessonIds: Set<string>;
+  accessibleModuleIds: Set<string>;
   giftModuleIds: Set<string>;
   giftLessonIds: Set<string>;
 }
@@ -159,7 +160,36 @@ export async function getMemberContentAccess(
     }
   }
 
-  return { accessibleLessonIds, giftModuleIds, giftLessonIds };
+  const allModules = await db.all<{
+    id: string;
+    status: string;
+    exclusive_user_id: string | null;
+  }>('SELECT id, status, exclusive_user_id FROM modules');
+
+  const accessibleModuleIds = new Set<string>();
+  for (const mod of allModules) {
+    if (restrictedModules.has(mod.id)) continue;
+    if (mod.exclusive_user_id && mod.exclusive_user_id !== userId) continue;
+    if (grantedModules.has(mod.id) || (productModules.has(mod.id) && mod.status === 'published')) {
+      accessibleModuleIds.add(mod.id);
+    }
+  }
+  for (const lesson of lessons) {
+    if (accessibleLessonIds.has(lesson.id)) {
+      accessibleModuleIds.add(lesson.module_id);
+    }
+  }
+
+  return { accessibleLessonIds, accessibleModuleIds, giftModuleIds, giftLessonIds };
+}
+
+export async function canMemberAccessModule(
+  db: DbExecutor,
+  userId: string,
+  moduleId: string,
+): Promise<boolean> {
+  const { accessibleModuleIds } = await getMemberContentAccess(db, userId);
+  return accessibleModuleIds.has(moduleId);
 }
 
 export async function getAccessibleLessonIds(

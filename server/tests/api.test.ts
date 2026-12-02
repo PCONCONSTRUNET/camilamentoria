@@ -2580,3 +2580,116 @@ test('Security headers, SQL injection resilience, and route anti-IDOR isolation 
     await db.close();
   }
 });
+
+test('Modules support direct image/PDF/doc file uploads with protected anti-IDOR media delivery', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const beatriz = await loginAs(baseUrl, 'beatriz@exemplo.com', 'Mentoria@2026', 'member');
+    const marianaId = (mariana.data as { user: { id: string } }).user.id;
+
+    // 1. Validate Office/PDF/Image MIME types in presign
+    const docxPresign = await fetch(`${baseUrl}/api/admin/uploads/presign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        scope: 'lesson-media',
+        filename: 'apostila-modulo.docx',
+        contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        fileSize: 2048,
+      }),
+    });
+    assert.equal(docxPresign.status, 200);
+
+    // 2. Create a catalog-hidden module (no productIds) and grant it ONLY to Mariana
+    const modRes = await fetch(`${baseUrl}/api/admin/modules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        title: 'Módulo com Apostila PDF e Imagem',
+        description: 'Materiais anexos ao módulo',
+        status: 'published',
+        productIds: [],
+      }),
+    });
+    assert.equal(modRes.status, 201);
+    const modData = (await modRes.json()) as { id: string };
+
+    const grantRes = await fetch(`${baseUrl}/api/admin/clients/${marianaId}/overrides`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        accessMode: 'grant',
+        moduleId: modData.id,
+        reason: 'Liberação teste módulo',
+      }),
+    });
+    assert.equal(grantRes.status, 201);
+    const giftData = { moduleId: modData.id };
+
+    // 3. Upload a real local file into protected storage and attach to the module
+    const form = new FormData();
+    form.append(
+      'file',
+      new Blob(['%PDF-1.4\n1 0 obj\n<<>>\nendobj\n'], { type: 'application/pdf' }),
+      'mapa-posicionamento.pdf',
+    );
+    const upRes = await fetch(`${baseUrl}/api/admin/upload-lesson-media`, {
+      method: 'POST',
+      headers: { Cookie: admin.cookie },
+      body: form,
+    });
+    assert.equal(upRes.status, 200);
+    const upBody = (await upRes.json()) as {
+      storageFilename: string;
+      mimeType: string;
+      fileSizeBytes: number;
+    };
+
+    const attachRes = await fetch(
+      `${baseUrl}/api/admin/modules/${giftData.moduleId}/attachments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+        body: JSON.stringify({
+          title: 'mapa-posicionamento.pdf',
+          storageFilename: upBody.storageFilename,
+          mimeType: upBody.mimeType,
+          fileSizeBytes: upBody.fileSizeBytes,
+        }),
+      },
+    );
+    assert.equal(attachRes.status, 201);
+    const attachData = (await attachRes.json()) as {
+      attachment: { id: string; url: string };
+    };
+
+    // 4. Mariana sees module attachment in /api/member/contents and can download it
+    const mContentsRes = await fetch(`${baseUrl}/api/member/contents`, {
+      headers: { Cookie: mariana.cookie },
+    });
+    assert.equal(mContentsRes.status, 200);
+    const mContents = (await mContentsRes.json()) as {
+      modules: Array<{ id: string; attachments?: Array<{ id: string; title: string; url: string }> }>;
+    };
+    const foundMod = mContents.modules.find((m) => m.id === giftData.moduleId);
+    assert.ok(foundMod);
+    assert.equal(foundMod.attachments?.length, 1);
+    assert.equal(foundMod.attachments?.[0]?.title, 'mapa-posicionamento.pdf');
+
+    const marianaFileRes = await fetch(`${baseUrl}${attachData.attachment.url}`, {
+      headers: { Cookie: mariana.cookie },
+    });
+    assert.equal(marianaFileRes.status, 200);
+
+    // 5. Beatriz cannot access Mariana's exclusive module file (anti-IDOR 403)
+    const beatrizFileRes = await fetch(`${baseUrl}${attachData.attachment.url}`, {
+      headers: { Cookie: beatriz.cookie },
+    });
+    assert.equal(beatrizFileRes.status, 403);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

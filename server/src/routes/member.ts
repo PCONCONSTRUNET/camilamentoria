@@ -206,11 +206,9 @@ export function createMemberRouter(getDb: () => DbClient): Router {
   }
 
   async function getAccessibleModulesData(db: DbClient, userId: string) {
-    const { accessibleLessonIds, giftModuleIds, giftLessonIds } = await getMemberContentAccess(
-      db,
-      userId,
-    );
-    if (accessibleLessonIds.size === 0) {
+    const { accessibleLessonIds, accessibleModuleIds, giftModuleIds, giftLessonIds } =
+      await getMemberContentAccess(db, userId);
+    if (accessibleLessonIds.size === 0 && accessibleModuleIds.size === 0) {
       return [];
     }
 
@@ -240,20 +238,34 @@ export function createMemberRouter(getDb: () => DbClient): Router {
     );
     const progressMap = new Map(progressRows.map((p) => [p.lesson_id, p]));
 
-    const allLessons = await db.all<{
-      id: string;
-      module_id: string;
-      title: string;
-      summary: string;
-      content_type: string;
-      duration_seconds: number;
-      cover_image_url: string | null;
-      sort_order: number;
-    }>(
-      `SELECT id, module_id, title, summary, content_type, duration_seconds, cover_image_url, sort_order
-       FROM lessons
-       ORDER BY sort_order ASC, created_at ASC`,
-    );
+    const [allLessons, allModuleAttachments] = await Promise.all([
+      db.all<{
+        id: string;
+        module_id: string;
+        title: string;
+        summary: string;
+        content_type: string;
+        duration_seconds: number;
+        cover_image_url: string | null;
+        sort_order: number;
+      }>(
+        `SELECT id, module_id, title, summary, content_type, duration_seconds, cover_image_url, sort_order
+         FROM lessons
+         ORDER BY sort_order ASC, created_at ASC`,
+      ),
+      db.all<{
+        id: string;
+        module_id: string;
+        title: string;
+        mime_type: string;
+        file_size_bytes: number;
+        created_at: string;
+      }>(
+        `SELECT id, module_id, title, mime_type, file_size_bytes, created_at
+         FROM module_attachments
+         ORDER BY created_at ASC`,
+      ),
+    ]);
 
     const result = [];
     for (const mod of modules) {
@@ -276,7 +288,20 @@ export function createMemberRouter(getDb: () => DbClient): Router {
           };
         });
 
-      if (modLessons.length === 0) continue;
+      const modAttachments = accessibleModuleIds.has(mod.id)
+        ? allModuleAttachments
+            .filter((a) => a.module_id === mod.id)
+            .map((a) => ({
+              id: a.id,
+              title: a.title,
+              mimeType: a.mime_type,
+              fileSizeBytes: Number(a.file_size_bytes ?? 0),
+              createdAt: a.created_at,
+              url: `/api/media/module-attachments/${a.id}`,
+            }))
+        : [];
+
+      if (modLessons.length === 0 && modAttachments.length === 0) continue;
       const completedCount = modLessons.filter((l) => l.completed).length;
       const giftLessonsCount = modLessons.filter((l) => l.isGift).length;
 
@@ -290,7 +315,9 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         giftLessonsCount,
         totalLessons: modLessons.length,
         completedLessons: completedCount,
-        progressPercent: Math.round((completedCount / modLessons.length) * 100),
+        progressPercent:
+          modLessons.length > 0 ? Math.round((completedCount / modLessons.length) * 100) : 0,
+        attachments: modAttachments,
         lessons: modLessons,
       });
     }

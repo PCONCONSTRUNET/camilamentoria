@@ -435,7 +435,7 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
   router.get('/storage-usage', async (_req, res, next) => {
     try {
       const db = getDb();
-      const [lessonStats, attachStats] = await Promise.all([
+      const [lessonStats, attachStats, modAttachStats] = await Promise.all([
         db.get<{ total_bytes: number; video_count: number; r2_video_count: number }>(
           `SELECT COALESCE(SUM(file_size_bytes), 0) AS total_bytes,
                   SUM(CASE WHEN content_type = 'video' THEN 1 ELSE 0 END) AS video_count,
@@ -445,10 +445,15 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
         db.get<{ total_bytes: number }>(
           'SELECT COALESCE(SUM(file_size_bytes), 0) AS total_bytes FROM lesson_exercise_attachments',
         ),
+        db.get<{ total_bytes: number }>(
+          'SELECT COALESCE(SUM(file_size_bytes), 0) AS total_bytes FROM module_attachments',
+        ),
       ]);
 
       const usedBytes =
-        Number(lessonStats?.total_bytes ?? 0) + Number(attachStats?.total_bytes ?? 0);
+        Number(lessonStats?.total_bytes ?? 0) +
+        Number(attachStats?.total_bytes ?? 0) +
+        Number(modAttachStats?.total_bytes ?? 0);
       const freeTierLimitBytes = 10 * 1024 * 1024 * 1024;
       const percentUsed = Math.min(100, Number(((usedBytes / freeTierLimitBytes) * 100).toFixed(2)));
 
@@ -488,10 +493,33 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
         'SELECT product_id, module_id FROM product_modules',
       );
 
+      const modAttachments = await db.all<{
+        id: string;
+        module_id: string;
+        title: string;
+        mime_type: string;
+        file_size_bytes: number;
+        created_at: string;
+      }>(
+        `SELECT id, module_id, title, mime_type, file_size_bytes, created_at
+         FROM module_attachments
+         ORDER BY created_at ASC`,
+      );
+
       res.json({
         modules: modules.map((m) => ({
           ...m,
           productIds: prodLinks.filter((l) => l.module_id === m.id).map((l) => l.product_id),
+          attachments: modAttachments
+            .filter((a) => a.module_id === m.id)
+            .map((a) => ({
+              id: a.id,
+              title: a.title,
+              mimeType: a.mime_type,
+              fileSizeBytes: Number(a.file_size_bytes ?? 0),
+              createdAt: a.created_at,
+              url: `/api/media/module-attachments/${a.id}`,
+            })),
           lessons: lessons
             .filter((l) => l.module_id === m.id)
             .map((l) => ({
@@ -626,6 +654,98 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
   router.delete('/modules/:id', async (req, res, next) => {
     try {
       await getDb().run('DELETE FROM modules WHERE id = ?', req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/modules/:moduleId/attachments', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        title: z.string().trim().min(1, 'Informe o nome do arquivo.').max(200),
+        storageFilename: z.string().trim().min(1).max(500),
+        mimeType: z.string().trim().min(1).max(160),
+        fileSizeBytes: z.number().int().min(0).default(0),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados do anexo inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const mod = await db.get<{ id: string; title: string }>(
+        'SELECT id, title FROM modules WHERE id = ?',
+        req.params.moduleId,
+      );
+      if (!mod) {
+        res.status(404).json({ error: 'Módulo não encontrado.' });
+        return;
+      }
+
+      const id = newId();
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO module_attachments (id, module_id, title, storage_filename, mime_type, file_size_bytes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        mod.id,
+        parsed.data.title,
+        parsed.data.storageFilename,
+        parsed.data.mimeType,
+        parsed.data.fileSizeBytes,
+        now,
+      );
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'module_attachment.created',
+        entityType: 'module',
+        entityId: mod.id,
+        summary: `Arquivo "${parsed.data.title}" anexado ao módulo "${mod.title}".`,
+        ipAddress: req.ip,
+      });
+
+      res.status(201).json({
+        attachment: {
+          id,
+          title: parsed.data.title,
+          mimeType: parsed.data.mimeType,
+          fileSizeBytes: parsed.data.fileSizeBytes,
+          createdAt: now,
+          url: `/api/media/module-attachments/${id}`,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/modules/:moduleId/attachments/:attachmentId', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const existing = await db.get<{ id: string; title: string }>(
+        'SELECT id, title FROM module_attachments WHERE id = ? AND module_id = ?',
+        req.params.attachmentId,
+        req.params.moduleId,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Arquivo do módulo não encontrado.' });
+        return;
+      }
+
+      await db.run('DELETE FROM module_attachments WHERE id = ?', existing.id);
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'module_attachment.deleted',
+        entityType: 'module',
+        entityId: req.params.moduleId,
+        summary: `Arquivo "${existing.title}" removido do módulo.`,
+        ipAddress: req.ip,
+      });
       res.json({ ok: true });
     } catch (err) {
       next(err);

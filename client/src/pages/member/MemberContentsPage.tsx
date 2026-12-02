@@ -5,10 +5,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Download,
   ExternalLink,
   FileText,
   Gift,
   Headphones,
+  Image as ImageIcon,
   Paperclip,
   PenLine,
   PlayCircle,
@@ -30,6 +32,14 @@ interface LessonItem {
   lastPositionSeconds: number;
 }
 
+interface ModuleAttachmentItem {
+  id: string;
+  title: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  url: string;
+}
+
 interface ModuleItem {
   id: string;
   title: string;
@@ -41,6 +51,7 @@ interface ModuleItem {
   totalLessons: number;
   completedLessons: number;
   progressPercent: number;
+  attachments?: ModuleAttachmentItem[];
   lessons: LessonItem[];
 }
 
@@ -173,8 +184,57 @@ export function MemberContentsPage() {
                 </button>
 
                 {isExpanded && (
-                  <div className="space-y-2 border-t-[1.5px] border-[#DFD2E3] bg-[#FAF6FB]/75 p-3">
-                    {mod.lessons.map((lesson) => {
+                  <div className="space-y-3 border-t-[1.5px] border-[#DFD2E3] bg-[#FAF6FB]/75 p-3">
+                    {(mod.attachments ?? []).length > 0 && (
+                      <div className="space-y-2 rounded-xl border border-[#DFD2E3] bg-white p-3">
+                        <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#3E0049]">
+                          <Paperclip className="h-3.5 w-3.5" />
+                          Materiais &amp; Arquivos do Módulo ({mod.attachments!.length})
+                        </p>
+                        <div className="space-y-2">
+                          {mod.attachments!.map((att) => {
+                            const isImg = att.mimeType.startsWith('image/');
+                            return (
+                              <a
+                                key={att.id}
+                                href={att.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex items-center justify-between gap-3 rounded-xl border border-[#E5DCE7] bg-[#FAF8F5] px-3 py-2.5 transition hover:border-[#3E0049]"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  {isImg ? (
+                                    <img
+                                      src={att.url}
+                                      alt={att.title}
+                                      className="h-10 w-10 shrink-0 rounded-lg border border-[#E5DCE7] object-cover"
+                                    />
+                                  ) : (
+                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F4ECF6] text-[#3E0049]">
+                                      {att.mimeType.includes('image') ? (
+                                        <ImageIcon className="h-4 w-4" />
+                                      ) : (
+                                        <FileText className="h-4 w-4" />
+                                      )}
+                                    </span>
+                                  )}
+                                  <span className="truncate text-xs font-semibold text-[#1F1722] sm:text-sm">
+                                    {att.title}
+                                  </span>
+                                </div>
+                                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#3E0049]">
+                                  <Download className="h-3.5 w-3.5" />
+                                  Abrir
+                                </span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      {mod.lessons.map((lesson) => {
                       const meta = TYPE_META[lesson.contentType];
                       const Icon = meta.icon;
                       return (
@@ -221,6 +281,7 @@ export function MemberContentsPage() {
                         </Link>
                       );
                     })}
+                    </div>
                   </div>
                 )}
               </Card>

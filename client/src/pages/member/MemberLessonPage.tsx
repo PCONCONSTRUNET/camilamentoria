@@ -597,10 +597,18 @@ export function MemberLessonPage() {
         </Card>
       )}
 
-      {/* PDF / Material download or preview */}
-      {(lesson.contentType === 'pdf' || lesson.contentType === 'material') && lesson.mediaUrl && (
+      {/* Complementary image / PDF / file attached to lesson */}
+      {lesson.contentType !== 'video' && lesson.contentType !== 'audio' && lesson.mediaUrl && (
         <Card className="space-y-3">
           <p className="text-sm font-semibold text-[#1F1722]">Arquivo complementar</p>
+          {(lesson.mimeType?.startsWith('image/') ||
+            /\.(png|jpe?g|webp|gif)(\?|$)/i.test(lesson.mediaUrl)) && (
+            <img
+              src={lesson.mediaUrl}
+              alt={lesson.title}
+              className="max-h-96 w-full rounded-xl border border-[#E5DCE7] bg-[#FAF8F5] object-contain"
+            />
+          )}
           <div className="flex flex-wrap gap-2.5">
             <a href={lesson.mediaUrl} target="_blank" rel="noreferrer">
               <Button variant="primary" size="sm">

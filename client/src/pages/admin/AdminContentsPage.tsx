@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Cloud, Edit2, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Cloud,
+  Download,
+  Edit2,
+  FileText,
+  Image as ImageIcon,
+  Paperclip,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -26,6 +37,22 @@ interface LessonRow {
   exclusive_client_name?: string | null;
 }
 
+interface ModuleAttachment {
+  id: string;
+  title: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  url: string;
+}
+
+interface PendingModuleUpload {
+  tempId: string;
+  title: string;
+  storageFilename: string;
+  mimeType: string;
+  fileSizeBytes: number;
+}
+
 interface ModuleRow {
   id: string;
   category_id: string | null;
@@ -37,6 +64,7 @@ interface ModuleRow {
   exclusive_user_id?: string | null;
   exclusive_client_name?: string | null;
   productIds: string[];
+  attachments?: ModuleAttachment[];
   lessons: LessonRow[];
 }
 
@@ -73,6 +101,10 @@ export function AdminContentsPage() {
   const [modCover, setModCover] = useState('');
   const [modStatus, setModStatus] = useState<'draft' | 'published'>('published');
   const [modProducts, setModProducts] = useState<string[]>([]);
+  const [modAttachments, setModAttachments] = useState<ModuleAttachment[]>([]);
+  const [pendingModUploads, setPendingModUploads] = useState<PendingModuleUpload[]>([]);
+  const [uploadingModFile, setUploadingModFile] = useState(false);
+  const [modUploadPercent, setModUploadPercent] = useState(0);
 
   // Lesson modal
   const [lessonOpen, setLessonOpen] = useState(false);
@@ -128,6 +160,8 @@ export function AdminContentsPage() {
     setModCover('');
     setModStatus('draft');
     setModProducts([]);
+    setModAttachments([]);
+    setPendingModUploads([]);
     setModOpen(true);
   }
 
@@ -139,7 +173,88 @@ export function AdminContentsPage() {
     setModCover(m.cover_image_url ?? '');
     setModStatus(m.status);
     setModProducts(m.productIds ?? []);
+    setModAttachments(m.attachments ?? []);
+    setPendingModUploads([]);
     setModOpen(true);
+  }
+
+  async function handleUploadModuleFiles(files: FileList | null, targetModuleId?: string | null) {
+    if (!files || files.length === 0) return;
+    setUploadingModFile(true);
+    try {
+      for (const file of Array.from(files)) {
+        setModUploadPercent(0);
+        const uploaded = await uploadFileSmart({
+          file,
+          scope: 'lesson-media',
+          presignEndpoint: '/api/admin/uploads/presign',
+          fallbackEndpoint: '/api/admin/upload-lesson-media',
+          fallbackFieldName: 'file',
+          onProgress: (pct) => setModUploadPercent(pct),
+        });
+        const storageFilename = uploaded.storageFilename;
+        if (!storageFilename) {
+          throw new Error(`Falha ao armazenar "${file.name}".`);
+        }
+
+        if (targetModuleId) {
+          const res = await apiFetch<{ attachment: ModuleAttachment }>(
+            `/api/admin/modules/${targetModuleId}/attachments`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                title: file.name,
+                storageFilename,
+                mimeType: uploaded.mimeType,
+                fileSizeBytes: uploaded.fileSizeBytes,
+              }),
+            },
+          );
+          if (editModId === targetModuleId) {
+            setModAttachments((prev) => [...prev, res.attachment]);
+          }
+        } else {
+          setPendingModUploads((prev) => [
+            ...prev,
+            {
+              tempId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              title: file.name,
+              storageFilename,
+              mimeType: uploaded.mimeType,
+              fileSizeBytes: uploaded.fileSizeBytes,
+            },
+          ]);
+        }
+      }
+      showToast('Arquivo(s) enviado(s) para o módulo!', 'success');
+      if (targetModuleId) {
+        await loadAll();
+      }
+    } catch (err) {
+      showToast(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Erro ao enviar arquivo para o módulo.',
+        'error',
+      );
+    } finally {
+      setUploadingModFile(false);
+    }
+  }
+
+  async function handleDeleteModuleAttachment(moduleId: string, attachmentId: string) {
+    try {
+      await apiFetch(`/api/admin/modules/${moduleId}/attachments/${attachmentId}`, {
+        method: 'DELETE',
+      });
+      setModAttachments((prev) => prev.filter((a) => a.id !== attachmentId));
+      showToast('Arquivo removido do módulo.', 'info');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao remover arquivo.', 'error');
+    }
   }
 
   async function handleSaveModule(e: React.FormEvent) {
@@ -155,7 +270,21 @@ export function AdminContentsPage() {
     if (editModId) {
       await apiFetch(`/api/admin/modules/${editModId}`, { method: 'PUT', body: JSON.stringify(body) });
     } else {
-      await apiFetch('/api/admin/modules', { method: 'POST', body: JSON.stringify(body) });
+      const created = await apiFetch<{ id: string }>('/api/admin/modules', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      for (const att of pendingModUploads) {
+        await apiFetch(`/api/admin/modules/${created.id}/attachments`, {
+          method: 'POST',
+          body: JSON.stringify({
+            title: att.title,
+            storageFilename: att.storageFilename,
+            mimeType: att.mimeType,
+            fileSizeBytes: att.fileSizeBytes,
+          }),
+        });
+      }
     }
     setModOpen(false);
     showToast('Módulo salvo.', 'success');
@@ -352,13 +481,27 @@ export function AdminContentsPage() {
                   {mod.title}
                 </h2>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button size="sm" variant="ghost" onClick={() => void moveModule(idx, -1)} aria-label="Mover acima">
                   <ArrowUp className="h-4 w-4" />
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => void moveModule(idx, 1)} aria-label="Mover abaixo">
                   <ArrowDown className="h-4 w-4" />
                 </Button>
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#DFD2E3] bg-white px-3 text-xs font-semibold text-[#3E0049] transition hover:border-[#3E0049]">
+                  <Paperclip className="h-3.5 w-3.5" />
+                  + Arquivo
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadModuleFiles(e.target.files, mod.id);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
                 <Button size="sm" variant="outline" onClick={() => openEditModule(mod)}>
                   <Edit2 className="h-3.5 w-3.5" />
                   Editar
@@ -369,6 +512,62 @@ export function AdminContentsPage() {
                 </Button>
               </div>
             </div>
+
+            {(mod.attachments ?? []).length > 0 && (
+              <div className="space-y-2 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-3">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#3E0049]">
+                  <Paperclip className="h-3 w-3" />
+                  Arquivos &amp; Materiais do Módulo ({mod.attachments!.length})
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {mod.attachments!.map((att) => {
+                    const isImg = att.mimeType.startsWith('image/');
+                    return (
+                      <div
+                        key={att.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#E5DCE7] bg-white px-2.5 py-2"
+                      >
+                        <a
+                          href={att.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-[#1F1722] hover:text-[#3E0049]"
+                        >
+                          {isImg ? (
+                            <ImageIcon className="h-4 w-4 shrink-0 text-[#A86F05]" />
+                          ) : (
+                            <FileText className="h-4 w-4 shrink-0 text-[#3E0049]" />
+                          )}
+                          <span className="truncate">{att.title}</span>
+                          <span className="shrink-0 text-[10px] text-[#665B69]">
+                            ({formatStorageBytes(att.fileSizeBytes)})
+                          </span>
+                        </a>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <a
+                            href={att.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Abrir ${att.title}`}
+                            className="p-1 text-[#3E0049] hover:opacity-75"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            aria-label={`Remover ${att.title}`}
+                            onClick={() => void handleDeleteModuleAttachment(mod.id, att.id)}
+                            className="p-1 text-[#9E2A3B] hover:opacity-75"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2 border-t border-[#EFEAE4] pt-3">
               {mod.lessons.length === 0 ? (
@@ -458,6 +657,89 @@ export function AdminContentsPage() {
               className="text-xs"
             />
           </div>
+
+          <div className="space-y-2.5 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-3.5">
+            <div>
+              <p className="text-xs font-semibold text-[#3E0049]">
+                Arquivos do Módulo (Imagem, PDF, Word, Planilha, ZIP — Cloudflare R2)
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#665B69]">
+                Anexe materiais gerais direto neste módulo; todas as alunas com acesso ao módulo poderão visualizar e baixar.
+              </p>
+            </div>
+            <input
+              type="file"
+              multiple
+              accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip"
+              onChange={(e) => {
+                void handleUploadModuleFiles(e.target.files, editModId);
+                e.target.value = '';
+              }}
+              className="text-xs"
+            />
+            {uploadingModFile && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] font-semibold text-[#3E0049]">
+                  <span>Enviando arquivo para o módulo...</span>
+                  <span>{modUploadPercent}%</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-[#E8E1D9]">
+                  <div
+                    className="h-full rounded-full bg-[#3E0049] transition-all"
+                    style={{ width: `${modUploadPercent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {(modAttachments.length > 0 || pendingModUploads.length > 0) && (
+              <div className="space-y-1.5">
+                {modAttachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#E5DCE7] bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <a
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="truncate font-medium text-[#3E0049] hover:underline"
+                    >
+                      {att.title} ({formatStorageBytes(att.fileSizeBytes)})
+                    </a>
+                    {editModId && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteModuleAttachment(editModId, att.id)}
+                        className="shrink-0 font-semibold text-[#9E2A3B] hover:underline"
+                      >
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {pendingModUploads.map((p) => (
+                  <div
+                    key={p.tempId}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#BCE2CD] bg-[#EAF6EF] px-2.5 py-1.5 text-xs text-[#1C6445]"
+                  >
+                    <span className="truncate">
+                      Pronto para salvar: {p.title} ({formatStorageBytes(p.fileSizeBytes)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingModUploads((prev) => prev.filter((x) => x.tempId !== p.tempId))
+                      }
+                      className="shrink-0 font-semibold text-[#942435] hover:underline"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="space-y-1.5">
             <p className="text-sm font-medium">Produtos com acesso</p>
             <p className="text-[11px] text-[#665B69]">
@@ -506,18 +788,18 @@ export function AdminContentsPage() {
           </div>
           <Input label="Resumo curto" value={lSummary} onChange={(e) => setLSummary(e.target.value)} />
 
-          {(lType === 'video' || lType === 'audio' || lType === 'pdf' || lType === 'material') && (
+          {lType !== 'link' && (
             <div className="space-y-2.5 rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] p-3.5">
               <div>
                 <label className="block text-xs font-semibold text-[#3E0049]">
                   {lType === 'video'
                     ? 'Enviar vídeo direto para o Cloudflare R2 (até 1 GB • zero peso no banco)'
-                    : 'Enviar arquivo protegido para o Cloudflare R2 (zero peso no banco)'}
+                    : 'Enviar arquivo (Imagem, PDF, Doc, Planilha, Áudio — zero peso no banco)'}
                 </label>
                 <p className="mt-0.5 text-[11px] text-[#665B69]">
                   {lType === 'video'
                     ? 'Dica 100% grátis: exporte em MP4 (H.264, 720p, Fast Start) para ficar leve (~200 MB) e caber dentro dos 10 GB grátis do Cloudflare R2, sem pesar no banco.'
-                    : 'O arquivo fica salvo no armazenamento privado do Cloudflare R2, liberado apenas para alunas matriculadas.'}
+                    : 'Aceita imagens (PNG, JPG, WEBP), PDF, Word, Excel, PowerPoint, CSV, ZIP e áudio — salvo privado no Cloudflare R2.'}
                 </p>
               </div>
               <input
@@ -528,8 +810,8 @@ export function AdminContentsPage() {
                     : lType === 'audio'
                       ? 'audio/*'
                       : lType === 'pdf'
-                        ? 'application/pdf'
-                        : undefined
+                        ? 'application/pdf,image/*'
+                        : 'image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,audio/*'
                 }
                 onChange={handleUploadLessonFile}
                 className="text-xs"

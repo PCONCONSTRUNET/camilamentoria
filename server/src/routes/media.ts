@@ -5,7 +5,7 @@ import { Router } from 'express';
 import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
-import { canMemberAccessLesson } from '../services/access/AccessService.js';
+import { canMemberAccessLesson, canMemberAccessModule } from '../services/access/AccessService.js';
 import {
   createPresignedDownloadUrl,
   isR2Configured,
@@ -175,6 +175,46 @@ export function createMediaRouter(getDb: () => DbClient): Router {
       await serveProtectedMedia(
         item.submission_attachment_storage,
         item.submission_attachment_mime || 'application/octet-stream',
+        req,
+        res,
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/module-attachments/:attachmentId', requireAuth, async (req, res, next) => {
+    try {
+      const db = getDb();
+      const attachmentId = String(req.params.attachmentId);
+      const attachment = await db.get<{
+        id: string;
+        module_id: string;
+        storage_filename: string;
+        mime_type: string;
+      }>(
+        `SELECT id, module_id, storage_filename, mime_type
+         FROM module_attachments
+         WHERE id = ? LIMIT 1`,
+        attachmentId,
+      );
+
+      if (!attachment) {
+        res.status(404).json({ error: 'Arquivo do módulo não encontrado.' });
+        return;
+      }
+
+      if (req.user!.role === 'member') {
+        const allowed = await canMemberAccessModule(db, req.user!.id, attachment.module_id);
+        if (!allowed) {
+          res.status(403).json({ error: 'Você não possui permissão para acessar este arquivo.' });
+          return;
+        }
+      }
+
+      await serveProtectedMedia(
+        attachment.storage_filename,
+        attachment.mime_type || 'application/octet-stream',
         req,
         res,
       );

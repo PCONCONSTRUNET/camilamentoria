@@ -580,6 +580,18 @@ CREATE TABLE IF NOT EXISTS action_plan_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_action_plan_user ON action_plan_items(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS module_attachments (
+  id TEXT PRIMARY KEY,
+  module_id TEXT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  storage_filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  file_size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_module_attachments_mod ON module_attachments(module_id, created_at ASC);
 `;
 
 export const SQLITE_SCHEMA_SQL = `
