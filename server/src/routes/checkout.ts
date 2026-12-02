@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
-import { createSession, setSessionCookie } from '../middleware/auth.js';
+import { createRateLimiter, createSession, setSessionCookie } from '../middleware/auth.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
 import {
@@ -72,8 +72,9 @@ const paymentLinkCheckoutSchema = z.object({
 
 export function createCheckoutRouter(getDb: () => DbClient): Router {
   const router = Router();
+  const checkoutLimiter = createRateLimiter(25, 15 * 60_000);
 
-  router.post('/initiate', async (req, res, next) => {
+  router.post('/initiate', checkoutLimiter, async (req, res, next) => {
     try {
       const parsed = checkoutSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -431,7 +432,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
     payerCpf: z.string().optional(),
   });
 
-  router.post('/mercadopago-card', async (req, res, next) => {
+  router.post('/mercadopago-card', checkoutLimiter, async (req, res, next) => {
     try {
       if (!req.user) {
         res.status(401).json({ error: 'Sessão de checkout expirada. Recarregue a página.' });
@@ -647,7 +648,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
     }
   });
 
-  router.post('/payment-links/:slug/initiate', async (req, res, next) => {
+  router.post('/payment-links/:slug/initiate', checkoutLimiter, async (req, res, next) => {
     try {
       const parsed = paymentLinkCheckoutSchema.safeParse(req.body);
       if (!parsed.success) {

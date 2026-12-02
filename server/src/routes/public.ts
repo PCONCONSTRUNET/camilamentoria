@@ -11,6 +11,8 @@ import { parseTestimonialPhotos } from '../utils/uploads.js';
 export function createPublicRouter(getDb: () => DbClient): Router {
   const router = Router();
   const certVerifyLimiter = createRateLimiter(30, 5 * 60_000);
+  const couponLimiter = createRateLimiter(30, 15 * 60_000);
+  const linkLookupLimiter = createRateLimiter(60, 5 * 60_000);
 
   router.get('/health', (_req, res) => {
     res.json({ status: 'ok', timezone: env.timezone, environment: env.nodeEnv, db: getDb().kind });
@@ -148,7 +150,7 @@ export function createPublicRouter(getDb: () => DbClient): Router {
     }
   });
 
-  router.post('/coupons/validate', async (req, res, next) => {
+  router.post('/coupons/validate', couponLimiter, async (req, res, next) => {
     try {
       const code = typeof req.body?.code === 'string' ? req.body.code : '';
       const productId = typeof req.body?.productId === 'string' ? req.body.productId : '';
@@ -274,7 +276,7 @@ export function createPublicRouter(getDb: () => DbClient): Router {
     }
   });
 
-  router.get('/payment-links/:slug', async (req, res, next) => {
+  router.get('/payment-links/:slug', linkLookupLimiter, async (req, res, next) => {
     try {
       const db = getDb();
       const slug = String(req.params.slug || '').trim().toLowerCase();

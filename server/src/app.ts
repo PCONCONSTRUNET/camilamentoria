@@ -48,6 +48,9 @@ export function createApp(getDb: () => DbClient, options?: { clientDistDir?: str
     helmet({
       contentSecurityPolicy: false,
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      frameguard: { action: 'sameorigin' },
+      hsts: env.isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
     }),
   );
 

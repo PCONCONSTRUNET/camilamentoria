@@ -758,6 +758,34 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec(
       'ALTER TABLE user_content_overrides ADD COLUMN IF NOT EXISTS is_gift INTEGER NOT NULL DEFAULT 0',
     );
+
+    // Supabase defense-in-depth: if running on Supabase (role `anon` exists and app user bypasses RLS),
+    // automatically enable RLS without public policies so PostgREST Data API cannot expose any table.
+    try {
+      await db.exec(`
+        DO $$
+        DECLARE
+          r RECORD;
+          has_anon BOOLEAN := FALSE;
+          can_bypass BOOLEAN := FALSE;
+        BEGIN
+          SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = 'anon') INTO has_anon;
+          SELECT COALESCE(rolbypassrls, false) OR COALESCE(rolsuper, false)
+            INTO can_bypass
+            FROM pg_roles WHERE rolname = current_user;
+
+          IF has_anon AND can_bypass THEN
+            FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+              EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', r.tablename);
+            END LOOP;
+            EXECUTE 'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;';
+            EXECUTE 'REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;';
+          END IF;
+        END $$;
+      `);
+    } catch (err) {
+      console.warn('[DB SECURITY] Aviso ao configurar RLS no Postgres:', err);
+    }
   }
 
   const existingCustomPlaceholder = await db.get<{ id: string }>(

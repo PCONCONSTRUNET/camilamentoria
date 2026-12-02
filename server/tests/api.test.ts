@@ -2509,3 +2509,61 @@ test('Member Positioning Diagnostic and Action Plan 50/50 sync cleanly between /
     await db.close();
   }
 });
+
+test('Security headers, SQL injection resilience, and route anti-IDOR isolation across new endpoints', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const beatriz = await loginAs(baseUrl, 'beatriz@exemplo.com', 'Mentoria@2026', 'member');
+    const marianaId = (mariana.data as { user: { id: string } }).user.id;
+
+    // 1. Security headers enforced
+    const healthRes = await fetch(`${baseUrl}/api/public/health`);
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(healthRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+
+    // 2. Members cannot access Admin endpoints or Finance CSV
+    const memberCsv = await fetch(`${baseUrl}/api/admin/finance/export.csv`, {
+      headers: { Cookie: mariana.cookie },
+    });
+    assert.equal(memberCsv.status, 403);
+
+    const unauthCsv = await fetch(`${baseUrl}/api/admin/finance/export.csv`);
+    assert.equal(unauthCsv.status, 401);
+
+    // 3. Member B cannot read or mutate Member A action plan items (anti-IDOR)
+    const createRes = await fetch(`${baseUrl}/api/admin/clients/${marianaId}/action-plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        ownerSide: 'member',
+        itemType: 'task',
+        title: 'Tarefa Privada Mariana',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const { item } = (await createRes.json()) as { item: { id: string } };
+
+    const beatrizMutate = await fetch(`${baseUrl}/api/member/action-plan/${item.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: beatriz.cookie },
+      body: JSON.stringify({ status: 'completed', submissionText: 'Invasão IDOR' }),
+    });
+    assert.equal(beatrizMutate.status, 404);
+
+    // 4. SQL injection attempt inside search query does not leak or break SQL
+    const sqliRes = await fetch(
+      `${baseUrl}/api/admin/finance/payments?search=${encodeURIComponent("' OR 1=1; DROP TABLE users;--")}`,
+      { headers: { Cookie: admin.cookie } },
+    );
+    assert.equal(sqliRes.status, 200);
+    const sqliBody = (await sqliRes.json()) as { payments: unknown[] };
+    assert.equal(sqliBody.payments.length, 0);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
