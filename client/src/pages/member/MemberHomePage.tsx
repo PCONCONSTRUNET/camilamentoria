@@ -139,6 +139,11 @@ export function MemberHomePage() {
   }
 
   const sessions = data?.sessionsSummary;
+  const hasMentorshipEntitlement = Boolean(
+    data?.nextMentorship ||
+      (sessions &&
+        (sessions.granted > 0 || sessions.scheduled > 0 || sessions.completed > 0)),
+  );
   const showOnboardingCard = Boolean(
     sessions &&
       sessions.granted > 0 &&
@@ -169,7 +174,9 @@ export function MemberHomePage() {
               Olá, {data?.firstName ?? 'bem-vinda'}
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-white/75 sm:text-sm">
-              Acompanhe suas sessões 1:1, retome seus módulos e prepare sua evolução.
+              {hasMentorshipEntitlement
+                ? 'Acompanhe suas sessões 1:1, retome seus módulos e prepare sua evolução.'
+                : 'Explore seus módulos gravados, materiais de apoio e acompanhe sua evolução.'}
             </p>
           </div>
           {sessions?.planName && (
@@ -240,7 +247,11 @@ export function MemberHomePage() {
             <div className="space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <Badge tone={diagnostic ? 'success' : 'gold'}>
-                  {diagnostic ? 'Diagnóstico Enviado' : 'Antes da 1ª Sessão'}
+                  {diagnostic
+                    ? 'Diagnóstico Enviado'
+                    : hasMentorshipEntitlement
+                      ? 'Antes da 1ª Sessão'
+                      : 'Seu Perfil'}
                 </Badge>
                 <ClipboardCheck className="h-4 w-4 text-[#A86F05]" />
               </div>
@@ -252,7 +263,9 @@ export function MemberHomePage() {
               <p className="text-xs leading-relaxed text-[#594E5C]">
                 {diagnostic
                   ? 'Camila já recebeu seu perfil e metas. Você pode atualizar quando quiser.'
-                  : 'Conte sua área, desafio atual e metas para a Camila personalizar sua 1ª sessão 1:1.'}
+                  : hasMentorshipEntitlement
+                    ? 'Conte sua área, desafio atual e metas para a Camila personalizar sua 1ª sessão 1:1.'
+                    : 'Conte sua área, desafio atual e metas para personalizar sua jornada.'}
               </p>
             </div>
             <div>
@@ -365,94 +378,97 @@ export function MemberHomePage() {
         </Card>
       )}
 
-      {/* Next Mentorship */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
-            Próxima Mentoria
-          </h2>
-          <Link
-            to="/app/mentorias"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E0049] hover:underline"
-          >
-            Ver agenda →
-          </Link>
-        </div>
+      {/* Next Mentorship (hidden for content-only plans without scheduled/completed/granted sessions) */}
+      {hasMentorshipEntitlement && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+              Próxima Mentoria
+            </h2>
+            <Link
+              to="/app/mentorias"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E0049] hover:underline"
+            >
+              Ver agenda →
+            </Link>
+          </div>
 
-        {data?.nextMentorship ? (
-          <Card className="border-[#E8CE8E] bg-gradient-to-br from-[#FFFDF8] to-[#FCF6E8] p-4 shadow-[0_8px_24px_rgba(168,111,5,0.07)] sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge tone="gold">Individual 1:1</Badge>
-                <Badge tone={data.nextMentorship.meetingChannel === 'whatsapp' ? 'success' : 'plum'}>
-                  <ChannelBrandIcon
-                    channel={data.nextMentorship.meetingChannel === 'whatsapp' ? 'whatsapp' : 'meet'}
-                    size={13}
-                  />
-                  {data.nextMentorship.meetingChannel === 'whatsapp'
-                    ? 'Pelo WhatsApp'
-                    : 'Pelo Google Meet'}
-                </Badge>
-              </div>
-              <span className="rounded-full border border-[#F0DCAD] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#A86F05]">
-                {formatCountdown(data.nextMentorship.startsAt, nowMs)}
-              </span>
-            </div>
-            <h3 className="mt-3 text-base font-semibold text-[#1F1722]">
-              {data.nextMentorship.title}
-            </h3>
-            <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-[#3E0049]">
-              <Calendar className="h-4 w-4 text-[#C98C0E]" />
-              {data.nextMentorship.dateBr} às {data.nextMentorship.timeBr} (
-              {data.nextMentorship.durationMinutes} min)
-            </p>
-            <p className="mt-1 text-xs text-[#594E5C]">
-              {data.nextMentorship.meetingChannel === 'whatsapp'
-                ? 'Esta sessão será realizada pelo WhatsApp com a Camila.'
-                : 'Esta sessão será realizada por vídeo no Google Meet.'}
-            </p>
-            <div className="mt-4">
-              {data.nextMentorship.canJoinNow && data.nextMentorship.meetUrl ? (
-                <a href={data.nextMentorship.meetUrl} target="_blank" rel="noreferrer">
-                  <Button fullWidth variant="primary">
+          {data?.nextMentorship ? (
+            <Card className="border-[#E8CE8E] bg-gradient-to-br from-[#FFFDF8] to-[#FCF6E8] p-4 shadow-[0_8px_24px_rgba(168,111,5,0.07)] sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone="gold">Individual 1:1</Badge>
+                  <Badge tone={data.nextMentorship.meetingChannel === 'whatsapp' ? 'success' : 'plum'}>
+                    <ChannelBrandIcon
+                      channel={data.nextMentorship.meetingChannel === 'whatsapp' ? 'whatsapp' : 'meet'}
+                      size={13}
+                    />
                     {data.nextMentorship.meetingChannel === 'whatsapp'
-                      ? 'Abrir WhatsApp da sessão'
-                      : 'Participar da mentoria'}
-                  </Button>
-                </a>
-              ) : (
-                <Link to="/app/mentorias">
-                  <Button fullWidth variant="outline" className="bg-white/80">
-                    Ver detalhes da sessão
-                  </Button>
-                </Link>
-              )}
-            </div>
-          </Card>
-        ) : (
-          <Card className="border-[#E7DCEB] bg-white p-4 sm:p-5">
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#E5D7EA] bg-gradient-to-br from-[#F4ECF6] to-[#FBF4E3] text-[#3E0049]">
-                <Sparkles className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-[15px] font-semibold text-[#1F1722]">
-                    Aguardando agendamento
-                  </h3>
-                  <Badge tone="neutral">Em breve</Badge>
+                      ? 'Pelo WhatsApp'
+                      : 'Pelo Google Meet'}
+                  </Badge>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-[#564D58] sm:text-[13px]">
-                  Sua mentoria individual será agendada pela Camila. Assim que estiver disponível,
-                  você receberá uma notificação.
-                </p>
+                <span className="rounded-full border border-[#F0DCAD] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#A86F05]">
+                  {formatCountdown(data.nextMentorship.startsAt, nowMs)}
+                </span>
               </div>
-            </div>
-          </Card>
-        )}
-      </section>
+              <h3 className="mt-3 text-base font-semibold text-[#1F1722]">
+                {data.nextMentorship.title}
+              </h3>
+              <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-[#3E0049]">
+                <Calendar className="h-4 w-4 text-[#C98C0E]" />
+                {data.nextMentorship.dateBr} às {data.nextMentorship.timeBr} (
+                {data.nextMentorship.durationMinutes} min)
+              </p>
+              <p className="mt-1 text-xs text-[#594E5C]">
+                {data.nextMentorship.meetingChannel === 'whatsapp'
+                  ? 'Esta sessão será realizada pelo WhatsApp com a Camila.'
+                  : 'Esta sessão será realizada por vídeo no Google Meet.'}
+              </p>
+              <div className="mt-4">
+                {data.nextMentorship.canJoinNow && data.nextMentorship.meetUrl ? (
+                  <a href={data.nextMentorship.meetUrl} target="_blank" rel="noreferrer">
+                    <Button fullWidth variant="primary">
+                      {data.nextMentorship.meetingChannel === 'whatsapp'
+                        ? 'Abrir WhatsApp da sessão'
+                        : 'Participar da mentoria'}
+                    </Button>
+                  </a>
+                ) : (
+                  <Link to="/app/mentorias">
+                    <Button fullWidth variant="outline" className="bg-white/80">
+                      Ver detalhes da sessão
+                    </Button>
+                  </Link>
+                )}
+              </div>
+            </Card>
+          ) : (
+            <Card className="border-[#E7DCEB] bg-white p-4 sm:p-5">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#E5D7EA] bg-gradient-to-br from-[#F4ECF6] to-[#FBF4E3] text-[#3E0049]">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[15px] font-semibold text-[#1F1722]">
+                      Aguardando agendamento
+                    </h3>
+                    <Badge tone="neutral">Em breve</Badge>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#564D58] sm:text-[13px]">
+                    Sua mentoria individual será agendada pela Camila. Assim que estiver disponível,
+                    você receberá uma notificação.
+                  </p>
+                </div>
+              </div>
+            </Card>
+          )}
+        </section>
+      )}
 
-      {/* Available Modules */}
+      {/* Available Modules (hidden when live-sessions-only member has 0 modules) */}
+      {(!hasMentorshipEntitlement || (data?.modules && data.modules.length > 0)) && (
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
@@ -549,6 +565,7 @@ export function MemberHomePage() {
           </Card>
         )}
       </section>
+      )}
 
       {/* Announcements */}
       {data?.announcements && data.announcements.length > 0 && (

@@ -66,6 +66,14 @@ export function MemberMentorshipsPage() {
 
   const upcomingIndividual = individual.filter((m) => m.status === 'scheduled');
   const pastIndividual = individual.filter((m) => m.status !== 'scheduled');
+  const isContentOnlyPlan = Boolean(
+    sessionsSummary &&
+      sessionsSummary.granted <= 0 &&
+      sessionsSummary.scheduled <= 0 &&
+      sessionsSummary.completed <= 0 &&
+      upcomingIndividual.length === 0 &&
+      pastIndividual.length === 0,
+  );
 
   if (loading) {
     return <PageSkeleton variant="detail" />;
@@ -127,21 +135,41 @@ export function MemberMentorshipsPage() {
               <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E5D7EA] bg-gradient-to-br from-[#F4ECF6] to-[#FBF4E3] text-[#3E0049] shadow-xs">
                 <Sparkles className="h-6 w-6" />
               </div>
-              <Badge tone="neutral" className="mb-2">Em breve</Badge>
-              <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
-                Aguardando agendamento
-              </h2>
-              <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#433946]">
-                Sua mentoria individual será agendada pela Camila. Assim que estiver disponível,
-                você receberá uma notificação.
-              </p>
-              {scheduleWaHref && (
-                <a href={scheduleWaHref} target="_blank" rel="noreferrer" className="mt-4 w-full sm:w-auto">
-                  <Button size="sm" fullWidth variant="primary">
-                    <WhatsAppIcon size={16} />
-                    Combinar horário no WhatsApp
-                  </Button>
-                </a>
+              {isContentOnlyPlan ? (
+                <>
+                  <Badge tone="plum" className="mb-2">Acesso a Conteúdos</Badge>
+                  <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                    Sem sessões individuais incluídas
+                  </h2>
+                  <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#433946]">
+                    Seu pacote atual é focado em cursos e conteúdos gravados. Caso contrate sessões
+                    ao vivo ou a Camila agende um encontro para você, os detalhes aparecerão aqui.
+                  </p>
+                  <Link to="/app/conteudos" className="mt-4 w-full sm:w-auto">
+                    <Button size="sm" fullWidth variant="primary">
+                      Ir para meus conteúdos
+                    </Button>
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <Badge tone="neutral" className="mb-2">Em breve</Badge>
+                  <h2 className="font-display text-2xl font-semibold text-[#3E0049]">
+                    Aguardando agendamento
+                  </h2>
+                  <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#433946]">
+                    Sua mentoria individual será agendada pela Camila. Assim que estiver disponível,
+                    você receberá uma notificação.
+                  </p>
+                  {scheduleWaHref && (
+                    <a href={scheduleWaHref} target="_blank" rel="noreferrer" className="mt-4 w-full sm:w-auto">
+                      <Button size="sm" fullWidth variant="primary">
+                        <WhatsAppIcon size={16} />
+                        Combinar horário no WhatsApp
+                      </Button>
+                    </a>
+                  )}
+                </>
               )}
             </div>
           </Card>
