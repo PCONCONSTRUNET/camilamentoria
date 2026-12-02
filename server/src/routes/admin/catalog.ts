@@ -7,7 +7,7 @@ import { uploadLessonMedia, uploadPublicImage } from '../../utils/uploads.js';
 import { recordAuditLog } from '../../services/audit.js';
 import { notifyUsers } from '../../services/notifications/NotificationService.js';
 import { normalizeCouponCode } from '../../services/payments/CouponService.js';
-import { createPresignedUpload, type UploadScope } from '../../services/storage/R2StorageService.js';
+import { createPresignedUpload, isR2Configured, type UploadScope } from '../../services/storage/R2StorageService.js';
 
 const presignSchema = z.object({
   scope: z.enum([
@@ -432,6 +432,40 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
   });
 
   // Modules & Lessons
+  router.get('/storage-usage', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const [lessonStats, attachStats] = await Promise.all([
+        db.get<{ total_bytes: number; video_count: number; r2_video_count: number }>(
+          `SELECT COALESCE(SUM(file_size_bytes), 0) AS total_bytes,
+                  SUM(CASE WHEN content_type = 'video' THEN 1 ELSE 0 END) AS video_count,
+                  SUM(CASE WHEN content_type = 'video' AND storage_filename LIKE 'r2:%' THEN 1 ELSE 0 END) AS r2_video_count
+           FROM lessons`,
+        ),
+        db.get<{ total_bytes: number }>(
+          'SELECT COALESCE(SUM(file_size_bytes), 0) AS total_bytes FROM lesson_exercise_attachments',
+        ),
+      ]);
+
+      const usedBytes =
+        Number(lessonStats?.total_bytes ?? 0) + Number(attachStats?.total_bytes ?? 0);
+      const freeTierLimitBytes = 10 * 1024 * 1024 * 1024;
+      const percentUsed = Math.min(100, Number(((usedBytes / freeTierLimitBytes) * 100).toFixed(2)));
+
+      res.json({
+        r2Configured: isR2Configured(),
+        usedBytes,
+        freeTierLimitBytes,
+        remainingBytes: Math.max(0, freeTierLimitBytes - usedBytes),
+        percentUsed,
+        videoCount: Number(lessonStats?.video_count ?? 0),
+        r2VideoCount: Number(lessonStats?.r2_video_count ?? 0),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/contents', async (_req, res, next) => {
     try {
       const db = getDb();

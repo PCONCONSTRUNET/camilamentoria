@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Edit2, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Cloud, Edit2, Plus, Trash2 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -18,6 +18,7 @@ interface LessonRow {
   body_text: string;
   media_url: string;
   storage_filename: string | null;
+  file_size_bytes?: number | null;
   external_url: string;
   duration_seconds: number;
   status: 'draft' | 'published';
@@ -39,11 +40,28 @@ interface ModuleRow {
   lessons: LessonRow[];
 }
 
+interface StorageUsageSummary {
+  r2Configured: boolean;
+  usedBytes: number;
+  freeTierLimitBytes: number;
+  remainingBytes: number;
+  percentUsed: number;
+  videoCount: number;
+  r2VideoCount: number;
+}
+
+function formatStorageBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 export function AdminContentsPage() {
   const { showToast } = useToast();
   const [modules, setModules] = useState<ModuleRow[]>([]);
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
   const [products, setProducts] = useState<Array<{ id: string; name: string }>>([]);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageSummary | null>(null);
   const [newCatName, setNewCatName] = useState('');
 
   // Module modal
@@ -67,20 +85,23 @@ export function AdminContentsPage() {
   const [lMediaUrl, setLMediaUrl] = useState('');
   const [lStorageFile, setLStorageFile] = useState<string | null>(null);
   const [lMime, setLMime] = useState<string | null>(null);
+  const [lFileSize, setLFileSize] = useState<number | null>(null);
   const [lExternalUrl, setLExternalUrl] = useState('');
   const [lStatus, setLStatus] = useState<'draft' | 'published'>('published');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadPercent, setUploadPercent] = useState(0);
 
   async function loadAll() {
-    const [cRes, catRes, pRes] = await Promise.all([
+    const [cRes, catRes, pRes, stRes] = await Promise.all([
       apiFetch<{ modules: ModuleRow[] }>('/api/admin/contents'),
       apiFetch<{ categories: Array<{ id: string; name: string }> }>('/api/admin/categories'),
       apiFetch<{ products: Array<{ id: string; name: string }> }>('/api/admin/products'),
+      apiFetch<StorageUsageSummary>('/api/admin/storage-usage').catch(() => null),
     ]);
     setModules(cRes.modules);
     setCategories(catRes.categories);
     setProducts(pRes.products);
+    setStorageUsage(stRes);
   }
 
   useEffect(() => {
@@ -164,6 +185,7 @@ export function AdminContentsPage() {
     setLMediaUrl('');
     setLStorageFile(null);
     setLMime(null);
+    setLFileSize(null);
     setLExternalUrl('');
     setLStatus('draft');
     setLessonOpen(true);
@@ -179,6 +201,7 @@ export function AdminContentsPage() {
     setLMediaUrl(l.media_url ?? '');
     setLStorageFile(l.storage_filename ?? null);
     setLMime(null);
+    setLFileSize(l.file_size_bytes ?? null);
     setLExternalUrl(l.external_url ?? '');
     setLStatus(l.status);
     setLessonOpen(true);
@@ -200,6 +223,7 @@ export function AdminContentsPage() {
       });
       setLStorageFile(res.storageFilename);
       setLMime(res.mimeType);
+      setLFileSize(res.fileSizeBytes);
       showToast('Arquivo enviado para o Cloudflare R2 com segurança!', 'success');
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Erro no upload.'), 'error');
@@ -219,6 +243,7 @@ export function AdminContentsPage() {
       mediaUrl: lMediaUrl,
       storageFilename: lStorageFile,
       mimeType: lMime,
+      fileSizeBytes: lFileSize,
       externalUrl: lExternalUrl,
       status: lStatus,
     };
@@ -246,6 +271,36 @@ export function AdminContentsPage() {
           Novo módulo
         </Button>
       </div>
+
+      {/* Free-Tier Cloudflare R2 Storage Meter */}
+      {storageUsage && (
+        <Card padding="sm" className="space-y-2 border-[#E5DCE7] bg-[#FAF8FC]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cloud className="h-4 w-4 text-[#3E0049]" />
+              <span className="text-xs font-bold text-[#3E0049]">
+                Cloudflare R2 — Plano Gratuito (10 GB/mês • Egress Ilimitado R$ 0)
+              </span>
+            </div>
+            <Badge tone={storageUsage.percentUsed >= 85 ? 'warning' : 'success'}>
+              {formatStorageBytes(storageUsage.usedBytes)} / 10 GB ({storageUsage.percentUsed}%)
+            </Badge>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-[#EAE2EC]">
+            <div
+              className={`h-full rounded-full transition-all ${
+                storageUsage.percentUsed >= 85 ? 'bg-[#C98C0E]' : 'bg-[#1C6445]'
+              }`}
+              style={{ width: `${Math.max(2, storageUsage.percentUsed)}%` }}
+            />
+          </div>
+          <p className="text-[11px] leading-relaxed text-[#594E5C]">
+            <strong>{storageUsage.videoCount} videoaula(s)</strong> cadastrada(s). Exporte seus vídeos em{' '}
+            <strong>MP4 (H.264 / 720p, ~200–350 MB cada)</strong> com opção <em>Fast Start / Web Optimized</em> para
+            caber 25–40 aulas 100% grátis dentro dos 10 GB do R2, ou use URL do <strong>YouTube Não Listado</strong>.
+          </p>
+        </Card>
+      )}
 
       {/* Categories strip */}
       <Card padding="sm" className="space-y-3">
@@ -461,7 +516,7 @@ export function AdminContentsPage() {
                 </label>
                 <p className="mt-0.5 text-[11px] text-[#665B69]">
                   {lType === 'video'
-                    ? 'Formatos MP4, WebM ou MOV. O vídeo vai direto para o bucket privado do Cloudflare R2 sem usar espaço do banco de dados.'
+                    ? 'Dica 100% grátis: exporte em MP4 (H.264, 720p, Fast Start) para ficar leve (~200 MB) e caber dentro dos 10 GB grátis do Cloudflare R2, sem pesar no banco.'
                     : 'O arquivo fica salvo no armazenamento privado do Cloudflare R2, liberado apenas para alunas matriculadas.'}
                 </p>
               </div>
@@ -504,6 +559,7 @@ export function AdminContentsPage() {
                     onClick={() => {
                       setLStorageFile(null);
                       setLMime(null);
+                      setLFileSize(null);
                     }}
                     className="shrink-0 font-semibold text-[#942435] hover:underline"
                   >

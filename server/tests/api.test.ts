@@ -2562,6 +2562,19 @@ test('Security headers, SQL injection resilience, and route anti-IDOR isolation 
     assert.equal(sqliRes.status, 200);
     const sqliBody = (await sqliRes.json()) as { payments: unknown[] };
     assert.equal(sqliBody.payments.length, 0);
+
+    // 5. Storage usage endpoint tracks R2 free tier cleanly for admins
+    const storageRes = await fetch(`${baseUrl}/api/admin/storage-usage`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(storageRes.status, 200);
+    const storageBody = (await storageRes.json()) as {
+      freeTierLimitBytes: number;
+      usedBytes: number;
+      percentUsed: number;
+    };
+    assert.equal(storageBody.freeTierLimitBytes, 10 * 1024 * 1024 * 1024);
+    assert.equal(typeof storageBody.usedBytes, 'number');
   } finally {
     server.close();
     await db.close();
