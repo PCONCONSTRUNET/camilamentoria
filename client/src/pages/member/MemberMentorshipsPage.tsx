@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Calendar, Clock, Sparkles } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -99,6 +100,25 @@ export function MemberMentorshipsPage() {
       {sessionsSummary && (
         <SessionsSummaryCard summary={sessionsSummary} eyebrow="Seu Acompanhamento" />
       )}
+
+      <Link to="/app/plano-de-acao" className="block">
+        <Card
+          padding="sm"
+          className="flex items-center justify-between gap-3 border-[#E5DCE7] bg-gradient-to-r from-white to-[#FAF6FB] p-4 transition hover:border-[#3E0049]"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#A86F05]">
+              Metodologia 50% meu • 50% seu
+            </p>
+            <p className="text-sm font-bold text-[#3E0049]">
+              Plano de Ação &amp; Estudos de Caso entre sessões
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" className="shrink-0">
+            Abrir Plano 50/50
+          </Button>
+        </Card>
+      </Link>
 
       <div className="space-y-4">
         {upcomingIndividual.length === 0 ? (

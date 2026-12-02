@@ -542,6 +542,44 @@ CREATE TABLE IF NOT EXISTS refund_requests (
 );
 
 CREATE INDEX IF NOT EXISTS idx_refund_requests_status ON refund_requests(status, requested_at DESC);
+
+CREATE TABLE IF NOT EXISTS member_diagnostics (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  profession TEXT NOT NULL DEFAULT '',
+  experience_years TEXT NOT NULL DEFAULT '',
+  current_stage TEXT NOT NULL DEFAULT '',
+  main_challenge TEXT NOT NULL DEFAULT '',
+  current_services TEXT NOT NULL DEFAULT '',
+  goals_3_6_months TEXT NOT NULL DEFAULT '',
+  media_presence TEXT NOT NULL DEFAULT '',
+  first_session_expectation TEXT NOT NULL DEFAULT '',
+  submitted_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS action_plan_items (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mentorship_id TEXT REFERENCES mentorships(id) ON DELETE SET NULL,
+  owner_side TEXT NOT NULL DEFAULT 'member' CHECK(owner_side IN ('member', 'mentor')),
+  item_type TEXT NOT NULL DEFAULT 'task' CHECK(item_type IN ('task', 'case_study')),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  due_date TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'in_progress', 'submitted', 'completed')),
+  submission_text TEXT NOT NULL DEFAULT '',
+  submission_attachment_storage TEXT,
+  submission_attachment_name TEXT,
+  submission_attachment_mime TEXT,
+  mentor_feedback TEXT NOT NULL DEFAULT '',
+  completed_at TEXT,
+  created_by_role TEXT NOT NULL DEFAULT 'admin',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_action_plan_user ON action_plan_items(user_id, created_at DESC);
 `;
 
 export const SQLITE_SCHEMA_SQL = `

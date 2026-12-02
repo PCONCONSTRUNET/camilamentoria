@@ -11,7 +11,7 @@ import {
   getMemberContentAccess,
 } from '../services/access/AccessService.js';
 import { recordAuditLog } from '../services/audit.js';
-import { notifyAdminsPush, runSubscriptionExpirySweep } from '../services/notifications/NotificationService.js';
+import { createNotification, notifyAdminsPush, runSubscriptionExpirySweep } from '../services/notifications/NotificationService.js';
 import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { uploadExerciseAttachment, uploadPublicImage, parseTestimonialPhotos } from '../utils/uploads.js';
@@ -1538,6 +1538,245 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         );
       }
       res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Member Positioning Diagnostic (Onboarding before 1st 1:1 session)
+  router.get('/diagnostic', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const row = await db.get<Record<string, unknown>>(
+        'SELECT * FROM member_diagnostics WHERE user_id = ?',
+        req.user!.id,
+      );
+      res.json({ diagnostic: row ?? null });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/diagnostic', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        profession: z.string().trim().min(2, 'Informe sua profissão ou área de atuação.').max(160),
+        experienceYears: z.string().trim().max(80).optional().default(''),
+        currentStage: z.string().trim().min(2, 'Informe seu momento profissional atual.').max(180),
+        mainChallenge: z.string().trim().min(5, 'Descreva seu principal desafio atual.').max(2000),
+        currentServices: z.string().trim().max(2000).optional().default(''),
+        goals36Months: z.string().trim().min(5, 'Informe suas metas para os próximos meses.').max(2000),
+        mediaPresence: z.string().trim().max(1000).optional().default(''),
+        firstSessionExpectation: z.string().trim().max(2000).optional().default(''),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const now = nowIso();
+      const existing = await db.get<{ id: string }>(
+        'SELECT id FROM member_diagnostics WHERE user_id = ?',
+        req.user!.id,
+      );
+
+      if (existing) {
+        await db.run(
+          `UPDATE member_diagnostics
+           SET profession = ?, experience_years = ?, current_stage = ?,
+               main_challenge = ?, current_services = ?, goals_3_6_months = ?,
+               media_presence = ?, first_session_expectation = ?, updated_at = ?
+           WHERE user_id = ?`,
+          parsed.data.profession,
+          parsed.data.experienceYears,
+          parsed.data.currentStage,
+          parsed.data.mainChallenge,
+          parsed.data.currentServices,
+          parsed.data.goals36Months,
+          parsed.data.mediaPresence,
+          parsed.data.firstSessionExpectation,
+          now,
+          req.user!.id,
+        );
+      } else {
+        await db.run(
+          `INSERT INTO member_diagnostics (
+            id, user_id, profession, experience_years, current_stage,
+            main_challenge, current_services, goals_3_6_months,
+            media_presence, first_session_expectation, submitted_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          newId(),
+          req.user!.id,
+          parsed.data.profession,
+          parsed.data.experienceYears,
+          parsed.data.currentStage,
+          parsed.data.mainChallenge,
+          parsed.data.currentServices,
+          parsed.data.goals36Months,
+          parsed.data.mediaPresence,
+          parsed.data.firstSessionExpectation,
+          now,
+          now,
+        );
+
+        await notifyAdminsPush(db, {
+          title: 'Novo diagnóstico de aluna preenchido',
+          body: `${req.user!.fullName} enviou o formulário de posicionamento antes da mentoria 1:1.`,
+          url: `/studio-elo-7k9m/clientes/${req.user!.id}`,
+        });
+      }
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'member',
+        action: existing ? 'diagnostic.updated' : 'diagnostic.submitted',
+        entityType: 'member_diagnostic',
+        entityId: req.user!.id,
+        summary: `${req.user!.fullName} preencheu o diagnóstico de posicionamento (${parsed.data.profession}).`,
+        ipAddress: req.ip,
+      });
+
+      const diagnostic = await db.get<Record<string, unknown>>(
+        'SELECT * FROM member_diagnostics WHERE user_id = ?',
+        req.user!.id,
+      );
+      res.json({ diagnostic });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Action Plan 50/50 & Case Studies
+  router.get('/action-plan', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        `SELECT a.*, m.title AS mentorship_title, m.starts_at AS mentorship_starts_at
+         FROM action_plan_items a
+         LEFT JOIN mentorships m ON m.id = a.mentorship_id
+         WHERE a.user_id = ?
+         ORDER BY CASE WHEN a.status = 'completed' THEN 1 ELSE 0 END ASC,
+                  COALESCE(a.due_date, '9999-12-31') ASC,
+                  a.created_at DESC`,
+        req.user!.id,
+      );
+
+      const items = rows.map((r) => ({
+        ...r,
+        submission_attachment_url: r.submission_attachment_storage
+          ? `/api/media/action-plan/${String(r.id)}`
+          : null,
+      }));
+
+      res.json({ items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/action-plan/:itemId', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        status: z.enum(['pending', 'in_progress', 'submitted', 'completed']).optional(),
+        submissionText: z.string().max(10000).optional(),
+        submissionAttachmentStorage: z.string().max(500).nullable().optional(),
+        submissionAttachmentName: z.string().max(240).nullable().optional(),
+        submissionAttachmentMime: z.string().max(160).nullable().optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const item = await db.get<Record<string, unknown>>(
+        'SELECT * FROM action_plan_items WHERE id = ? AND user_id = ?',
+        req.params.itemId,
+        req.user!.id,
+      );
+      if (!item) {
+        res.status(404).json({ error: 'Compromisso não encontrado.' });
+        return;
+      }
+
+      const now = nowIso();
+      const nextText =
+        parsed.data.submissionText !== undefined
+          ? parsed.data.submissionText
+          : String(item.submission_text ?? '');
+      const nextStatus =
+        parsed.data.status ??
+        (item.item_type === 'case_study' && nextText.trim() && item.status !== 'completed'
+          ? 'submitted'
+          : String(item.status));
+
+      const nextStorage =
+        parsed.data.submissionAttachmentStorage !== undefined
+          ? parsed.data.submissionAttachmentStorage
+            ? isR2StorageRef(parsed.data.submissionAttachmentStorage)
+              ? parsed.data.submissionAttachmentStorage
+              : path.basename(parsed.data.submissionAttachmentStorage)
+            : null
+          : (item.submission_attachment_storage as string | null);
+      const nextAttachName =
+        parsed.data.submissionAttachmentName !== undefined
+          ? parsed.data.submissionAttachmentName
+          : (item.submission_attachment_name as string | null);
+      const nextAttachMime =
+        parsed.data.submissionAttachmentMime !== undefined
+          ? parsed.data.submissionAttachmentMime
+          : (item.submission_attachment_mime as string | null);
+
+      const completedAt =
+        nextStatus === 'completed'
+          ? (item.completed_at as string | null) ?? now
+          : null;
+
+      await db.run(
+        `UPDATE action_plan_items
+         SET status = ?, submission_text = ?,
+             submission_attachment_storage = ?, submission_attachment_name = ?, submission_attachment_mime = ?,
+             completed_at = ?, updated_at = ?
+         WHERE id = ? AND user_id = ?`,
+        nextStatus,
+        nextText,
+        nextStorage,
+        nextAttachName,
+        nextAttachMime,
+        completedAt,
+        now,
+        req.params.itemId,
+        req.user!.id,
+      );
+
+      if (nextStatus === 'submitted' || (nextStatus === 'completed' && item.status !== 'completed')) {
+        await notifyAdminsPush(db, {
+          title:
+            item.item_type === 'case_study'
+              ? 'Estudo de caso enviado'
+              : 'Compromisso 50/50 concluído',
+          body: `${req.user!.fullName} atualizou "${String(item.title)}".`,
+          url: `/studio-elo-7k9m/clientes/${req.user!.id}`,
+        });
+      }
+
+      const updated = await db.get<Record<string, unknown>>(
+        'SELECT * FROM action_plan_items WHERE id = ?',
+        req.params.itemId,
+      );
+      res.json({
+        item: updated
+          ? {
+              ...updated,
+              submission_attachment_url: updated.submission_attachment_storage
+                ? `/api/media/action-plan/${String(updated.id)}`
+                : null,
+            }
+          : null,
+      });
     } catch (err) {
       next(err);
     }

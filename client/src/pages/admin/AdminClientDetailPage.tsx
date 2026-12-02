@@ -21,6 +21,7 @@ import {
   Plus,
   ShieldAlert,
   Sparkles,
+  Target,
   Trash2,
   UserCheck,
   Video,
@@ -43,6 +44,9 @@ import {
   ManualAccessCredentialsSheet,
   type ManualAccessCredentials,
 } from '../../components/admin/ManualAccessCredentialsSheet';
+import { AdminClientActionPlanPanel } from '../../components/admin/AdminClientActionPlanPanel';
+import type { MemberDiagnosticData } from '../../components/member/MemberDiagnosticModal';
+import type { ActionPlanItem } from '../../pages/member/MemberActionPlanPage';
 import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -114,9 +118,11 @@ interface ClientDetailData {
       url: string;
     }>;
   }>;
+  diagnostic?: MemberDiagnosticData | null;
+  actionPlan?: ActionPlanItem[];
 }
 
-type DetailTab = 'overview' | 'activities' | 'access' | 'payments' | 'profile';
+type DetailTab = 'overview' | 'action_plan' | 'activities' | 'access' | 'payments' | 'profile';
 
 const CLIENT_STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' }> = {
   active: { label: 'Ativo', tone: 'success' },
@@ -661,6 +667,12 @@ export function AdminClientDetailPage() {
         {[
           { key: 'overview' as const, label: 'Resumo & Agenda', icon: Calendar, count: data.mentorships.length },
           {
+            key: 'action_plan' as const,
+            label: 'Plano 50/50',
+            icon: Target,
+            count: (data.actionPlan ?? []).length,
+          },
+          {
             key: 'activities' as const,
             label: 'Atividades & Caso',
             icon: ClipboardList,
@@ -996,6 +1008,17 @@ export function AdminClientDetailPage() {
             )}
           </Card>
         </div>
+      )}
+
+      {/* TAB: Plano 50/50 & Diagnóstico */}
+      {activeTab === 'action_plan' && (
+        <AdminClientActionPlanPanel
+          clientId={data.client.id}
+          diagnostic={data.diagnostic ?? null}
+          actionPlan={data.actionPlan ?? []}
+          mentorships={data.mentorships}
+          onRefresh={loadAll}
+        />
       )}
 
       {/* TAB: Activities & Client Case Responses */}

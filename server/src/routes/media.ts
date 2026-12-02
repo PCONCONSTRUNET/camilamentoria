@@ -146,5 +146,42 @@ export function createMediaRouter(getDb: () => DbClient): Router {
     }
   });
 
+  router.get('/action-plan/:itemId', requireAuth, async (req, res, next) => {
+    try {
+      const db = getDb();
+      const itemId = String(req.params.itemId);
+      const item = await db.get<{
+        id: string;
+        user_id: string;
+        submission_attachment_storage: string | null;
+        submission_attachment_mime: string | null;
+      }>(
+        `SELECT id, user_id, submission_attachment_storage, submission_attachment_mime
+         FROM action_plan_items
+         WHERE id = ? LIMIT 1`,
+        itemId,
+      );
+
+      if (!item || !item.submission_attachment_storage) {
+        res.status(404).json({ error: 'Anexo do estudo de caso não encontrado.' });
+        return;
+      }
+
+      if (req.user!.role !== 'admin' && item.user_id !== req.user!.id) {
+        res.status(403).json({ error: 'Você não possui permissão para acessar este anexo.' });
+        return;
+      }
+
+      await serveProtectedMedia(
+        item.submission_attachment_storage,
+        item.submission_attachment_mime || 'application/octet-stream',
+        req,
+        res,
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
   return router;
 }

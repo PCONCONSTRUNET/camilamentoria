@@ -1,47 +1,61 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ConfigProvider } from './context/ConfigContext';
 import { ToastProvider } from './context/ToastContext';
-
-import { MemberLoginPage } from './pages/auth/MemberLoginPage';
-import { AdminLoginPage } from './pages/auth/AdminLoginPage';
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
-import { CheckoutPage } from './pages/public/CheckoutPage';
-import { LandingPage } from './pages/public/LandingPage';
-import { LegalPage } from './pages/public/LegalPage';
-import { NotFoundPage } from './pages/public/NotFoundPage';
-import { PaymentLinkCheckoutPage } from './pages/public/PaymentLinkCheckoutPage';
-import { PlansPage } from './pages/public/PlansPage';
-import { ValidateCertificatePage } from './pages/public/ValidateCertificatePage';
 import { CookieConsentBanner } from './components/brand/CookieConsentBanner';
+import { LandingPage } from './pages/public/LandingPage';
 
-import { MemberLayout } from './layouts/MemberLayout';
-import { MemberHomePage } from './pages/member/MemberHomePage';
-import { MemberContentsPage } from './pages/member/MemberContentsPage';
-import { MemberLessonPage } from './pages/member/MemberLessonPage';
-import { MemberMentorshipsPage } from './pages/member/MemberMentorshipsPage';
-import { MemberContactPage } from './pages/member/MemberContactPage';
-import { MemberProfilePage } from './pages/member/MemberProfilePage';
-import { MemberNotificationsPage } from './pages/member/MemberNotificationsPage';
+function lazyNamed<P = Record<string, unknown>>(
+  loader: () => Promise<Record<string, React.ComponentType<P>>>,
+  exportName: string,
+) {
+  return lazy(() => loader().then((mod) => ({ default: mod[exportName] })));
+}
 
-import { AdminLayout } from './layouts/AdminLayout';
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
-import { AdminClientsPage } from './pages/admin/AdminClientsPage';
-import { AdminClientDetailPage } from './pages/admin/AdminClientDetailPage';
-import { AdminSubscriptionsPage } from './pages/admin/AdminSubscriptionsPage';
-import { AdminProductsPage } from './pages/admin/AdminProductsPage';
-import { AdminContentsPage } from './pages/admin/AdminContentsPage';
-import { AdminMentorshipsPage } from './pages/admin/AdminMentorshipsPage';
-import { AdminCertificatesPage } from './pages/admin/AdminCertificatesPage';
-import { AdminFinancePage } from './pages/admin/AdminFinancePage';
-import { AdminRefundsPage } from './pages/admin/AdminRefundsPage';
-import { AdminAnnouncementsPage } from './pages/admin/AdminAnnouncementsPage';
-import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
-import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
-import { AdminGatewaysPage } from './pages/admin/AdminGatewaysPage';
-import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
+// Public / Auth split chunks
+const MemberLoginPage = lazyNamed(() => import('./pages/auth/MemberLoginPage') as never, 'MemberLoginPage');
+const AdminLoginPage = lazyNamed(() => import('./pages/auth/AdminLoginPage') as never, 'AdminLoginPage');
+const ForgotPasswordPage = lazyNamed(() => import('./pages/auth/ForgotPasswordPage') as never, 'ForgotPasswordPage');
+const ResetPasswordPage = lazyNamed(() => import('./pages/auth/ResetPasswordPage') as never, 'ResetPasswordPage');
+const CheckoutPage = lazyNamed<{ directSlug?: string }>(() => import('./pages/public/CheckoutPage') as never, 'CheckoutPage');
+const PaymentLinkCheckoutPage = lazyNamed(() => import('./pages/public/PaymentLinkCheckoutPage') as never, 'PaymentLinkCheckoutPage');
+const PlansPage = lazyNamed(() => import('./pages/public/PlansPage') as never, 'PlansPage');
+const ValidateCertificatePage = lazyNamed(() => import('./pages/public/ValidateCertificatePage') as never, 'ValidateCertificatePage');
+const LegalPage = lazyNamed<{ type: 'terms' | 'privacy' | 'refund' | 'cookies' }>(
+  () => import('./pages/public/LegalPage') as never,
+  'LegalPage',
+);
+const NotFoundPage = lazyNamed(() => import('./pages/public/NotFoundPage') as never, 'NotFoundPage');
+
+// Member area split chunks
+const MemberLayout = lazyNamed(() => import('./layouts/MemberLayout') as never, 'MemberLayout');
+const MemberHomePage = lazyNamed(() => import('./pages/member/MemberHomePage') as never, 'MemberHomePage');
+const MemberContentsPage = lazyNamed(() => import('./pages/member/MemberContentsPage') as never, 'MemberContentsPage');
+const MemberLessonPage = lazyNamed(() => import('./pages/member/MemberLessonPage') as never, 'MemberLessonPage');
+const MemberMentorshipsPage = lazyNamed(() => import('./pages/member/MemberMentorshipsPage') as never, 'MemberMentorshipsPage');
+const MemberActionPlanPage = lazyNamed(() => import('./pages/member/MemberActionPlanPage') as never, 'MemberActionPlanPage');
+const MemberContactPage = lazyNamed(() => import('./pages/member/MemberContactPage') as never, 'MemberContactPage');
+const MemberProfilePage = lazyNamed(() => import('./pages/member/MemberProfilePage') as never, 'MemberProfilePage');
+const MemberNotificationsPage = lazyNamed(() => import('./pages/member/MemberNotificationsPage') as never, 'MemberNotificationsPage');
+
+// Admin panel split chunks (isolated from public & member bundles)
+const AdminLayout = lazyNamed(() => import('./layouts/AdminLayout') as never, 'AdminLayout');
+const AdminDashboardPage = lazyNamed(() => import('./pages/admin/AdminDashboardPage') as never, 'AdminDashboardPage');
+const AdminClientsPage = lazyNamed(() => import('./pages/admin/AdminClientsPage') as never, 'AdminClientsPage');
+const AdminClientDetailPage = lazyNamed(() => import('./pages/admin/AdminClientDetailPage') as never, 'AdminClientDetailPage');
+const AdminSubscriptionsPage = lazyNamed(() => import('./pages/admin/AdminSubscriptionsPage') as never, 'AdminSubscriptionsPage');
+const AdminProductsPage = lazyNamed(() => import('./pages/admin/AdminProductsPage') as never, 'AdminProductsPage');
+const AdminContentsPage = lazyNamed(() => import('./pages/admin/AdminContentsPage') as never, 'AdminContentsPage');
+const AdminMentorshipsPage = lazyNamed(() => import('./pages/admin/AdminMentorshipsPage') as never, 'AdminMentorshipsPage');
+const AdminCertificatesPage = lazyNamed(() => import('./pages/admin/AdminCertificatesPage') as never, 'AdminCertificatesPage');
+const AdminFinancePage = lazyNamed(() => import('./pages/admin/AdminFinancePage') as never, 'AdminFinancePage');
+const AdminRefundsPage = lazyNamed(() => import('./pages/admin/AdminRefundsPage') as never, 'AdminRefundsPage');
+const AdminAnnouncementsPage = lazyNamed(() => import('./pages/admin/AdminAnnouncementsPage') as never, 'AdminAnnouncementsPage');
+const AdminAuditLogsPage = lazyNamed(() => import('./pages/admin/AdminAuditLogsPage') as never, 'AdminAuditLogsPage');
+const AdminSettingsPage = lazyNamed(() => import('./pages/admin/AdminSettingsPage') as never, 'AdminSettingsPage');
+const AdminGatewaysPage = lazyNamed(() => import('./pages/admin/AdminGatewaysPage') as never, 'AdminGatewaysPage');
+const AdminNotificationsPage = lazyNamed(() => import('./pages/admin/AdminNotificationsPage') as never, 'AdminNotificationsPage');
 
 function CheckoutOrFallback() {
   const location = useLocation();
@@ -114,73 +128,76 @@ export function App() {
       <ConfigProvider>
         <AuthProvider>
           <ToastProvider>
-            <Routes>
-              <Route path="/" element={<LandingPage />} />
-              <Route path="/planos" element={<PlansPage />} />
+            <Suspense fallback={<FullScreenLoader />}>
+              <Routes>
+                <Route path="/" element={<LandingPage />} />
+                <Route path="/planos" element={<PlansPage />} />
 
-              {/* Public & Auth */}
-              <Route path="/membros/login" element={<MemberLoginPage />} />
-              <Route path="/app/entrar" element={<MemberLoginPage />} />
-              <Route path="/studio-elo-7k9m/entrar" element={<AdminLoginPage />} />
-              <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
-              <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
-              <Route path="/checkout" element={<CheckoutPage />} />
-              <Route path="/checkout/:slug" element={<CheckoutPage />} />
-              <Route path="/pagar/:slug" element={<PaymentLinkCheckoutPage />} />
-              <Route path="/termos" element={<LegalPage type="terms" />} />
-              <Route path="/privacidade" element={<LegalPage type="privacy" />} />
-              <Route path="/reembolso" element={<LegalPage type="refund" />} />
-              <Route path="/cookies" element={<LegalPage type="cookies" />} />
-              <Route path="/politicas" element={<LegalPage type="terms" />} />
-              <Route path="/validar-certificado" element={<ValidateCertificatePage />} />
-              <Route path="/validar-certificado/:code" element={<ValidateCertificatePage />} />
+                {/* Public & Auth */}
+                <Route path="/membros/login" element={<MemberLoginPage />} />
+                <Route path="/app/entrar" element={<MemberLoginPage />} />
+                <Route path="/studio-elo-7k9m/entrar" element={<AdminLoginPage />} />
+                <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
+                <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
+                <Route path="/checkout" element={<CheckoutPage />} />
+                <Route path="/checkout/:slug" element={<CheckoutPage />} />
+                <Route path="/pagar/:slug" element={<PaymentLinkCheckoutPage />} />
+                <Route path="/termos" element={<LegalPage type="terms" />} />
+                <Route path="/privacidade" element={<LegalPage type="privacy" />} />
+                <Route path="/reembolso" element={<LegalPage type="refund" />} />
+                <Route path="/cookies" element={<LegalPage type="cookies" />} />
+                <Route path="/politicas" element={<LegalPage type="terms" />} />
+                <Route path="/validar-certificado" element={<ValidateCertificatePage />} />
+                <Route path="/validar-certificado/:code" element={<ValidateCertificatePage />} />
 
-              {/* Private Member Area */}
-              <Route
-                path="/app"
-                element={
-                  <RequireMemberRoute>
-                    <MemberLayout />
-                  </RequireMemberRoute>
-                }
-              >
-                <Route index element={<MemberHomePage />} />
-                <Route path="conteudos" element={<MemberContentsPage />} />
-                <Route path="conteudos/aula/:lessonId" element={<MemberLessonPage />} />
-                <Route path="mentorias" element={<MemberMentorshipsPage />} />
-                <Route path="contato" element={<MemberContactPage />} />
-                <Route path="perfil" element={<MemberProfilePage />} />
-                <Route path="notificacoes" element={<MemberNotificationsPage />} />
-              </Route>
+                {/* Private Member Area */}
+                <Route
+                  path="/app"
+                  element={
+                    <RequireMemberRoute>
+                      <MemberLayout />
+                    </RequireMemberRoute>
+                  }
+                >
+                  <Route index element={<MemberHomePage />} />
+                  <Route path="conteudos" element={<MemberContentsPage />} />
+                  <Route path="conteudos/aula/:lessonId" element={<MemberLessonPage />} />
+                  <Route path="mentorias" element={<MemberMentorshipsPage />} />
+                  <Route path="plano-de-acao" element={<MemberActionPlanPage />} />
+                  <Route path="contato" element={<MemberContactPage />} />
+                  <Route path="perfil" element={<MemberProfilePage />} />
+                  <Route path="notificacoes" element={<MemberNotificationsPage />} />
+                </Route>
 
-              {/* Private Admin Panel */}
-              <Route
-                path="/studio-elo-7k9m"
-                element={
-                  <RequireAdminRoute>
-                    <AdminLayout />
-                  </RequireAdminRoute>
-                }
-              >
-                <Route index element={<AdminDashboardPage />} />
-                <Route path="clientes" element={<AdminClientsPage />} />
-                <Route path="clientes/:id" element={<AdminClientDetailPage />} />
-                <Route path="assinaturas" element={<AdminSubscriptionsPage />} />
-                <Route path="produtos" element={<AdminProductsPage />} />
-                <Route path="conteudos" element={<AdminContentsPage />} />
-                <Route path="mentorias" element={<AdminMentorshipsPage />} />
-                <Route path="certificados" element={<AdminCertificatesPage />} />
-                <Route path="financeiro" element={<AdminFinancePage />} />
-                <Route path="reembolsos" element={<AdminRefundsPage />} />
-                <Route path="avisos" element={<AdminAnnouncementsPage />} />
-                <Route path="auditoria" element={<AdminAuditLogsPage />} />
-                <Route path="configuracoes" element={<AdminSettingsPage />} />
-                <Route path="gateways" element={<AdminGatewaysPage />} />
-                <Route path="notificacoes" element={<AdminNotificationsPage />} />
-              </Route>
+                {/* Private Admin Panel */}
+                <Route
+                  path="/studio-elo-7k9m"
+                  element={
+                    <RequireAdminRoute>
+                      <AdminLayout />
+                    </RequireAdminRoute>
+                  }
+                >
+                  <Route index element={<AdminDashboardPage />} />
+                  <Route path="clientes" element={<AdminClientsPage />} />
+                  <Route path="clientes/:id" element={<AdminClientDetailPage />} />
+                  <Route path="assinaturas" element={<AdminSubscriptionsPage />} />
+                  <Route path="produtos" element={<AdminProductsPage />} />
+                  <Route path="conteudos" element={<AdminContentsPage />} />
+                  <Route path="mentorias" element={<AdminMentorshipsPage />} />
+                  <Route path="certificados" element={<AdminCertificatesPage />} />
+                  <Route path="financeiro" element={<AdminFinancePage />} />
+                  <Route path="reembolsos" element={<AdminRefundsPage />} />
+                  <Route path="avisos" element={<AdminAnnouncementsPage />} />
+                  <Route path="auditoria" element={<AdminAuditLogsPage />} />
+                  <Route path="configuracoes" element={<AdminSettingsPage />} />
+                  <Route path="gateways" element={<AdminGatewaysPage />} />
+                  <Route path="notificacoes" element={<AdminNotificationsPage />} />
+                </Route>
 
-              <Route path="*" element={<CheckoutOrFallback />} />
-            </Routes>
+                <Route path="*" element={<CheckoutOrFallback />} />
+              </Routes>
+            </Suspense>
             <CookieConsentBanner />
           </ToastProvider>
         </AuthProvider>

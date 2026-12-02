@@ -16,6 +16,7 @@ import { createMemberRouter } from './routes/member.js';
 import { createAdminRouter } from './routes/admin/index.js';
 import { createGoogleCallbackRouter } from './routes/googleCallback.js';
 import { createMercadoPagoCallbackRouter } from './routes/mercadoPagoCallback.js';
+import { createCronRouter } from './routes/cron.js';
 
 export function isAdminSpaPath(pathname: string): boolean {
   return pathname === '/studio-elo-7k9m' || pathname.startsWith('/studio-elo-7k9m/');
@@ -99,6 +100,7 @@ export function createApp(getDb: () => DbClient, options?: { clientDistDir?: str
   app.use('/api/auth', createAuthRouter(getDb));
   app.use('/api/checkout', createCheckoutRouter(getDb));
   app.use('/api/webhooks', createWebhooksRouter(getDb));
+  app.use('/api/cron', createCronRouter(getDb));
   app.use('/api/media', createMediaRouter(getDb));
   app.use('/api/member', createMemberRouter(getDb));
   app.use('/api/admin', createAdminRouter(getDb));

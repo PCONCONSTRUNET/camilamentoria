@@ -60,6 +60,105 @@ const updatePaymentNotesSchema = z.object({
   notes: z.string().max(1000),
 });
 
+function formatCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[;"\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function formatDateBrSp(iso: string | null | undefined): string {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: SAO_PAULO_TZ,
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+function formatBrlPlain(cents: number | null | undefined): string {
+  return (Number(cents ?? 0) / 100).toFixed(2).replace('.', ',');
+}
+
+function formatCpfPlain(cpf: string | null | undefined): string {
+  const digits = String(cpf ?? '').replace(/\D/g, '');
+  if (digits.length !== 11) return cpf ? String(cpf) : '';
+  return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
+}
+
+function buildFinancePaymentsQuery(query: Record<string, unknown>, limit: number | null) {
+  const status = typeof query.status === 'string' ? query.status : '';
+  const gateway = typeof query.gateway === 'string' ? query.gateway : '';
+  const source = typeof query.source === 'string' ? query.source : '';
+  const search = typeof query.search === 'string' ? query.search.trim().toLowerCase() : '';
+  const rawFrom = typeof query.from === 'string' && query.from ? query.from : '';
+  const rawTo = typeof query.to === 'string' && query.to ? query.to : '';
+
+  let sql = `
+    SELECT p.*,
+           u.full_name AS client_name,
+           u.email AS client_email,
+           u.phone AS client_phone,
+           u.cpf AS client_cpf,
+           COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name,
+           pr.billing_cycle AS product_billing_cycle,
+           pl.slug AS payment_link_slug,
+           e.id AS enrollment_id,
+           e.status AS enrollment_status,
+           e.expires_at AS enrollment_expires_at
+    FROM payments p
+    JOIN users u ON u.id = p.user_id
+    JOIN products pr ON pr.id = p.product_id
+    LEFT JOIN payment_links pl ON pl.id = p.payment_link_id
+    LEFT JOIN enrollments e ON e.payment_id = p.id
+    WHERE 1=1
+  `;
+  const params: string[] = [];
+
+  if (rawFrom) {
+    sql += ' AND p.created_at >= ?';
+    params.push(new Date(`${rawFrom}T00:00:00.000-03:00`).toISOString());
+  }
+  if (rawTo) {
+    sql += ' AND p.created_at <= ?';
+    params.push(new Date(`${rawTo}T23:59:59.999-03:00`).toISOString());
+  }
+  if (status && ['pending', 'approved', 'refused', 'refunded', 'canceled'].includes(status)) {
+    sql += ' AND p.status = ?';
+    params.push(status);
+  }
+  if (gateway && ['efi', 'mercadopago', 'stripe', 'manual'].includes(gateway)) {
+    sql += ' AND p.gateway = ?';
+    params.push(gateway);
+  }
+  if (source === 'payment_links') {
+    sql += ' AND p.payment_link_id IS NOT NULL';
+  } else if (source === 'catalog') {
+    sql += ' AND p.payment_link_id IS NULL';
+  }
+  if (search) {
+    sql += ` AND (
+      LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(COALESCE(NULLIF(p.custom_title, ''), pr.name)) LIKE ?
+      OR LOWER(p.id) LIKE ? OR LOWER(COALESCE(p.provider_payment_id, '')) LIKE ? OR LOWER(COALESCE(u.cpf, '')) LIKE ?
+    )`;
+    const like = `%${search}%`;
+    params.push(like, like, like, like, like, like);
+  }
+
+  sql += ' ORDER BY p.created_at DESC';
+  if (limit !== null) {
+    sql += ` LIMIT ${limit}`;
+  }
+
+  return { sql, params };
+}
+
 export function createAdminFinanceRouter(getDb: () => DbClient): Router {
   const router = Router();
 
@@ -181,60 +280,118 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
     try {
       const db = getDb();
       await expireStalePendingPayments(db);
-      const status = typeof req.query.status === 'string' ? req.query.status : '';
-      const gateway = typeof req.query.gateway === 'string' ? req.query.gateway : '';
-      const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
-      const rawFrom = typeof req.query.from === 'string' && req.query.from ? req.query.from : '';
-      const rawTo = typeof req.query.to === 'string' && req.query.to ? req.query.to : '';
-
-      let sql = `
-        SELECT p.*,
-               u.full_name AS client_name,
-               u.email AS client_email,
-               u.phone AS client_phone,
-               u.cpf AS client_cpf,
-               COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name,
-               pr.billing_cycle AS product_billing_cycle,
-               e.id AS enrollment_id,
-               e.status AS enrollment_status,
-               e.expires_at AS enrollment_expires_at
-        FROM payments p
-        JOIN users u ON u.id = p.user_id
-        JOIN products pr ON pr.id = p.product_id
-        LEFT JOIN enrollments e ON e.payment_id = p.id
-        WHERE 1=1
-      `;
-      const params: string[] = [];
-
-      if (rawFrom) {
-        sql += ' AND p.created_at >= ?';
-        params.push(new Date(`${rawFrom}T00:00:00.000-03:00`).toISOString());
-      }
-      if (rawTo) {
-        sql += ' AND p.created_at <= ?';
-        params.push(new Date(`${rawTo}T23:59:59.999-03:00`).toISOString());
-      }
-
-      if (status && ['pending', 'approved', 'refused', 'refunded', 'canceled'].includes(status)) {
-        sql += ' AND p.status = ?';
-        params.push(status);
-      }
-      if (gateway && ['efi', 'mercadopago', 'stripe', 'manual'].includes(gateway)) {
-        sql += ' AND p.gateway = ?';
-        params.push(gateway);
-      }
-      if (search) {
-        sql += ` AND (
-          LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(COALESCE(NULLIF(p.custom_title, ''), pr.name)) LIKE ?
-          OR LOWER(p.id) LIKE ? OR LOWER(COALESCE(p.provider_payment_id, '')) LIKE ?
-        )`;
-        const like = `%${search}%`;
-        params.push(like, like, like, like, like);
-      }
-
-      sql += ' ORDER BY p.created_at DESC LIMIT 200';
+      const { sql, params } = buildFinancePaymentsQuery(req.query as Record<string, unknown>, 200);
       const payments = await db.all(sql, ...params);
       res.json({ payments });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/finance/export.csv', async (req, res, next) => {
+    try {
+      const db = getDb();
+      await expireStalePendingPayments(db);
+      const { sql, params } = buildFinancePaymentsQuery(req.query as Record<string, unknown>, 5000);
+      const rows = await db.all<{
+        id: string;
+        created_at: string;
+        paid_at: string | null;
+        payment_link_id: string | null;
+        payment_link_slug: string | null;
+        product_name: string;
+        status: string;
+        payment_method: string;
+        installments: number | null;
+        amount_cents: number;
+        base_amount_cents: number | null;
+        card_fee_cents: number | null;
+        client_name: string;
+        client_cpf: string | null;
+        client_email: string;
+        client_phone: string | null;
+        gateway: string;
+        provider_payment_id: string | null;
+      }>(sql, ...params);
+
+      const statusLabels: Record<string, string> = {
+        approved: 'Aprovado',
+        pending: 'Pendente',
+        refused: 'Recusado',
+        refunded: 'Reembolsado',
+        canceled: 'Cancelado',
+      };
+      const methodLabels: Record<string, string> = {
+        pix: 'Pix',
+        credit_card: 'Cartão de Crédito',
+        manual: 'Manual',
+      };
+
+      const headers = [
+        'Data Criação',
+        'Data Pagamento',
+        'ID Interno',
+        'Origem',
+        'Link Slug',
+        'Descrição / Produto',
+        'Status',
+        'Método',
+        'Parcelas',
+        'Valor Cobrado (R$)',
+        'Valor Base (R$)',
+        'Taxa Cartão Repassada (R$)',
+        'Nome Pagador',
+        'CPF Pagador',
+        'E-mail Pagador',
+        'Telefone Pagador',
+        'Gateway',
+        'ID Transação Gateway',
+      ];
+
+      const lines = [
+        headers.map(formatCsvCell).join(';'),
+        ...rows.map((r) =>
+          [
+            formatDateBrSp(r.created_at),
+            formatDateBrSp(r.paid_at),
+            r.id,
+            r.payment_link_id ? 'Link de Pagamento' : 'Catálogo / Manual',
+            r.payment_link_slug ?? '',
+            r.product_name,
+            statusLabels[r.status] ?? r.status,
+            methodLabels[r.payment_method] ?? r.payment_method,
+            r.installments ?? 1,
+            formatBrlPlain(r.amount_cents),
+            formatBrlPlain(r.base_amount_cents ?? r.amount_cents),
+            formatBrlPlain(r.card_fee_cents ?? 0),
+            r.client_name,
+            formatCpfPlain(r.client_cpf),
+            r.client_email,
+            r.client_phone ?? '',
+            r.gateway,
+            r.provider_payment_id ?? '',
+          ]
+            .map(formatCsvCell)
+            .join(';'),
+        ),
+      ];
+
+      await recordAuditLog(db, {
+        actorId: req.user?.id ?? null,
+        actorRole: 'admin',
+        action: 'finance.export_csv',
+        entityType: 'payment',
+        entityId: null,
+        summary: `Relatório CSV financeiro exportado (${rows.length} registro(s)).`,
+        metadata: { count: rows.length },
+        ipAddress: req.ip ?? null,
+      });
+
+      const dateTag = new Intl.DateTimeFormat('en-CA', { timeZone: SAO_PAULO_TZ }).format(new Date());
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="financeiro-mentoria-elo-${dateTag}.csv"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`\uFEFF${lines.join('\r\n')}`);
     } catch (err) {
       next(err);
     }

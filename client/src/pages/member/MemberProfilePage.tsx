@@ -8,6 +8,7 @@ import {
   Camera,
   CheckCircle2,
   ChevronRight,
+  ClipboardCheck,
   CreditCard,
   Download,
   Eye,
@@ -40,6 +41,10 @@ import {
   TestimonialPromptModal,
   type MemberTestimonialPrompt,
 } from '../../components/member/TestimonialPromptModal';
+import {
+  MemberDiagnosticModal,
+  type MemberDiagnosticData,
+} from '../../components/member/MemberDiagnosticModal';
 import {
   downloadCertificatePdf,
   type CertificateRenderInput,
@@ -227,12 +232,20 @@ export function MemberProfilePage() {
   // Monthly renewal checkout modal
   const [renewTarget, setRenewTarget] = useState<RenewableSubscriptionInfo | null>(null);
   const [evalModalOpen, setEvalModalOpen] = useState(false);
+  const [diagnostic, setDiagnostic] = useState<MemberDiagnosticData | null>(null);
+  const [diagnosticOpen, setDiagnosticOpen] = useState(false);
 
   async function loadProfile() {
-    const res = await apiFetch<ProfileData>('/api/member/profile');
+    const [res, diagRes] = await Promise.all([
+      apiFetch<ProfileData>('/api/member/profile'),
+      apiFetch<{ diagnostic: MemberDiagnosticData | null }>('/api/member/diagnostic').catch(() => ({
+        diagnostic: null,
+      })),
+    ]);
     setProfile(res);
     setFullName(res.user.fullName);
     setPhone(formatPhoneBrMask(res.user.phone ?? ''));
+    setDiagnostic(diagRes.diagnostic);
   }
 
   useEffect(() => {
@@ -629,6 +642,34 @@ export function MemberProfilePage() {
 
           {/* Clean Navigation Menu Buttons */}
           <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setDiagnosticOpen(true)}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#E5DCE7] bg-white p-4 text-left shadow-xs transition hover:border-[#3E0049] hover:shadow-[0_6px_18px_rgba(41,0,49,0.08)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#F4ECF6] text-[#3E0049]">
+                  <ClipboardCheck className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1F1722]">
+                    Diagnóstico de Posicionamento
+                  </p>
+                  <p className="truncate text-xs text-[#665B69]">
+                    {diagnostic
+                      ? `${diagnostic.profession} • Atualizado`
+                      : 'Preencha seu momento profissional e metas'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Badge tone={diagnostic ? 'success' : 'warning'}>
+                  {diagnostic ? 'Enviado' : 'Pendente'}
+                </Badge>
+                <ChevronRight className="h-4 w-4 text-[#746978]" />
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={() => setSection('gifts')}
@@ -1432,6 +1473,13 @@ export function MemberProfilePage() {
         defaultAuthorName={profile.user.fullName}
         onClose={() => setEvalModalOpen(false)}
         onSubmitted={loadProfile}
+      />
+
+      <MemberDiagnosticModal
+        open={diagnosticOpen}
+        onClose={() => setDiagnosticOpen(false)}
+        initialDiagnostic={diagnostic}
+        onSaved={(saved) => setDiagnostic(saved)}
       />
     </div>
   );

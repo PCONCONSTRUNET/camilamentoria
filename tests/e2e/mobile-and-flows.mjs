@@ -23,6 +23,22 @@ async function assertNoHorizontalOverflow(page, label) {
   );
 }
 
+async function registerPushPromptHandler(page) {
+  await page.addLocatorHandler(
+    page.locator(
+      '[role="dialog"][aria-label="Ativar notificações do app"], [role="dialog"][aria-label="Ativar alertas da gestão"]',
+    ),
+    async (dialog) => {
+      const closeBtn = dialog.locator('button[aria-label="Fechar"]');
+      if (await closeBtn.isVisible()) {
+        await closeBtn.click();
+      } else {
+        await dialog.getByRole('button', { name: /Agora não/i }).click();
+      }
+    },
+  );
+}
+
 async function run() {
   const tmpDbPath = path.join(os.tmpdir(), `camila-e2e-${Date.now()}.db`);
   const db = await createDatabase(tmpDbPath);
@@ -58,6 +74,7 @@ async function run() {
       isMobile: true,
     });
     const page = await memberCtx.newPage();
+    await registerPushPromptHandler(page);
     page.on('pageerror', (err) => consoleErrors.push(`pageerror: ${err.message}`));
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(`console.error: ${msg.text()}`);
@@ -117,11 +134,20 @@ async function run() {
     });
     assert.ok(logoLoaded, 'Official logo image failed to load on login');
 
-    // Verify manifest & icons accessible
+    // Verify manifest & icons accessible (isolated Member & Admin manifests)
     const manifestRes = await page.request.get(`${baseUrl}/manifest.webmanifest`);
     assert.equal(manifestRes.status(), 200);
     const manifest = await manifestRes.json();
-    assert.equal(manifest.name, 'Camila Integrativa Mentoria');
+    assert.equal(manifest.name, 'Mentoria ELO');
+    assert.equal(manifest.start_url, '/app');
+    assert.equal(manifest.scope, '/app');
+
+    const adminManifestRes = await page.request.get(`${baseUrl}/admin-manifest.webmanifest`);
+    assert.equal(adminManifestRes.status(), 200);
+    const adminManifest = await adminManifestRes.json();
+    assert.equal(adminManifest.name, 'Admin — Mentoria ELO');
+    assert.equal(adminManifest.start_url, '/studio-elo-7k9m');
+    assert.equal(adminManifest.scope, '/studio-elo-7k9m');
 
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '01-mobile-login.png') });
 
@@ -279,6 +305,7 @@ async function run() {
       isMobile: true,
     });
     const aPage = await adminCtx.newPage();
+    await registerPushPromptHandler(aPage);
     // Verify old /admin & /admin/login routes no longer exist (render 404 NotFoundPage cleanly)
     await aPage.goto(`${baseUrl}/admin`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=No Signal!');
@@ -294,6 +321,10 @@ async function run() {
     await assertNoHorizontalOverflow(aPage, '404 /login 390px');
 
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/entrar`, { waitUntil: 'networkidle' });
+    const adminManifestHref = await aPage.evaluate(() =>
+      document.querySelector('link[rel="manifest"]')?.getAttribute('href'),
+    );
+    assert.equal(adminManifestHref, '/admin-manifest.webmanifest');
     await assertNoHorizontalOverflow(aPage, 'Admin Login 390px');
     await aPage.fill('input[name="email"]', env.adminEmail);
     await aPage.fill('input[name="password"]', env.adminInitialPassword);
@@ -311,28 +342,35 @@ async function run() {
     await aPage.waitForSelector('button:has-text("Todas")');
     await aPage.waitForSelector('button:has-text("Pendentes")');
     await aPage.getByRole('button', { name: /^Ações de /i }).first().click();
-    await aPage.getByRole('menuitem', { name: /Ver status/i }).click();
+    await aPage.locator('[role="dialog"]').getByRole('button', { name: /Ver status/i }).click();
     await aPage.waitForSelector('text=Situação atual da conta');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await assertNoHorizontalOverflow(aPage, 'Admin Clients 390px');
 
     // Create and permanently delete a temporary client via 3-dots menu
-    await aPage.getByRole('button', { name: /Nova cliente/i }).click();
+    await aPage.getByRole('button', { name: /Criar acesso manual/i }).click();
     await aPage.locator('[role="dialog"] input').nth(0).fill('Cliente Teste Excluir');
     await aPage.locator('[role="dialog"] input[type="email"]').fill('excluir.teste@exemplo.com');
     await aPage.locator('[role="dialog"] input[type="tel"]').fill('48999287685');
-    await aPage.locator('[role="dialog"] input[type="password"]').fill('SenhaSegura!99');
-    await aPage.getByRole('button', { name: /Cadastrar cliente/i }).click();
+    await aPage.locator('[role="dialog"] form input[type="text"]').last().fill('SenhaSegura!99');
+    await aPage.getByRole('button', { name: /Criar acesso e gerar credenciais/i }).click();
     await aPage.waitForSelector('text=Cliente Teste Excluir');
+    await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
     await aPage.getByRole('button', { name: 'Ações de Cliente Teste Excluir' }).click();
-    await aPage.getByRole('menuitem', { name: /Excluir cliente/i }).click();
+    await aPage.locator('[role="dialog"]').getByRole('button', { name: /Excluir cliente/i }).click();
     await aPage.waitForSelector('text=Excluir Cliente Definitivamente');
     await aPage.getByRole('button', { name: /Confirmar exclusão/i }).click();
     await aPage.waitForSelector('text=Cliente Teste Excluir excluída definitivamente.');
 
-    // Open Mariana Costa full detail -> verify "Atividades & Caso" shows text, audio & file
+    // Open Mariana Costa full detail -> verify "Atividades & Caso" & "Plano 50/50"
     await aPage.getByText('Mariana Costa').first().click();
     await aPage.waitForURL('**/studio-elo-7k9m/clientes/*');
+    await aPage.getByRole('button', { name: /Plano 50\/50/i }).click();
+    await aPage.waitForSelector('text=Diagnóstico Inicial da Aluna');
+    await aPage.getByPlaceholder(/Publicar 2 estudos de caso/i).fill('Registrar 1 estudo de caso prático');
+    await aPage.getByRole('button', { name: /Registrar no Plano 50\/50/i }).click();
+    await aPage.waitForSelector('text=Registrar 1 estudo de caso prático');
+
     await aPage.getByRole('button', { name: /Atividades & Caso/i }).click();
     await aPage.waitForSelector('text=Busco mais clareza emocional e foco antes das reuniões.');
     await aPage.waitForSelector('text=relato-inicial.mp3');
@@ -444,7 +482,7 @@ async function run() {
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/gateways`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Gateway de Pagamento');
     await aPage.waitForSelector('text=Modo de cobrança no Checkout Público');
-    await aPage.getByText('/api/webhooks/mercadopago').first().waitFor();
+    await aPage.waitForSelector('text=Pix automático + Cartão com liberação imediata.');
 
     // Admin Notifications Tab (/studio-elo-7k9m/notificacoes) — verify 20-item pagination + Ver mais
     const nowSec = Date.now();
@@ -494,9 +532,14 @@ async function run() {
     await aPage.waitForSelector('text=Comprovante de Auditoria');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').click();
 
-    // Financial Dashboard ("Hoje" period pill + Payment Receipt)
+    // Financial Dashboard ("Hoje" period pill, CSV Export & Payment Receipt)
     await aPage.goto(`${baseUrl}/studio-elo-7k9m/financeiro`, { waitUntil: 'networkidle' });
     await aPage.waitForSelector('text=Dashboard Financeiro');
+    const csvRes = await aPage.request.get(`${baseUrl}/api/admin/finance/export.csv`);
+    assert.equal(csvRes.status(), 200);
+    const csvBody = await csvRes.text();
+    assert.ok(csvBody.includes('CPF Pagador'), 'CSV export should include payer CPF header');
+
     await aPage.getByRole('button', { name: /^Hoje$/i }).click();
     await aPage.waitForSelector('text=Evolução por Mês');
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '08-desktop-admin-finance.png') });
@@ -505,7 +548,7 @@ async function run() {
     await aPage.waitForSelector('text=ID Interno:');
     await aPage.getByRole('button', { name: /^Aprovado$/i }).click();
     await aPage.waitForSelector('text=Liberada (Ativa)');
-    await aPage.getByRole('button', { name: /Gerar Comprovante de Pagamento/i }).click();
+    await aPage.getByRole('button', { name: /Gerar Comprovante/i }).click();
     await aPage.waitForSelector('text=Documento Nº PAG-');
     await aPage.locator('[role="dialog"] button[aria-label="Fechar"]').last().click();
     await aPage.screenshot({ path: path.join(SCREENSHOTS_DIR, '09-desktop-finance-modal.png') });
@@ -541,12 +584,16 @@ async function run() {
     // Verify Mariana now sees the scheduled mentorship in Member Area
     const verifyCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const vPage = await verifyCtx.newPage();
+    await registerPushPromptHandler(vPage);
     await vPage.goto(`${baseUrl}/membros/login`, { waitUntil: 'networkidle' });
     await vPage.fill('input[name="email"]', 'mariana@exemplo.com');
     await vPage.fill('input[name="password"]', 'Mentoria@2026');
     await vPage.click('button[type="submit"]');
     await vPage.waitForURL('**/app');
     await vPage.waitForSelector('text=Controle das suas Sessões');
+    await vPage.goto(`${baseUrl}/app/plano-de-acao`, { waitUntil: 'networkidle' });
+    await vPage.waitForSelector('text=Registrar 1 estudo de caso prático');
+    await vPage.waitForTimeout(260);
     await vPage.goto(`${baseUrl}/app/mentorias`, { waitUntil: 'networkidle' });
     await vPage.waitForSelector('text=Seu Acompanhamento');
     await vPage.waitForSelector('text=Mentoria Individual Integrativa');

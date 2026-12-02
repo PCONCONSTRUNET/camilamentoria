@@ -2330,3 +2330,182 @@ test('PWA serves isolated Admin manifest (/studio-elo-7k9m) and Member manifest 
     fs.rmSync(tmpDist, { recursive: true, force: true });
   }
 });
+
+test('Cron /api/cron/sweep requires CRON_SECRET and executes reminders + stale order cleanup', async () => {
+  const prevSecret = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = 'cron-test-secret-xyz';
+  const { db, server, baseUrl } = await startTestServer();
+
+  try {
+    const unauth = await fetch(`${baseUrl}/api/cron/sweep`);
+    assert.equal(unauth.status, 401);
+
+    const wrong = await fetch(`${baseUrl}/api/cron/sweep`, {
+      headers: { Authorization: 'Bearer wrong-secret' },
+    });
+    assert.equal(wrong.status, 401);
+
+    const valid = await fetch(`${baseUrl}/api/cron/sweep`, {
+      headers: { Authorization: 'Bearer cron-test-secret-xyz' },
+    });
+    assert.equal(valid.status, 200);
+    const body = (await valid.json()) as {
+      ok: boolean;
+      remindersSent: number;
+      expiredOrdersCanceled: number;
+      ranAt: string;
+    };
+    assert.equal(body.ok, true);
+    assert.equal(typeof body.remindersSent, 'number');
+    assert.equal(typeof body.expiredOrdersCanceled, 'number');
+    assert.ok(body.ranAt);
+  } finally {
+    server.close();
+    await db.close();
+    if (prevSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prevSecret;
+  }
+});
+
+test('Finance CSV export includes payments, payment links and formatted payer CPF', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+
+    const linkRes = await fetch(`${baseUrl}/api/admin/finance/payment-links`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        title: 'Sessão Avulsa Nota Fiscal',
+        amountCents: 25000,
+        allowPix: true,
+        allowCard: true,
+      }),
+    });
+    assert.equal(linkRes.status, 201);
+    const { paymentLink } = (await linkRes.json()) as { paymentLink: { slug: string } };
+
+    const guestInit = await fetch(
+      `${baseUrl}/api/checkout/payment-links/${encodeURIComponent(paymentLink.slug)}/initiate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentMethod: 'pix',
+          customer: { fullName: 'Carla NFe Teste', cpf: '52998224725' },
+        }),
+      },
+    );
+    assert.equal(guestInit.status, 201);
+
+    const csvRes = await fetch(`${baseUrl}/api/admin/finance/export.csv`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(csvRes.status, 200);
+    assert.ok((csvRes.headers.get('content-type') ?? '').includes('text/csv'));
+    const csv = await csvRes.text();
+    assert.ok(csv.includes('Nome Pagador;CPF Pagador'));
+    assert.ok(csv.includes('Sessão Avulsa Nota Fiscal'));
+    assert.ok(csv.includes('Carla NFe Teste'));
+    assert.ok(csv.includes('529.982.247-25'));
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Member Positioning Diagnostic and Action Plan 50/50 sync cleanly between /app and Admin', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const member = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const memberId = (member.data as { user: { id: string } }).user.id;
+
+    // 1. Member submits positioning diagnostic before 1st 1:1 session
+    const diagPut = await fetch(`${baseUrl}/api/member/diagnostic`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: member.cookie },
+      body: JSON.stringify({
+        profession: 'Hipnoterapeuta Integrativa',
+        experienceYears: '3 anos',
+        currentStage: 'Já atuo na área, mas falta clareza para prospectar',
+        mainChallenge: 'Converter seguidores em clientes pagantes de mentoria.',
+        currentServices: 'Atendimentos avulsos',
+        goals36Months: 'Estruturar pacote de 6 sessões com agenda cheia.',
+        mediaPresence: '@mariana.integrativa',
+        firstSessionExpectation: 'Definir oferta e roteiro de stories',
+      }),
+    });
+    assert.equal(diagPut.status, 200);
+
+    // 2. Admin sees diagnostic in client details and creates a 50/50 case study item
+    const clientDetailRes = await fetch(`${baseUrl}/api/admin/clients/${memberId}`, {
+      headers: { Cookie: admin.cookie },
+    });
+    assert.equal(clientDetailRes.status, 200);
+    const clientDetail = (await clientDetailRes.json()) as {
+      diagnostic: { profession: string; goals_3_6_months: string } | null;
+    };
+    assert.equal(clientDetail.diagnostic?.profession, 'Hipnoterapeuta Integrativa');
+
+    const createItemRes = await fetch(
+      `${baseUrl}/api/admin/clients/${memberId}/action-plan`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+        body: JSON.stringify({
+          ownerSide: 'member',
+          itemType: 'case_study',
+          title: 'Estudo de Caso: Primeiro Atendimento Aplicando o ELO',
+          description: 'Descreva como estruturou a entrega e o retorno da cliente.',
+        }),
+      },
+    );
+    assert.equal(createItemRes.status, 201);
+    const { item: createdItem } = (await createItemRes.json()) as { item: { id: string } };
+
+    // 3. Member submits case study text & completes task
+    const memberSubmit = await fetch(`${baseUrl}/api/member/action-plan/${createdItem.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: member.cookie },
+      body: JSON.stringify({
+        submissionText: 'Apliquei a escuta ativa e fechei pacote completo de 6 sessões.',
+        status: 'completed',
+      }),
+    });
+    assert.equal(memberSubmit.status, 200);
+    const submittedData = (await memberSubmit.json()) as {
+      item: { status: string; submission_text: string };
+    };
+    assert.equal(submittedData.item.status, 'completed');
+    assert.ok(submittedData.item.submission_text.includes('fechei'));
+
+    // 4. Admin records mentor feedback and verifies member sees it
+    const feedbackRes = await fetch(
+      `${baseUrl}/api/admin/clients/${memberId}/action-plan/${createdItem.id}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+        body: JSON.stringify({
+          mentorFeedback: 'Excelente aplicação! Na próxima sessão vamos escalar esse estudo de caso.',
+        }),
+      },
+    );
+    assert.equal(feedbackRes.status, 200);
+
+    const memberListRes = await fetch(`${baseUrl}/api/member/action-plan`, {
+      headers: { Cookie: member.cookie },
+    });
+    assert.equal(memberListRes.status, 200);
+    const memberList = (await memberListRes.json()) as {
+      items: Array<{ id: string; mentor_feedback: string }>;
+    };
+    assert.equal(
+      memberList.items.find((i) => i.id === createdItem.id)?.mentor_feedback,
+      'Excelente aplicação! Na próxima sessão vamos escalar esse estudo de caso.',
+    );
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

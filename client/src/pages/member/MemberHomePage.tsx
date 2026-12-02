@@ -6,6 +6,8 @@ import {
   BookOpen,
   Calendar,
   ChevronRight,
+  ClipboardCheck,
+  ClipboardList,
   Gift,
   Megaphone,
   Play,
@@ -25,6 +27,10 @@ import {
   TestimonialPromptModal,
   type MemberTestimonialPrompt,
 } from '../../components/member/TestimonialPromptModal';
+import {
+  MemberDiagnosticModal,
+  type MemberDiagnosticData,
+} from '../../components/member/MemberDiagnosticModal';
 import { PwaInstallBanner } from '../../components/brand/PwaInstallBanner';
 import { useConfig } from '../../context/ConfigContext';
 import { apiFetch, formatCountdown, formatDateTimeSp } from '../../lib/api';
@@ -81,6 +87,10 @@ export function MemberHomePage() {
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(Date.now());
   const [evalModalOpen, setEvalModalOpen] = useState(false);
+  const [diagnostic, setDiagnostic] = useState<MemberDiagnosticData | null>(null);
+  const [diagnosticLoaded, setDiagnosticLoaded] = useState(false);
+  const [diagnosticOpen, setDiagnosticOpen] = useState(false);
+  const [openActionItemsCount, setOpenActionItemsCount] = useState(0);
 
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
   const scheduleWaHref = cleanWhatsApp
@@ -90,8 +100,19 @@ export function MemberHomePage() {
     : '';
 
   async function loadHome() {
-    const res = await apiFetch<HomeData>('/api/member/home');
+    const [res, diagRes, planRes] = await Promise.all([
+      apiFetch<HomeData>('/api/member/home'),
+      apiFetch<{ diagnostic: MemberDiagnosticData | null }>('/api/member/diagnostic').catch(() => ({
+        diagnostic: null,
+      })),
+      apiFetch<{ items: Array<{ status: string }> }>('/api/member/action-plan').catch(() => ({
+        items: [],
+      })),
+    ]);
     setData(res);
+    setDiagnostic(diagRes.diagnostic);
+    setDiagnosticLoaded(true);
+    setOpenActionItemsCount(planRes.items.filter((i) => i.status !== 'completed').length);
   }
 
   useEffect(() => {
@@ -204,6 +225,74 @@ export function MemberHomePage() {
 
       {/* Sessions Summary */}
       {sessions && <SessionsSummaryCard summary={sessions} eyebrow="Controle das suas Sessões" />}
+
+      {/* Positioning Diagnostic & Action Plan 50/50 Cards */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {diagnosticLoaded && (
+          <Card
+            padding="sm"
+            className={`flex flex-col justify-between gap-3 p-4 ${
+              !diagnostic
+                ? 'border-[#C98C0E] bg-gradient-to-br from-[#FFFDF7] to-[#FBF4E3]'
+                : 'border-[#E5DCE7] bg-white'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <Badge tone={diagnostic ? 'success' : 'gold'}>
+                  {diagnostic ? 'Diagnóstico Enviado' : 'Antes da 1ª Sessão'}
+                </Badge>
+                <ClipboardCheck className="h-4 w-4 text-[#A86F05]" />
+              </div>
+              <h2 className="text-sm font-bold text-[#3E0049]">
+                {diagnostic
+                  ? 'Seu Diagnóstico de Posicionamento'
+                  : 'Preencha seu Diagnóstico Inicial'}
+              </h2>
+              <p className="text-xs leading-relaxed text-[#594E5C]">
+                {diagnostic
+                  ? 'Camila já recebeu seu perfil e metas. Você pode atualizar quando quiser.'
+                  : 'Conte sua área, desafio atual e metas para a Camila personalizar sua 1ª sessão 1:1.'}
+              </p>
+            </div>
+            <div>
+              <Button
+                size="sm"
+                variant={diagnostic ? 'outline' : 'primary'}
+                onClick={() => setDiagnosticOpen(true)}
+              >
+                {diagnostic ? 'Revisar / Atualizar' : 'Preencher Diagnóstico'}
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        <Link to="/app/plano-de-acao" className="block">
+          <Card
+            padding="sm"
+            className="flex h-full flex-col justify-between gap-3 border-[#E5DCE7] bg-white p-4 transition hover:border-[#3E0049]"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <Badge tone="plum">50% meu • 50% seu</Badge>
+                {openActionItemsCount > 0 && (
+                  <Badge tone="warning">{openActionItemsCount} pendente(s)</Badge>
+                )}
+              </div>
+              <h2 className="text-sm font-bold text-[#3E0049]">
+                Plano de Ação &amp; Estudos de Caso
+              </h2>
+              <p className="text-xs leading-relaxed text-[#594E5C]">
+                Acompanhe compromissos entre sessões, marque concluídos e envie estudos de caso.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E0049]">
+              Abrir Plano 50/50
+              <ChevronRight className="h-3.5 w-3.5" />
+            </span>
+          </Card>
+        </Link>
+      </div>
 
       {/* Automatic Post-Certificate Satisfaction Survey & Testimonial Prompt */}
       {data?.testimonialPrompt?.eligible && !data.testimonialPrompt.submitted && (
@@ -502,6 +591,13 @@ export function MemberHomePage() {
         open={evalModalOpen}
         onClose={() => setEvalModalOpen(false)}
         onSubmitted={loadHome}
+      />
+
+      <MemberDiagnosticModal
+        open={diagnosticOpen}
+        onClose={() => setDiagnosticOpen(false)}
+        initialDiagnostic={diagnostic}
+        onSaved={(saved) => setDiagnostic(saved)}
       />
     </div>
   );

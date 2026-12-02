@@ -19,7 +19,9 @@ export type NotificationType =
   | 'group_mentorship_created'
   | 'subscription_expiring'
   | 'testimonial_invite'
-  | 'admin_announcement';
+  | 'admin_announcement'
+  | 'action_plan_assigned'
+  | 'action_plan_feedback';
 
 export interface CreateNotificationInput {
   userId: string;

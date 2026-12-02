@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   CreditCard,
+  Download,
   ExternalLink,
   FileText,
   Link2,
@@ -753,9 +754,27 @@ export function AdminFinancePage() {
             <option value="mercadopago">Mercado Pago</option>
             <option value="manual">Manual</option>
           </Select>
-          <Button variant="secondary" onClick={() => void loadAll()}>
-            Buscar
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => void loadAll()}>
+              Buscar
+            </Button>
+            <a
+              href={`/api/admin/finance/export.csv?${new URLSearchParams({
+                ...(statusFilter ? { status: statusFilter } : {}),
+                ...(gatewayFilter ? { gateway: gatewayFilter } : {}),
+                ...(search ? { search } : {}),
+                ...(from ? { from } : {}),
+                ...(to ? { to } : {}),
+              }).toString()}`}
+              download
+              className="shrink-0"
+            >
+              <Button type="button" variant="outline" title="Exportar relatório CSV com CPF para contabilidade">
+                <Download className="h-4 w-4" />
+                CSV
+              </Button>
+            </a>
+          </div>
         </Card>
       </div>
 

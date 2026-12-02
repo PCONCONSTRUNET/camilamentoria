@@ -487,6 +487,30 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
         });
       }
 
+      const [diagnostic, actionPlanRows] = await Promise.all([
+        db.get<Record<string, unknown>>(
+          'SELECT * FROM member_diagnostics WHERE user_id = ?',
+          req.params.id,
+        ),
+        db.all<Record<string, unknown>>(
+          `SELECT a.*, m.title AS mentorship_title, m.starts_at AS mentorship_starts_at
+           FROM action_plan_items a
+           LEFT JOIN mentorships m ON m.id = a.mentorship_id
+           WHERE a.user_id = ?
+           ORDER BY CASE WHEN a.status = 'completed' THEN 1 ELSE 0 END ASC,
+                    COALESCE(a.due_date, '9999-12-31') ASC,
+                    a.created_at DESC`,
+          req.params.id,
+        ),
+      ]);
+
+      const actionPlan = actionPlanRows.map((item) => ({
+        ...item,
+        submission_attachment_url: item.submission_attachment_storage
+          ? `/api/media/action-plan/${String(item.id)}`
+          : null,
+      }));
+
       res.json({
         client,
         enrollments,
@@ -494,6 +518,8 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
         mentorships,
         overrides,
         exerciseResponses: Array.from(responseMap.values()),
+        diagnostic: diagnostic ?? null,
+        actionPlan,
       });
     } catch (err) {
       next(err);
@@ -1269,6 +1295,227 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
         ipAddress: req.ip,
       });
 
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Action Plan 50/50 & Case Studies per client
+  router.get('/clients/:id/action-plan', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all<Record<string, unknown>>(
+        `SELECT a.*, m.title AS mentorship_title, m.starts_at AS mentorship_starts_at
+         FROM action_plan_items a
+         LEFT JOIN mentorships m ON m.id = a.mentorship_id
+         WHERE a.user_id = ?
+         ORDER BY CASE WHEN a.status = 'completed' THEN 1 ELSE 0 END ASC,
+                  COALESCE(a.due_date, '9999-12-31') ASC,
+                  a.created_at DESC`,
+        req.params.id,
+      );
+      res.json({
+        items: rows.map((r) => ({
+          ...r,
+          submission_attachment_url: r.submission_attachment_storage
+            ? `/api/media/action-plan/${String(r.id)}`
+            : null,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/clients/:id/action-plan', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        ownerSide: z.enum(['member', 'mentor']).default('member'),
+        itemType: z.enum(['task', 'case_study']).default('task'),
+        title: z.string().trim().min(2, 'Informe o título do compromisso.').max(200),
+        description: z.string().trim().max(4000).optional().default(''),
+        dueDate: z.string().trim().max(32).nullable().optional(),
+        mentorshipId: z.string().trim().nullable().optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const client = await db.get<{ id: string; full_name: string }>(
+        "SELECT id, full_name FROM users WHERE id = ? AND role = 'member'",
+        req.params.id,
+      );
+      if (!client) {
+        res.status(404).json({ error: 'Aluna não encontrada.' });
+        return;
+      }
+
+      const id = newId();
+      const now = nowIso();
+      await db.run(
+        `INSERT INTO action_plan_items (
+          id, user_id, mentorship_id, owner_side, item_type, title, description, due_date,
+          status, submission_text, mentor_feedback, created_by_role, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', 'admin', ?, ?)`,
+        id,
+        client.id,
+        parsed.data.mentorshipId || null,
+        parsed.data.ownerSide,
+        parsed.data.itemType,
+        parsed.data.title,
+        parsed.data.description,
+        parsed.data.dueDate || null,
+        now,
+        now,
+      );
+
+      await createNotification(db, {
+        userId: client.id,
+        type: 'action_plan_assigned',
+        title:
+          parsed.data.itemType === 'case_study'
+            ? 'Novo estudo de caso no seu Plano 50/50'
+            : 'Novo compromisso no seu Plano 50/50',
+        body: parsed.data.title,
+        linkUrl: '/app/plano-de-acao',
+        metadata: { actionPlanItemId: id, ownerSide: parsed.data.ownerSide },
+      });
+
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'action_plan.created',
+        entityType: 'action_plan_item',
+        entityId: id,
+        summary: `Item "${parsed.data.title}" (${parsed.data.ownerSide}) criado para ${client.full_name}.`,
+        ipAddress: req.ip,
+      });
+
+      const created = await db.get<Record<string, unknown>>(
+        'SELECT * FROM action_plan_items WHERE id = ?',
+        id,
+      );
+      res.status(201).json({ item: created });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/clients/:id/action-plan/:itemId', async (req, res, next) => {
+    try {
+      const schema = z.object({
+        ownerSide: z.enum(['member', 'mentor']).optional(),
+        itemType: z.enum(['task', 'case_study']).optional(),
+        title: z.string().trim().min(2).max(200).optional(),
+        description: z.string().trim().max(4000).optional(),
+        dueDate: z.string().trim().max(32).nullable().optional(),
+        status: z.enum(['pending', 'in_progress', 'submitted', 'completed']).optional(),
+        mentorFeedback: z.string().max(4000).optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados inválidos.' });
+        return;
+      }
+
+      const db = getDb();
+      const existing = await db.get<Record<string, unknown>>(
+        'SELECT * FROM action_plan_items WHERE id = ? AND user_id = ?',
+        req.params.itemId,
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Item do plano não encontrado.' });
+        return;
+      }
+
+      const now = nowIso();
+      const nextStatus = parsed.data.status ?? String(existing.status);
+      const nextFeedback =
+        parsed.data.mentorFeedback !== undefined
+          ? parsed.data.mentorFeedback
+          : String(existing.mentor_feedback ?? '');
+      const completedAt =
+        nextStatus === 'completed'
+          ? (existing.completed_at as string | null) ?? now
+          : null;
+
+      await db.run(
+        `UPDATE action_plan_items
+         SET owner_side = ?, item_type = ?, title = ?, description = ?, due_date = ?,
+             status = ?, mentor_feedback = ?, completed_at = ?, updated_at = ?
+         WHERE id = ? AND user_id = ?`,
+        parsed.data.ownerSide ?? String(existing.owner_side),
+        parsed.data.itemType ?? String(existing.item_type),
+        parsed.data.title ?? String(existing.title),
+        parsed.data.description ?? String(existing.description ?? ''),
+        parsed.data.dueDate !== undefined ? parsed.data.dueDate || null : existing.due_date,
+        nextStatus,
+        nextFeedback,
+        completedAt,
+        now,
+        req.params.itemId,
+        req.params.id,
+      );
+
+      if (
+        parsed.data.mentorFeedback !== undefined &&
+        parsed.data.mentorFeedback.trim() !== String(existing.mentor_feedback ?? '').trim()
+      ) {
+        await createNotification(db, {
+          userId: req.params.id,
+          type: 'action_plan_feedback',
+          title: 'Devolutiva da Camila no seu Plano 50/50',
+          body: `Camila comentou em "${parsed.data.title ?? String(existing.title)}".`,
+          linkUrl: '/app/plano-de-acao',
+          metadata: { actionPlanItemId: req.params.itemId },
+        });
+      }
+
+      const updated = await db.get<Record<string, unknown>>(
+        'SELECT * FROM action_plan_items WHERE id = ?',
+        req.params.itemId,
+      );
+      res.json({
+        item: updated
+          ? {
+              ...updated,
+              submission_attachment_url: updated.submission_attachment_storage
+                ? `/api/media/action-plan/${String(updated.id)}`
+                : null,
+            }
+          : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/clients/:id/action-plan/:itemId', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const deleted = await db.run(
+        'DELETE FROM action_plan_items WHERE id = ? AND user_id = ?',
+        req.params.itemId,
+        req.params.id,
+      );
+      if (deleted.changes === 0) {
+        res.status(404).json({ error: 'Item do plano não encontrado.' });
+        return;
+      }
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'action_plan.deleted',
+        entityType: 'action_plan_item',
+        entityId: req.params.itemId,
+        summary: 'Item do Plano 50/50 removido.',
+        ipAddress: req.ip,
+      });
       res.json({ ok: true });
     } catch (err) {
       next(err);

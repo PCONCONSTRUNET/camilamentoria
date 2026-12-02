@@ -29,6 +29,7 @@ export const env = {
 
   sessionSecret: process.env.SESSION_SECRET ?? 'dev-session-secret-change-in-production-32bytes',
   encryptionSecret: process.env.ENCRYPTION_SECRET ?? 'dev-encryption-secret-32-chars-min!!',
+  cronSecret: (process.env.CRON_SECRET ?? '').trim(),
   cookieSecure: process.env.COOKIE_SECURE === 'true',
 
   adminName: process.env.ADMIN_NAME ?? 'Camila',
