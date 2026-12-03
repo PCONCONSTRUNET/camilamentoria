@@ -402,24 +402,25 @@ export function PaymentLinkCheckoutPage() {
             )}
           </Card>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
             {/* Cobrança summary */}
-            <Card className="space-y-2 border-[#DFD2E3] bg-white">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
-                Cobrança Mentoria ELO
-              </p>
-              <h1 className="font-display text-2xl font-semibold text-[#3E0049] sm:text-3xl">
-                {link.title}
-              </h1>
-              {link.description && (
-                <p className="text-sm leading-relaxed text-[#564D58]">{link.description}</p>
-              )}
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-[#EFEAE4] pt-3">
-                <span className="text-xs font-medium text-[#665B69]">Valor base:</span>
-                <span className="text-2xl font-bold text-[#3E0049]">
+            <Card padding="sm" className="space-y-1.5 border-[#DFD2E3] bg-gradient-to-br from-[#FFFDF9] to-[#FAF6FB] sm:p-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
+                    Cobrança Mentoria ELO
+                  </p>
+                  <h1 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
+                    {link.title}
+                  </h1>
+                </div>
+                <span className="shrink-0 whitespace-nowrap text-lg font-extrabold text-[#3E0049] sm:text-2xl">
                   {formatCurrencyBrl(link.amountCents)}
                 </span>
               </div>
+              {link.description && (
+                <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">{link.description}</p>
+              )}
             </Card>
 
             {/* Customer Nome & CPF */}

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   ExternalLink,
   Lock,
@@ -95,6 +96,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [cardModalOpen, setCardModalOpen] = useState(false);
+  const [directOfferExpanded, setDirectOfferExpanded] = useState(false);
 
   const [couponInput, setCouponInput] = useState(() =>
     (searchParams.get('cupom') ?? '').trim().toUpperCase(),
@@ -494,7 +496,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-2xl flex-1 space-y-5 px-4 py-6 pb-12">
+      <main className="mx-auto w-full max-w-2xl flex-1 space-y-3.5 px-3.5 py-3.5 pb-10 sm:space-y-5 sm:px-4 sm:py-6 sm:pb-12">
         {paymentOrder ? (
           <Card padding="lg" className="animate-fade-slide space-y-5">
             {paymentOrder.accessUnlocked || paymentOrder.status === 'approved' ? (
@@ -713,7 +715,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
             )}
           </Card>
         ) : (
-          <div className="space-y-5">
+          <div className="space-y-3.5 sm:space-y-5">
             {/* Guided Stepper */}
             <nav
               aria-label="Etapas da inscrição"
@@ -745,7 +747,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                         setStep(s.num);
                       }
                     }}
-                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition ${
+                    className={`flex min-h-[40px] sm:min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition ${
                       isCurrent
                         ? 'border-[#3E0049] bg-[#3E0049] text-white'
                         : isDone
@@ -760,54 +762,70 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
               })}
             </nav>
 
-            {isDirectLinkMode && selectedProduct && (
-              <Card className="border-[#E2C275] bg-white space-y-2.5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge tone="gold">Oferta Direta</Badge>
-                      <Badge tone="plum">
-                        {BILLING_CYCLE_LABELS[selectedProduct.billing_cycle ?? 'avulsa']}
-                      </Badge>
-                    </div>
-                    <h2 className="mt-2 font-display text-2xl font-semibold text-[#3E0049]">
+            {isDirectLinkMode && selectedProduct && step === 2 && (
+              <Card
+                padding="sm"
+                className="border-[#E2C275]/80 bg-gradient-to-br from-[#FFFDF9] to-[#FAF6FB] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone="gold">Oferta Direta</Badge>
+                    <Badge tone="plum">
+                      {BILLING_CYCLE_LABELS[selectedProduct.billing_cycle ?? 'avulsa']}
+                    </Badge>
+                  </div>
+                  {(selectedProduct.description || (selectedProduct.modules && selectedProduct.modules.length > 0)) && (
+                    <button
+                      type="button"
+                      onClick={() => setDirectOfferExpanded((prev) => !prev)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#3E0049] transition hover:bg-[#3E0049]/5"
+                    >
+                      <span>{directOfferExpanded ? 'Ocultar detalhes' : 'Ver detalhes'}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${directOfferExpanded ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-xl">
                       {selectedProduct.name}
                     </h2>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#594E5C]">
-                      Investimento
+                    <p className="mt-0.5 text-[11px] font-medium text-[#594E5C]">
+                      {selectedProduct.individual_mentorships_count > 0 &&
+                      selectedProduct.mentorship_format !== 'conteudo'
+                        ? `${selectedProduct.individual_mentorships_count} sessão(ões) 1:1`
+                        : 'Somente cursos (sem sessões 1:1)'}{' '}
+                      •{' '}
+                      {selectedProduct.access_duration_days
+                        ? `${selectedProduct.access_duration_days} dias`
+                        : 'Contínuo'}
+                      {selectedProduct.modules && selectedProduct.modules.length > 0
+                        ? ` • ${selectedProduct.modules.length} módulo(s)`
+                        : ''}
                     </p>
-                    <p className="text-xl font-bold text-[#3E0049]">
-                      {formatPriceWithCycle(selectedProduct.price_cents, selectedProduct.billing_cycle)}
-                    </p>
                   </div>
-                </div>
-                <p className="text-xs leading-relaxed text-[#433946]">{selectedProduct.description}</p>
-                <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                  {selectedProduct.individual_mentorships_count > 0 &&
-                  selectedProduct.mentorship_format !== 'conteudo' ? (
-                    <span className="rounded-lg bg-[#F4ECF6] px-2.5 py-1 text-[#3E0049]">
-                      {selectedProduct.individual_mentorships_count} sessão(ões) 1:1
-                    </span>
-                  ) : (
-                    <span className="rounded-lg bg-[#FAF6EC] px-2.5 py-1 text-[#945D06]">
-                      Acesso completo aos cursos • Sem sessões 1:1
-                    </span>
-                  )}
-                  <span className="rounded-lg bg-[#F3EFEA] px-2.5 py-1 text-[#564D58]">
-                    {selectedProduct.access_duration_days
-                      ? `${selectedProduct.access_duration_days} dias de acesso`
-                      : 'Acesso contínuo'}
-                  </span>
-                </div>
-                {selectedProduct.modules && selectedProduct.modules.length > 0 && (
-                  <p className="text-[11px] text-[#594E5C]">
-                    Módulos incluídos:{' '}
-                    <strong className="text-[#3E0049]">
-                      {selectedProduct.modules.map((m) => m.title).join(' • ')}
-                    </strong>
+                  <p className="shrink-0 whitespace-nowrap text-base font-extrabold text-[#3E0049] sm:text-lg">
+                    {formatPriceWithCycle(selectedProduct.price_cents, selectedProduct.billing_cycle)}
                   </p>
+                </div>
+
+                {directOfferExpanded && (
+                  <div className="space-y-2 border-t border-[#EFEAE4] pt-2 text-xs">
+                    {selectedProduct.description && (
+                      <p className="leading-relaxed text-[#433946]">{selectedProduct.description}</p>
+                    )}
+                    {selectedProduct.modules && selectedProduct.modules.length > 0 && (
+                      <p className="text-[11px] leading-relaxed text-[#594E5C]">
+                        Módulos incluídos:{' '}
+                        <strong className="text-[#3E0049]">
+                          {selectedProduct.modules.map((m) => m.title).join(' • ')}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
                 )}
               </Card>
             )}
@@ -956,10 +974,10 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                 )}
 
                 {shouldCollectCustomerData ? (
-                  <Card className="space-y-4">
+                  <Card padding="sm" className="space-y-3 sm:p-5 sm:space-y-4">
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
+                        <h1 className="font-display text-2xl font-semibold text-[#3E0049] sm:text-3xl">
                           Seus Dados de Acesso
                         </h1>
                         {isMemberSession && (
