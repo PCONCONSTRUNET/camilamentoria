@@ -40,8 +40,6 @@ import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 import {
-  calculateCardInstallmentOption,
-  calculateCardInstallmentTable,
   DEFAULT_CARD_FEE_CONFIG,
   formatPercentBr,
 } from '../../lib/cardFees';
@@ -110,6 +108,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
   } | null>(null);
   const [couponLoading, setCouponLoading] = useState(false);
   const [couponError, setCouponError] = useState('');
+  const [couponOpen, setCouponOpen] = useState(() => Boolean((searchParams.get('cupom') ?? '').trim()));
 
   const [paymentOrder, setPaymentOrder] = useState<{
     id: string;
@@ -269,12 +268,6 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
       ? appliedCoupon.finalAmountCents
       : selectedProduct.price_cents
     : 0;
-  const cardInstallmentOptions = calculateCardInstallmentTable(subtotalCents, cardFeeConfig);
-  const selectedCardQuote = calculateCardInstallmentOption(
-    subtotalCents,
-    cardInstallments,
-    cardFeeConfig,
-  );
 
   async function validateCouponCode(rawCode: string, productIdTarget: string, silent = false) {
     const clean = rawCode.trim().toUpperCase();
@@ -366,7 +359,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
       const payload: Record<string, unknown> = {
         productId: selectedProduct.id,
         paymentMethod,
-        installments: paymentMethod === 'credit_card' ? selectedCardQuote.installments : 1,
+        installments: 1,
       };
       if (selectedGateway) {
         payload.gateway = selectedGateway;
@@ -1142,19 +1135,24 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
 
             {/* STEP 3: PAYMENT METHOD */}
             {step === 3 && selectedProduct && (
-              <form onSubmit={handleCheckout} className="animate-fade-slide space-y-4">
+              <form onSubmit={handleCheckout} className="animate-fade-slide space-y-3 sm:space-y-4">
                 <Card
                   padding="sm"
                   className="space-y-2 border-[#E3D0E8] bg-[#FAF6FB]"
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#A86F05]">
-                        Resumo do pedido
-                      </p>
-                      <p className="text-sm font-semibold text-[#3E0049]">{selectedProduct.name}</p>
-                      <p className="text-xs text-[#665B69]">
-                        {user ? user.email : `${fullName} • ${email}`}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#A86F05]">
+                          Pedido
+                        </span>
+                        <span className="text-[10px] text-[#8C7F91]">•</span>
+                        <span className="truncate text-[11px] text-[#594E5C]">
+                          {user ? user.email : email || fullName}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-sm font-bold text-[#3E0049]">
+                        {selectedProduct.name}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
@@ -1163,54 +1161,21 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                           {formatCurrencyBrl(appliedCoupon.originalAmountCents)}
                         </p>
                       )}
-                      <span className="text-sm font-bold text-[#3E0049]">
-                        {paymentMethod === 'credit_card'
-                          ? formatCurrencyBrl(selectedCardQuote.totalAmountCents)
-                          : appliedCoupon
-                            ? formatCurrencyBrl(appliedCoupon.finalAmountCents)
-                            : formatPriceWithCycle(
-                                selectedProduct.price_cents,
-                                selectedProduct.billing_cycle,
-                              )}
+                      <span className="whitespace-nowrap text-sm font-extrabold text-[#3E0049] sm:text-base">
+                        {appliedCoupon
+                          ? formatCurrencyBrl(appliedCoupon.finalAmountCents)
+                          : formatPriceWithCycle(
+                              selectedProduct.price_cents,
+                              selectedProduct.billing_cycle,
+                            )}
                       </span>
-                      {paymentMethod === 'credit_card' && (
-                        <p className="text-[11px] font-medium text-[#7A5106]">
-                          {selectedCardQuote.installments}x de{' '}
-                          {formatCurrencyBrl(selectedCardQuote.installmentAmountCents)}
-                          {selectedCardQuote.passThroughApplied ? ' c/ taxa' : ''}
-                        </p>
-                      )}
                     </div>
                   </div>
 
-                  {paymentMethod === 'credit_card' && selectedCardQuote.passThroughApplied && (
-                    <div className="space-y-1 border-t border-[#E3D0E8]/70 pt-2 text-[11px]">
-                      <div className="flex items-center justify-between gap-2 text-[#594E5C]">
-                        <span>Valor do programa{appliedCoupon ? ' (com cupom)' : ''}</span>
-                        <span className="font-semibold text-[#1F1722]">
-                          {formatCurrencyBrl(selectedCardQuote.baseAmountCents)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[#7A5106]">
-                        <span>
-                          Taxa / juros do cartão ({selectedCardQuote.installments}x •{' '}
-                          {formatPercentBr(selectedCardQuote.feeRatePercent)})
-                        </span>
-                        <span className="font-semibold">
-                          +{formatCurrencyBrl(selectedCardQuote.feeCents)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 font-bold text-[#3E0049]">
-                        <span>Total no cartão</span>
-                        <span>{formatCurrencyBrl(selectedCardQuote.totalAmountCents)}</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Coupon Box */}
-                  <div className="border-t border-[#E3D0E8]/70 pt-2.5">
+                  {/* Coupon Box (compact toggle unless applied or opened) */}
+                  <div className="border-t border-[#E3D0E8]/70 pt-2">
                     {appliedCoupon ? (
-                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C5E4D3] bg-[#F4FBF7] px-3 py-2 text-xs text-[#17553B]">
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C5E4D3] bg-[#F4FBF7] px-3 py-1.5 text-xs text-[#17553B]">
                         <span className="inline-flex items-center gap-1.5 font-semibold">
                           <Tag className="h-3.5 w-3.5" />
                           Cupom <strong>{appliedCoupon.code}</strong> aplicado (-
@@ -1229,12 +1194,21 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                    ) : !couponOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => setCouponOpen(true)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3E0049] hover:underline"
+                      >
+                        <Tag className="h-3.5 w-3.5 text-[#A86F05]" />
+                        Possui cupom de desconto?
+                      </button>
                     ) : (
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
-                            placeholder="Possui cupom de desconto? Ex.: INSTA10"
+                            placeholder="Digite o código. Ex.: INSTA10"
                             value={couponInput}
                             onChange={(e) => {
                               setCouponInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''));
@@ -1261,8 +1235,8 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </div>
                 </Card>
 
-                <Card className="space-y-3">
-                  <h1 className="font-display text-3xl font-semibold text-[#3E0049]">
+                <Card padding="sm" className="space-y-3 sm:p-5">
+                  <h1 className="font-display text-2xl font-semibold text-[#3E0049] sm:text-3xl">
                     Forma de Pagamento
                   </h1>
                   <div className="grid grid-cols-2 gap-3">
@@ -1298,97 +1272,9 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                       </div>
                       <span className="text-[11px] font-medium text-[#665B69]">
                         Em até {cardFeeConfig.maxInstallments}x
-                        {cardFeeConfig.passThroughEnabled ? ' c/ taxa' : ' sem juros'}
                       </span>
                     </button>
                   </div>
-
-                  {paymentMethod === 'credit_card' && (
-                    <div className="space-y-3 rounded-2xl border border-[#DFD2E3] bg-[#FCF9FD] p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs font-bold uppercase tracking-wide text-[#3E0049]">
-                          Escolha o parcelamento (1x a {cardFeeConfig.maxInstallments}x)
-                        </p>
-                        {cardFeeConfig.passThroughEnabled && (
-                          <span className="rounded-full bg-[#FEF6E6] px-2.5 py-0.5 text-[10px] font-semibold text-[#945D06]">
-                            Taxas do cartão incluídas
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {cardInstallmentOptions.map((opt) => {
-                          const active = selectedCardQuote.installments === opt.installments;
-                          return (
-                            <button
-                              key={opt.installments}
-                              type="button"
-                              onClick={() => setCardInstallments(opt.installments)}
-                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
-                                active
-                                  ? 'border-[#3E0049] bg-[#F4ECF6] ring-1 ring-[#3E0049]'
-                                  : 'border-[#E6DFD6] bg-white hover:border-[#C7B7CA]'
-                              }`}
-                            >
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-[#3E0049]">
-                                  {opt.installments}x de {formatCurrencyBrl(opt.installmentAmountCents)}
-                                </p>
-                                <p className="text-[11px] text-[#594E5C]">
-                                  Total: <strong>{formatCurrencyBrl(opt.totalAmountCents)}</strong>
-                                </p>
-                              </div>
-                              <div className="shrink-0 text-right">
-                                {opt.passThroughApplied ? (
-                                  <span className="rounded-md bg-[#FEF6E6] px-1.5 py-0.5 text-[10px] font-semibold text-[#945D06]">
-                                    +{formatCurrencyBrl(opt.feeCents)}
-                                  </span>
-                                ) : (
-                                  <span className="rounded-md bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#1C6445]">
-                                    Sem juros
-                                  </span>
-                                )}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="space-y-1.5 rounded-xl border border-[#E6DFD6] bg-white p-3 text-xs">
-                        <div className="flex items-center justify-between gap-2 text-[#594E5C]">
-                          <span>Valor do programa</span>
-                          <span className="font-semibold text-[#1F1722]">
-                            {formatCurrencyBrl(selectedCardQuote.baseAmountCents)}
-                          </span>
-                        </div>
-                        {selectedCardQuote.passThroughApplied && (
-                          <div className="flex items-center justify-between gap-2 text-[#7A5106]">
-                            <span>
-                              Taxa / juros do cartão ({selectedCardQuote.installments}x •{' '}
-                              {formatPercentBr(selectedCardQuote.feeRatePercent)})
-                            </span>
-                            <span className="font-semibold">
-                              +{formatCurrencyBrl(selectedCardQuote.feeCents)}
-                            </span>
-                          </div>
-                        )}
-                        <div className="flex items-center justify-between gap-2 border-t border-[#EFEAE4] pt-2 text-sm font-bold text-[#3E0049]">
-                          <span>
-                            Total a pagar ({selectedCardQuote.installments}x de{' '}
-                            {formatCurrencyBrl(selectedCardQuote.installmentAmountCents)})
-                          </span>
-                          <span>{formatCurrencyBrl(selectedCardQuote.totalAmountCents)}</span>
-                        </div>
-                        {selectedCardQuote.passThroughApplied && (
-                          <p className="pt-0.5 text-[11px] text-[#1C6445]">
-                            Dica: no <strong>Pix</strong> você paga{' '}
-                            <strong>{formatCurrencyBrl(subtotalCents)}</strong> à vista, sem taxas de
-                            cartão.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
                   {configuredGateways.length > 1 && (
                     <div className="space-y-1.5 pt-1">
                       <p className="text-xs font-semibold text-[#594E5C]">
@@ -1419,11 +1305,11 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </p>
                 </Card>
 
-                <Card padding="sm" className="flex items-center gap-3 border-[#F0DCAD] bg-[#FFFDF8]">
+                <Card padding="sm" className="flex items-center gap-2.5 border-[#F0DCAD] bg-[#FFFDF8]">
                   <img
                     src={seloGarantia}
                     alt="Selo Garantia 7 Dias"
-                    className="h-14 w-14 shrink-0 object-contain"
+                    className="h-11 w-11 shrink-0 object-contain sm:h-14 sm:w-14"
                   />
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[#3E0049]">
@@ -1459,7 +1345,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </Button>
                   <Button type="submit" fullWidth size="lg" loading={submitting}>
                     {paymentMethod === 'credit_card'
-                      ? `Pagar no Cartão — ${formatCurrencyBrl(selectedCardQuote.totalAmountCents)} (${selectedCardQuote.installments}x de ${formatCurrencyBrl(selectedCardQuote.installmentAmountCents)})`
+                      ? 'Continuar para dados do cartão'
                       : `Continuar para pagamento (${formatCurrencyBrl(subtotalCents)})`}
                   </Button>
                 </div>

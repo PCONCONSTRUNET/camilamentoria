@@ -25,12 +25,7 @@ import {
   formatCurrencyBrl,
   isValidCpf,
 } from '../../lib/api';
-import {
-  calculateCardInstallmentOption,
-  calculateCardInstallmentTable,
-  DEFAULT_CARD_FEE_CONFIG,
-  formatPercentBr,
-} from '../../lib/cardFees';
+import { DEFAULT_CARD_FEE_CONFIG } from '../../lib/cardFees';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 
@@ -150,13 +145,6 @@ export function PaymentLinkCheckoutPage() {
     return () => window.clearInterval(timer);
   }, [paymentOrder?.id, paymentOrder?.status, paymentOrder?.accessUnlocked]);
 
-  const cardOptions = link
-    ? calculateCardInstallmentTable(link.amountCents, cardFeeConfig)
-    : [];
-  const selectedCardQuote = link
-    ? calculateCardInstallmentOption(link.amountCents, cardInstallments, cardFeeConfig)
-    : null;
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!link || !slug) return;
@@ -179,7 +167,7 @@ export function PaymentLinkCheckoutPage() {
         method: 'POST',
         body: JSON.stringify({
           paymentMethod,
-          installments: paymentMethod === 'credit_card' ? cardInstallments : 1,
+          installments: 1,
           customer: {
             fullName: fullName.trim(),
             cpf,
@@ -501,27 +489,6 @@ export function PaymentLinkCheckoutPage() {
                 )}
               </div>
 
-              {paymentMethod === 'credit_card' && cardOptions.length > 0 && (
-                <div className="space-y-2 pt-1">
-                  <label className="block text-xs font-semibold text-[#594E5C]">
-                    Escolha o parcelamento
-                  </label>
-                  <select
-                    value={cardInstallments}
-                    onChange={(e) => setCardInstallments(Number(e.target.value))}
-                    className="min-h-[46px] w-full rounded-xl border-[1.5px] border-[#CBB9CE] bg-white px-3.5 text-sm font-medium text-[#1F1722] outline-none focus:border-[#3E0049]"
-                  >
-                    {cardOptions.map((opt) => (
-                      <option key={opt.installments} value={opt.installments}>
-                        {opt.installments}x de {formatCurrencyBrl(opt.installmentAmountCents)} (Total{' '}
-                        {formatCurrencyBrl(opt.totalAmountCents)}
-                        {opt.feeRatePercent > 0 ? ` • taxa ${formatPercentBr(opt.feeRatePercent)}` : ''})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
               {error && (
                 <div className="rounded-xl border border-[#F2CAD0] bg-[#FDF0F2] px-3.5 py-2.5 text-xs font-medium text-[#942435]">
                   {error}
@@ -531,9 +498,7 @@ export function PaymentLinkCheckoutPage() {
               <Button type="submit" fullWidth size="lg" loading={submitting}>
                 {paymentMethod === 'pix'
                   ? `Gerar Pix — ${formatCurrencyBrl(link.amountCents)}`
-                  : `Pagar com Cartão — ${formatCurrencyBrl(
-                      selectedCardQuote?.totalAmountCents ?? link.amountCents,
-                    )}`}
+                  : 'Continuar para dados do cartão'}
               </Button>
 
               <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#665B69]">
@@ -566,6 +531,22 @@ export function PaymentLinkCheckoutPage() {
             defaultHolderName={fullName}
             defaultEmail={email || undefined}
             defaultCpf={cpf}
+            onInstallmentsChange={(quote) => {
+              setCardInstallments(quote.installments);
+              setPaymentOrder((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      amountCents: quote.totalAmountCents,
+                      baseAmountCents: quote.baseAmountCents,
+                      installments: quote.installments,
+                      installmentAmountCents: quote.installmentAmountCents,
+                      cardFeeCents: quote.feeCents,
+                      cardFeeRatePercent: quote.feeRatePercent,
+                    }
+                  : prev,
+              );
+            }}
             onApproved={async () => {
               setCardModalOpen(false);
               setPaymentOrder((prev) =>

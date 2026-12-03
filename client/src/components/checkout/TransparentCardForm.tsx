@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CreditCard, Lock } from 'lucide-react';
+import { Check, ChevronDown, CreditCard, Lock } from 'lucide-react';
 import { BrandLogo } from '../brand/BrandLogo';
 import { MercadoPagoIcon } from '../ui/BrandChannelIcon';
+import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
-import { Input, Select } from '../ui/Input';
+import { Input } from '../ui/Input';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
 import {
   calculateCardInstallmentOption,
@@ -92,6 +93,7 @@ export function TransparentCardForm({
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
   const [installments, setInstallments] = useState(clampedInitial);
+  const [installmentsSheetOpen, setInstallmentsSheetOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
 
@@ -265,25 +267,34 @@ export function TransparentCardForm({
         />
       </div>
 
-      <Select
-        label={`Parcelamento (até ${effectiveConfig.maxInstallments}x)`}
-        value={String(selectedQuote.installments)}
-        onChange={(e) => setInstallments(Number(e.target.value))}
-      >
-        {installmentOptions.map((opt) => (
-          <option key={opt.installments} value={opt.installments}>
-            {opt.installments}x de {formatCurrencyBrl(opt.installmentAmountCents)} — Total{' '}
-            {formatCurrencyBrl(opt.totalAmountCents)}
-            {opt.passThroughApplied
-              ? opt.installments === 1
-                ? ` (à vista • taxa ${formatPercentBr(opt.feeRatePercent)})`
-                : ` (com juros/taxa)`
-              : opt.installments === 1
-                ? ' (à vista)'
-                : ' (sem juros)'}
-          </option>
-        ))}
-      </Select>
+      <div className="space-y-1">
+        <label className="block text-sm font-medium text-[#1F1722]">
+          Parcelamento (até {effectiveConfig.maxInstallments}x)
+        </label>
+        <button
+          type="button"
+          onClick={() => setInstallmentsSheetOpen(true)}
+          className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border-[1.5px] border-[#C9BCCB] bg-white px-3.5 py-2 text-left transition hover:border-[#3E0049] focus:border-[#3E0049] focus:outline-none"
+        >
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-[#1F1722]">
+              {selectedQuote.installments}x de {formatCurrencyBrl(selectedQuote.installmentAmountCents)}
+            </p>
+            <p className="truncate text-[11px] text-[#594E5C]">
+              Total {formatCurrencyBrl(selectedQuote.totalAmountCents)}
+              {selectedQuote.passThroughApplied
+                ? ` • taxa ${formatPercentBr(selectedQuote.feeRatePercent)}`
+                : selectedQuote.installments === 1
+                  ? ' • à vista'
+                  : ' • sem juros'}
+            </p>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#F4ECF6] px-2 py-1 text-[11px] font-semibold text-[#3E0049]">
+            Alterar
+            <ChevronDown className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      </div>
 
       {/* Live Transparent Breakdown */}
       <div className="space-y-1 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-2.5 text-[11px]">
@@ -329,6 +340,62 @@ export function TransparentCardForm({
             }`
           : 'Carregando ambiente seguro...'}
       </Button>
+
+      <BottomSheet
+        open={installmentsSheetOpen}
+        onClose={() => setInstallmentsSheetOpen(false)}
+        title="Escolha o parcelamento"
+        subtitle={`Cartão de crédito em até ${effectiveConfig.maxInstallments}x`}
+        maxWidthClass="sm:max-w-md"
+      >
+        <div className="divide-y divide-[#EFEAE4] overflow-hidden rounded-2xl border border-[#E3D0E8] bg-white">
+          {installmentOptions.map((opt) => {
+            const active = selectedQuote.installments === opt.installments;
+            return (
+              <button
+                key={opt.installments}
+                type="button"
+                onClick={() => {
+                  setInstallments(opt.installments);
+                  setInstallmentsSheetOpen(false);
+                }}
+                className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition ${
+                  active ? 'bg-[#F4ECF6]' : 'bg-white hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className={`text-sm font-bold ${active ? 'text-[#3E0049]' : 'text-[#1F1722]'}`}>
+                    {opt.installments}x de {formatCurrencyBrl(opt.installmentAmountCents)}
+                  </p>
+                  <p className="text-xs text-[#594E5C]">
+                    Total: <strong className="text-[#1F1722]">{formatCurrencyBrl(opt.totalAmountCents)}</strong>
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {opt.passThroughApplied ? (
+                    <span className="rounded-md bg-[#FEF6E6] px-2 py-0.5 text-[11px] font-semibold text-[#945D06]">
+                      +{formatCurrencyBrl(opt.feeCents)}
+                    </span>
+                  ) : (
+                    <span className="rounded-md bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-semibold text-[#1C6445]">
+                      {opt.installments === 1 ? 'À vista' : 'Sem juros'}
+                    </span>
+                  )}
+                  <span
+                    className={`flex h-5 w-5 items-center justify-center rounded-full border ${
+                      active
+                        ? 'border-[#3E0049] bg-[#3E0049] text-white'
+                        : 'border-[#C9BCCB] bg-white'
+                    }`}
+                  >
+                    {active && <Check className="h-3.5 w-3.5" />}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
     </form>
   );
 }
