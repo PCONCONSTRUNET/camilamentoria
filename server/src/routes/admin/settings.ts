@@ -414,7 +414,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
           ? env.appUrl
           : hostHeader && !hostHeader.includes('localhost')
             ? `${req.protocol}://${hostHeader}`
-            : 'https://camilamentoriaelo.vercel.app';
+            : 'https://www.camilamentoriaelo.site';
 
       const publicFieldKeys: Record<GatewayName, string[]> = {
         mercadopago: ['accessToken', 'publicKey', 'webhookSecret'],

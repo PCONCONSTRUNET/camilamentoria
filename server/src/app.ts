@@ -54,9 +54,22 @@ export function createApp(getDb: () => DbClient, options?: { clientDistDir?: str
     }),
   );
 
+  const allowedProdOrigins = new Set<string>([env.appUrl, 'https://camilamentoriaelo.vercel.app']);
+  try {
+    const parsedAppUrl = new URL(env.appUrl);
+    const altHost = parsedAppUrl.hostname.startsWith('www.')
+      ? parsedAppUrl.hostname.slice(4)
+      : `www.${parsedAppUrl.hostname}`;
+    allowedProdOrigins.add(`${parsedAppUrl.protocol}//${altHost}`);
+  } catch {
+    // ignore malformed APP_URL
+  }
+
   app.use(
     cors({
-      origin: env.isProd ? env.appUrl : [env.appUrl, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+      origin: env.isProd
+        ? Array.from(allowedProdOrigins)
+        : [env.appUrl, 'http://localhost:5173', 'http://127.0.0.1:5173'],
       credentials: true,
     }),
   );

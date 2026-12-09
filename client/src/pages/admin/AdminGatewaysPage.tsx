@@ -73,7 +73,7 @@ export function AdminGatewaysPage() {
     'mercadopago',
   );
   const [productionWebhookUrl, setProductionWebhookUrl] = useState(
-    'https://camilamentoriaelo.vercel.app/api/webhooks/mercadopago',
+    'https://www.camilamentoriaelo.site/api/webhooks/mercadopago',
   );
   const [mpGateway, setMpGateway] = useState<GatewayItem | null>(null);
 

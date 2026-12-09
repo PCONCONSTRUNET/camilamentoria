@@ -39,7 +39,7 @@ export function ManualAccessCredentialsSheet({
   if (!credentials) return null;
 
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://camilamentoriaelo.vercel.app';
+    typeof window !== 'undefined' ? window.location.origin : 'https://www.camilamentoriaelo.site';
   const loginUrl =
     credentials.loginUrl && credentials.loginUrl.startsWith('http')
       ? credentials.loginUrl
