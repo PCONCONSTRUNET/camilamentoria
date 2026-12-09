@@ -211,7 +211,10 @@ export async function ensureDatabaseReady(): Promise<DbClient> {
       await ensureAdminAccount(db);
       await ensureStandardOnboardingCurriculum(db);
       return db;
-    })();
+    })().catch((err) => {
+      readyPromise = null;
+      throw err;
+    });
   }
   return readyPromise;
 }
@@ -244,7 +247,8 @@ export async function ensureAdminAccount(db: DbClient): Promise<void> {
   const now = nowIso();
   await db.run(
     `INSERT INTO users (id, role, full_name, email, phone, password_hash, status, lgpd_consent_at, created_at, updated_at)
-     VALUES (?, 'admin', ?, ?, '', ?, 'active', ?, ?, ?)`,
+     VALUES (?, 'admin', ?, ?, '', ?, 'active', ?, ?, ?)
+     ON CONFLICT (email) DO NOTHING`,
     newId(),
     env.adminName,
     env.adminEmail,

@@ -845,12 +845,48 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS discount_percent INTEGER NOT NULL DEFAULT 0');
     await db.exec('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS discount_fixed_cents INTEGER NOT NULL DEFAULT 0');
     await db.exec('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS single_use_per_user INTEGER NOT NULL DEFAULT 1');
-    await db.exec('ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_discount_type_check');
-    await db.exec(
-      "ALTER TABLE coupons ADD CONSTRAINT coupons_discount_type_check CHECK (discount_type IN ('percent', 'fixed', 'percent_and_fixed'))",
-    );
-    await db.exec('ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_discount_value_check');
-    await db.exec('ALTER TABLE coupons ADD CONSTRAINT coupons_discount_value_check CHECK (discount_value >= 0)');
+    await db.exec(`
+      DO $$
+      DECLARE
+        type_def TEXT;
+        val_def TEXT;
+      BEGIN
+        PERFORM pg_advisory_xact_lock(94827101);
+
+        SELECT pg_get_constraintdef(c.oid) INTO type_def
+        FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = 'public' AND t.relname = 'coupons' AND c.conname = 'coupons_discount_type_check'
+        LIMIT 1;
+
+        IF type_def IS NULL OR position('percent_and_fixed' in type_def) = 0 THEN
+          ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_discount_type_check;
+          BEGIN
+            ALTER TABLE coupons ADD CONSTRAINT coupons_discount_type_check
+              CHECK (discount_type IN ('percent', 'fixed', 'percent_and_fixed'));
+          EXCEPTION WHEN duplicate_object THEN
+            NULL;
+          END;
+        END IF;
+
+        SELECT pg_get_constraintdef(c.oid) INTO val_def
+        FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = 'public' AND t.relname = 'coupons' AND c.conname = 'coupons_discount_value_check'
+        LIMIT 1;
+
+        IF val_def IS NULL OR position('>=' in val_def) = 0 THEN
+          ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_discount_value_check;
+          BEGIN
+            ALTER TABLE coupons ADD CONSTRAINT coupons_discount_value_check CHECK (discount_value >= 0);
+          EXCEPTION WHEN duplicate_object THEN
+            NULL;
+          END;
+        END IF;
+      END $$;
+    `);
     await db.exec(
       "UPDATE coupons SET discount_percent = discount_value WHERE discount_type = 'percent' AND discount_percent = 0",
     );
@@ -946,7 +982,7 @@ export async function initializeSchema(db: DbClient): Promise<void> {
         'custom-link-avulso', 'cobranca-avulsa-elo', 'Cobrança Avulsa / Link de Pagamento',
         'Item interno para links de pagamento avulsos sem vínculo obrigatório de pacote.',
         0, 'BRL', 'avulsa', 'individual', 0, 0, 'archived', 0, 0, 9999, ?, ?
-      )`,
+      ) ON CONFLICT (id) DO NOTHING`,
       ts,
       ts,
     );
@@ -977,7 +1013,8 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.run(
       `INSERT INTO platform_settings (
         id, platform_name, platform_tagline, whatsapp_number, contact_email, instagram_url, terms_of_use, privacy_policy, refund_policy, updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (id) DO NOTHING`,
       OFFICIAL_PLATFORM_NAME,
       OFFICIAL_PLATFORM_TAGLINE,
       OFFICIAL_WHATSAPP,
