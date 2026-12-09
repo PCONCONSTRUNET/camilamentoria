@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { DbClient } from '../db/connection.js';
 import { getPublicVapidKey } from '../services/notifications/WebPushService.js';
-import { listGatewayStatuses, syncGatewayConfigsFromDb } from '../services/payments/PaymentService.js';
+import { expireStalePendingPayments, listGatewayStatuses, syncGatewayConfigsFromDb } from '../services/payments/PaymentService.js';
 import { validateAndCalculateCoupon } from '../services/payments/CouponService.js';
 import { normalizeCardFeeConfig } from '../services/payments/CardFeeService.js';
 import { createRateLimiter } from '../middleware/auth.js';
@@ -153,23 +153,50 @@ export function createPublicRouter(getDb: () => DbClient): Router {
   router.post('/coupons/validate', couponLimiter, async (req, res, next) => {
     try {
       const code = typeof req.body?.code === 'string' ? req.body.code : '';
-      const productId = typeof req.body?.productId === 'string' ? req.body.productId : '';
-      if (!code.trim() || !productId.trim()) {
-        res.status(400).json({ error: 'Informe o cupom e o plano selecionado.' });
+      const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
+      const paymentLinkSlug =
+        typeof req.body?.paymentLinkSlug === 'string'
+          ? req.body.paymentLinkSlug.trim().toLowerCase()
+          : '';
+      const email = typeof req.body?.email === 'string' ? req.body.email : undefined;
+      const cpf = typeof req.body?.cpf === 'string' ? req.body.cpf : undefined;
+
+      if (!code.trim() || (!productId && !paymentLinkSlug)) {
+        res.status(400).json({ error: 'Informe o cupom e o item selecionado.' });
         return;
       }
 
       const db = getDb();
-      const product = await db.get<{ id: string; price_cents: number }>(
-        "SELECT id, price_cents FROM products WHERE id = ? AND status = 'active' LIMIT 1",
-        productId.trim(),
-      );
-      if (!product) {
-        res.status(404).json({ error: 'Produto não encontrado.' });
-        return;
+      await expireStalePendingPayments(db);
+
+      let targetPriceCents: number | null = null;
+      if (paymentLinkSlug) {
+        const link = await db.get<{ amount_cents: number }>(
+          'SELECT amount_cents FROM payment_links WHERE LOWER(slug) = ? AND active = 1 LIMIT 1',
+          paymentLinkSlug,
+        );
+        if (!link) {
+          res.status(404).json({ error: 'Link de pagamento não encontrado ou encerrado.' });
+          return;
+        }
+        targetPriceCents = link.amount_cents;
+      } else {
+        const product = await db.get<{ id: string; price_cents: number }>(
+          "SELECT id, price_cents FROM products WHERE id = ? AND status = 'active' LIMIT 1",
+          productId,
+        );
+        if (!product) {
+          res.status(404).json({ error: 'Produto não encontrado.' });
+          return;
+        }
+        targetPriceCents = product.price_cents;
       }
 
-      const check = await validateAndCalculateCoupon(db, code, product.price_cents);
+      const check = await validateAndCalculateCoupon(db, code, targetPriceCents, undefined, {
+        userId: req.user?.id ?? null,
+        email,
+        cpf,
+      });
       if (!check.ok) {
         res.status(400).json({ error: check.error });
         return;

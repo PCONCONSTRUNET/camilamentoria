@@ -2693,3 +2693,211 @@ test('Modules support direct image/PDF/doc file uploads with protected anti-IDOR
     await db.close();
   }
 });
+
+test('Combined percent+fixed coupons, expiry, payment-link coupon discount, concurrency lock, and single-use anti-fraud enforcement', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevMpSecret = env.mercadoPagoWebhookSecret;
+  env.mercadoPagoWebhookSecret = 'mp-coupon-security-secret';
+
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    assert.equal(admin.res.status, 200);
+
+    // 1. Create an expired coupon and verify checkout rejects it
+    const expiredCreate = await fetch(`${baseUrl}/api/admin/coupons`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        code: 'EXPIROU2020',
+        discountType: 'fixed',
+        discountFixedCents: 5000,
+        expiresAt: '2020-01-01T23:59:59.000Z',
+      }),
+    });
+    assert.equal(expiredCreate.status, 201);
+
+    const product = await db.get<{ id: string; price_cents: number }>(
+      "SELECT id, price_cents FROM products WHERE status = 'active' LIMIT 1",
+    );
+    assert.ok(product);
+
+    const expiredVal = await fetch(`${baseUrl}/api/public/coupons/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'EXPIROU2020', productId: product.id }),
+    });
+    assert.equal(expiredVal.status, 400);
+
+    // 2. Create a combined % + fixed R$ coupon (10% + R$ 50,00 OFF), single-use globally & per user
+    const futureIso = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const comboCreate = await fetch(`${baseUrl}/api/admin/coupons`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        code: 'COMBO1050',
+        description: '10% + R$ 50 OFF exclusivo',
+        campaignSource: 'Instagram',
+        discountType: 'percent_and_fixed',
+        discountPercent: 10,
+        discountFixedCents: 5000,
+        maxUses: 1,
+        singleUsePerUser: true,
+        expiresAt: futureIso,
+      }),
+    });
+    assert.equal(comboCreate.status, 201);
+    const comboCoupon = ((await comboCreate.json()) as {
+      coupon: { discount_type: string; discount_percent: number; discount_fixed_cents: number; single_use_per_user: boolean };
+    }).coupon;
+    assert.equal(comboCoupon.discount_type, 'percent_and_fixed');
+    assert.equal(comboCoupon.discount_percent, 10);
+    assert.equal(comboCoupon.discount_fixed_cents, 5000);
+    assert.equal(comboCoupon.single_use_per_user, true);
+
+    // 3. Validate combined math against a custom Payment Link (R$ 1.000,00 -> -R$ 100 - R$ 50 = R$ 850,00)
+    const linkCreate = await fetch(`${baseUrl}/api/admin/finance/payment-links`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({
+        title: 'Sessão Avulsa Especial',
+        amountCents: 100_000,
+        allowPix: true,
+        allowCard: true,
+      }),
+    });
+    assert.equal(linkCreate.status, 201);
+    const linkSlug = ((await linkCreate.json()) as { paymentLink: { slug: string } }).paymentLink.slug;
+
+    const linkVal = await fetch(`${baseUrl}/api/public/coupons/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'COMBO1050', paymentLinkSlug: linkSlug }),
+    });
+    assert.equal(linkVal.status, 200);
+    const linkValJson = (await linkVal.json()) as {
+      coupon: { discountCents: number; finalAmountCents: number; discountType: string };
+    };
+    assert.equal(linkValJson.coupon.discountType, 'percent_and_fixed');
+    assert.equal(linkValJson.coupon.discountCents, 15_000);
+    assert.equal(linkValJson.coupon.finalAmountCents, 85_000);
+
+    // 4. Concurrency lock test: two different users race for maxUses=1 coupon simultaneously -> only 1 wins!
+    const beatriz = await loginAs(baseUrl, 'beatriz@exemplo.com', 'Mentoria@2026', 'member');
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+
+    const [r1, r2] = await Promise.all([
+      fetch(`${baseUrl}/api/checkout/payment-links/${linkSlug}/initiate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentMethod: 'pix',
+          couponCode: 'COMBO1050',
+          customer: {
+            fullName: 'Beatriz Pagadora',
+            cpf: '52998224725',
+            email: 'beatriz@exemplo.com',
+          },
+        }),
+      }),
+      fetch(`${baseUrl}/api/checkout/payment-links/${linkSlug}/initiate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+        body: JSON.stringify({
+          paymentMethod: 'pix',
+          couponCode: 'COMBO1050',
+          customer: {
+            fullName: 'Mariana Competidora',
+            cpf: '11144477735',
+            email: 'mariana@exemplo.com',
+          },
+        }),
+      }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [201, 400]);
+
+    const winnerRes = r1.status === 201 ? r1 : r2;
+    const winnerBody = (await winnerRes.json()) as {
+      payment: { id: string; providerPaymentId: string; amountCents: number; discountCents: number; couponCode: string };
+    };
+    assert.equal(winnerBody.payment.couponCode, 'COMBO1050');
+    assert.equal(winnerBody.payment.amountCents, 85_000);
+    assert.equal(winnerBody.payment.discountCents, 15_000);
+
+    // 5. Approve winner's payment via webhook -> coupon marked redeemed and used_count = 1
+    const ts = String(Math.floor(Date.now() / 1000));
+    const reqId = 'combo-wh-1';
+    const v1 = crypto
+      .createHmac('sha256', env.mercadoPagoWebhookSecret)
+      .update(`id:${winnerBody.payment.providerPaymentId};request-id:${reqId};ts:${ts};`)
+      .digest('hex');
+
+    const wh = await fetch(`${baseUrl}/api/webhooks/mercadopago`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-request-id': reqId,
+        'x-signature': `ts=${ts},v1=${v1}`,
+      },
+      body: JSON.stringify({
+        type: 'payment',
+        data: { id: winnerBody.payment.providerPaymentId, status: 'approved' },
+      }),
+    });
+    assert.equal(wh.status, 200);
+
+    // 6. Raise maxUses to 10, keep singleUsePerUser=true -> winner STILL cannot reuse same coupon even via alt email with same CPF!
+    const patchMax = await fetch(`${baseUrl}/api/admin/coupons/${(await db.get<{ id: string }>("SELECT id FROM coupons WHERE code = 'COMBO1050'"))!.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({ maxUses: 10 }),
+    });
+    assert.equal(patchMax.status, 200);
+
+    const winnerEmail = r1.status === 201 ? 'beatriz@exemplo.com' : 'mariana@exemplo.com';
+    const winnerCpf = r1.status === 201 ? '52998224725' : '11144477735';
+    const reuseSameUser = await fetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: r1.status === 201 ? beatriz.cookie : mariana.cookie },
+      body: JSON.stringify({
+        productId: product.id,
+        paymentMethod: 'pix',
+        couponCode: 'COMBO1050',
+      }),
+    });
+    assert.equal(reuseSameUser.status, 400);
+
+    const reuseViaAltEmailSameCpf = await fetch(`${baseUrl}/api/checkout/payment-links/${linkSlug}/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        paymentMethod: 'pix',
+        couponCode: 'COMBO1050',
+        customer: {
+          fullName: 'Outra Conta Mesmo CPF',
+          cpf: winnerCpf,
+          email: `alt+${winnerEmail}`,
+        },
+      }),
+    });
+    assert.equal(reuseViaAltEmailSameCpf.status, 400);
+
+    // Meanwhile another untouched customer CAN still use it once maxUses was raised to 10
+    const thirdUserCookie = r1.status === 201 ? mariana.cookie : beatriz.cookie;
+    const validOtherUser = await fetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: thirdUserCookie },
+      body: JSON.stringify({
+        productId: product.id,
+        paymentMethod: 'pix',
+        couponCode: 'COMBO1050',
+      }),
+    });
+    assert.equal(validOtherUser.status, 201);
+  } finally {
+    env.mercadoPagoWebhookSecret = prevMpSecret;
+    server.close();
+    await db.close();
+  }
+});

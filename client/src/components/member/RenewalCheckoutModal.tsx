@@ -11,6 +11,7 @@ import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { PaymentMethodIcon } from '../ui/PaymentMethodIcon';
+import { CouponInputBox, type AppliedCouponInfo } from '../checkout/CouponInputBox';
 import { TransparentCardForm } from '../checkout/TransparentCardForm';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -63,6 +64,7 @@ export function RenewalCheckoutModal({
   const cardFeeConfig = config?.cardFees ?? DEFAULT_CARD_FEE_CONFIG;
   const [method, setMethod] = useState<'pix' | 'credit_card'>('pix');
   const [cardInstallments, setCardInstallments] = useState(1);
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponInfo | null>(null);
   const [creating, setCreating] = useState(false);
   const [order, setOrder] = useState<RenewalOrderState | null>(null);
   const [error, setError] = useState('');
@@ -70,6 +72,7 @@ export function RenewalCheckoutModal({
   useEffect(() => {
     setMethod('pix');
     setCardInstallments(1);
+    setAppliedCoupon(null);
     setOrder(null);
     setError('');
   }, [subscription?.productId]);
@@ -110,6 +113,7 @@ export function RenewalCheckoutModal({
           productId: subscription.productId,
           paymentMethod: method,
           installments: 1,
+          couponCode: appliedCoupon?.code || undefined,
           gateway: 'mercadopago',
         }),
       });
@@ -330,7 +334,7 @@ export function RenewalCheckoutModal({
             </div>
           ) : (
             <>
-              <div className="rounded-2xl border border-[#E6D9C4] bg-[#FAF8F5] p-3.5 text-xs space-y-1.5">
+              <div className="rounded-2xl border border-[#E6D9C4] bg-[#FAF8F5] p-3.5 text-xs space-y-2">
                 <div className="flex justify-between gap-2">
                   <span className="text-[#594E5C]">Benefícios da renovação:</span>
                   <span className="font-bold text-[#1C6445]">
@@ -339,9 +343,22 @@ export function RenewalCheckoutModal({
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-[#594E5C]">Valor da mensalidade:</span>
-                  <span className="font-bold text-[#3E0049]">
-                    {formatCurrencyBrl(subscription.priceCents)}
+                  <span className="text-right font-bold text-[#3E0049]">
+                    {appliedCoupon && (
+                      <span className="mr-1.5 text-[11px] font-normal text-[#746978] line-through">
+                        {formatCurrencyBrl(appliedCoupon.originalAmountCents)}
+                      </span>
+                    )}
+                    {formatCurrencyBrl(appliedCoupon ? appliedCoupon.finalAmountCents : subscription.priceCents)}
                   </span>
+                </div>
+                <div className="border-t border-[#E6D9C4] pt-2">
+                  <CouponInputBox
+                    appliedCoupon={appliedCoupon}
+                    onApply={setAppliedCoupon}
+                    productId={subscription.productId}
+                    email={user?.email}
+                  />
                 </div>
               </div>
 
@@ -391,7 +408,7 @@ export function RenewalCheckoutModal({
                 <RefreshCw className="h-4 w-4" />
                 {method === 'credit_card'
                   ? 'Continuar para dados do cartão'
-                  : `Pagar ${formatCurrencyBrl(subscription.priceCents)} e renovar`}
+                  : `Pagar ${formatCurrencyBrl(appliedCoupon ? appliedCoupon.finalAmountCents : subscription.priceCents)} e renovar`}
               </Button>
 
               <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#665B69]">

@@ -10,7 +10,12 @@ import {
   expireStalePendingPayments,
   getGatewayAdapter,
 } from '../services/payments/PaymentService.js';
-import { validateAndCalculateCoupon } from '../services/payments/CouponService.js';
+import {
+  insertCouponReservationInTx,
+  lockAndPrepareCouponInTx,
+  releaseCouponReservationForPayment,
+  type ValidatedCouponResult,
+} from '../services/payments/CouponService.js';
 import {
   calculateCardInstallmentOption,
   normalizeCardFeeConfig,
@@ -62,6 +67,7 @@ const checkoutSchema = z.object({
 const paymentLinkCheckoutSchema = z.object({
   paymentMethod: z.enum(['pix', 'credit_card']),
   installments: z.number().int().min(1).max(12).optional().default(1),
+  couponCode: z.string().max(40).optional(),
   customer: z.object({
     fullName: z.string().trim().min(2, 'Informe seu nome completo.'),
     cpf: z.string().refine(isValidCpf, 'Informe um CPF válido.'),
@@ -231,66 +237,75 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       }
 
       const now = nowIso();
-      let subtotalCents = product.price_cents;
-      let originalAmountCents: number | null = null;
-      let discountCents = 0;
-      let appliedCouponId: string | null = null;
-      let appliedCouponCode: string | null = null;
-
-      if (parsed.data.couponCode && parsed.data.couponCode.trim()) {
-        const couponRes = await validateAndCalculateCoupon(
-          db,
-          parsed.data.couponCode,
-          product.price_cents,
-          now,
-        );
-        if (!couponRes.ok) {
-          res.status(400).json({ error: couponRes.error });
-          return;
-        }
-        appliedCouponId = couponRes.data.couponId;
-        appliedCouponCode = couponRes.data.code;
-        discountCents = couponRes.data.discountCents;
-        originalAmountCents = couponRes.data.originalAmountCents;
-        subtotalCents = couponRes.data.finalAmountCents;
-      }
-
-      const cardCharge =
-        parsed.data.paymentMethod === 'credit_card'
-          ? calculateCardInstallmentOption(subtotalCents, parsed.data.installments, cardFeeConfig)
-          : null;
-      const finalAmountCents = cardCharge ? cardCharge.totalAmountCents : subtotalCents;
-      const baseAmountCents = subtotalCents;
-      const selectedInstallments = cardCharge ? cardCharge.installments : 1;
-      const cardFeeCents = cardCharge ? cardCharge.feeCents : 0;
-      const cardFeeRatePercent = cardCharge ? cardCharge.feeRatePercent : 0;
-      const installmentAmountCents = cardCharge ? cardCharge.installmentAmountCents : subtotalCents;
+      await expireStalePendingPayments(db);
 
       const paymentId = newId();
+      const rawCouponCode = parsed.data.couponCode?.trim() || '';
 
-      if (adapterStatus.configured) {
-        const gatewayResult = await adapter.createCheckout({
-          paymentId,
-          amountCents: finalAmountCents,
-          currency: product.currency,
-          productName: product.name,
-          customerName,
-          customerEmail,
-          customerCpf,
-          paymentMethod: parsed.data.paymentMethod,
-          installments: selectedInstallments,
-          maxInstallments: cardFeeConfig.maxInstallments,
-          successUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=retorno`,
-          cancelUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=cancelado`,
-        });
+      type PreparedCheckoutTx =
+        | { ok: false; error: string }
+        | {
+            ok: true;
+            finalAmountCents: number;
+            baseAmountCents: number;
+            selectedInstallments: number;
+            cardFeeCents: number;
+            cardFeeRatePercent: number;
+            installmentAmountCents: number;
+            appliedCouponId: string | null;
+            appliedCouponCode: string | null;
+            discountCents: number;
+            originalAmountCents: number | null;
+            providerPaymentId: string;
+          };
 
-        await db.run(
+      const txRes: PreparedCheckoutTx = await db.transaction(async (tx) => {
+        let subtotalCents = product.price_cents;
+        let originalAmountCents: number | null = null;
+        let discountCents = 0;
+        let appliedCouponId: string | null = null;
+        let appliedCouponCode: string | null = null;
+        let couponData: ValidatedCouponResult | null = null;
+
+        if (rawCouponCode) {
+          const couponRes = await lockAndPrepareCouponInTx(tx, db.kind === 'postgres', {
+            rawCode: rawCouponCode,
+            productPriceCents: product.price_cents,
+            userId,
+            customerEmail,
+            customerCpf,
+            referenceIso: now,
+          });
+          if (!couponRes.ok) {
+            return { ok: false, error: couponRes.error };
+          }
+          couponData = couponRes.data;
+          appliedCouponId = couponData.couponId;
+          appliedCouponCode = couponData.code;
+          discountCents = couponData.discountCents;
+          originalAmountCents = couponData.originalAmountCents;
+          subtotalCents = couponData.finalAmountCents;
+        }
+
+        const cardCharge =
+          parsed.data.paymentMethod === 'credit_card'
+            ? calculateCardInstallmentOption(subtotalCents, parsed.data.installments, cardFeeConfig)
+            : null;
+        const finalAmountCents = cardCharge ? cardCharge.totalAmountCents : subtotalCents;
+        const baseAmountCents = subtotalCents;
+        const selectedInstallments = cardCharge ? cardCharge.installments : 1;
+        const cardFeeCents = cardCharge ? cardCharge.feeCents : 0;
+        const cardFeeRatePercent = cardCharge ? cardCharge.feeRatePercent : 0;
+        const installmentAmountCents = cardCharge ? cardCharge.installmentAmountCents : subtotalCents;
+        const initialProviderPaymentId = `pending-${selectedGateway}-${paymentId.slice(0, 12)}`;
+
+        await tx.run(
           `INSERT INTO payments (
             id, user_id, product_id, amount_cents, base_amount_cents, installments,
             card_fee_cents, card_fee_rate_percent, currency, gateway, payment_method,
-            provider_payment_id, status, checkout_url, pix_copy_paste, pix_qr_code,
-            coupon_id, coupon_code, discount_cents, original_amount_cents, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            provider_payment_id, status, coupon_id, coupon_code, discount_cents, original_amount_cents,
+            notes, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
           paymentId,
           userId,
           product.id,
@@ -302,18 +317,121 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           product.currency,
           selectedGateway,
           parsed.data.paymentMethod,
-          gatewayResult.providerPaymentId,
-          gatewayResult.status,
-          gatewayResult.checkoutUrl ?? null,
-          gatewayResult.pixCopyPaste ?? null,
-          gatewayResult.pixQrCode ?? null,
+          initialProviderPaymentId,
           appliedCouponId,
           appliedCouponCode,
           discountCents,
           originalAmountCents,
+          adapterStatus.configured
+            ? `Iniciando checkout via ${selectedGateway}`
+            : `Gateway ${selectedGateway} aguardando configuração de credenciais`,
           now,
           now,
         );
+
+        if (couponData) {
+          await insertCouponReservationInTx(tx, {
+            couponId: couponData.couponId,
+            paymentId,
+            userId,
+            customerEmail,
+            customerCpf,
+            discountCents: couponData.discountCents,
+            now,
+          });
+        }
+
+        return {
+          ok: true,
+          finalAmountCents,
+          baseAmountCents,
+          selectedInstallments,
+          cardFeeCents,
+          cardFeeRatePercent,
+          installmentAmountCents,
+          appliedCouponId,
+          appliedCouponCode,
+          discountCents,
+          originalAmountCents,
+          providerPaymentId: initialProviderPaymentId,
+        };
+      });
+
+      if (!txRes.ok) {
+        res.status(400).json({ error: txRes.error });
+        return;
+      }
+
+      const {
+        finalAmountCents,
+        baseAmountCents,
+        selectedInstallments,
+        cardFeeCents,
+        cardFeeRatePercent,
+        installmentAmountCents,
+        appliedCouponCode,
+        discountCents,
+        originalAmountCents,
+        providerPaymentId,
+      } = txRes;
+
+      if (adapterStatus.configured) {
+        let gatewayResult;
+        try {
+          gatewayResult = await adapter.createCheckout({
+            paymentId,
+            amountCents: finalAmountCents,
+            currency: product.currency,
+            productName: product.name,
+            customerName,
+            customerEmail,
+            customerCpf,
+            paymentMethod: parsed.data.paymentMethod,
+            installments: selectedInstallments,
+            maxInstallments: cardFeeConfig.maxInstallments,
+            successUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=retorno`,
+            cancelUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=cancelado`,
+          });
+        } catch (gatewayErr) {
+          await db.transaction(async (tx) => {
+            await tx.run(
+              "UPDATE payments SET status = 'canceled', updated_at = ? WHERE id = ? AND status = 'pending'",
+              nowIso(),
+              paymentId,
+            );
+            await releaseCouponReservationForPayment(tx, paymentId, nowIso());
+          });
+          throw gatewayErr;
+        }
+
+        await db.run(
+          `UPDATE payments
+           SET provider_payment_id = ?, checkout_url = ?, pix_copy_paste = ?, pix_qr_code = ?,
+               notes = '', updated_at = ?
+           WHERE id = ?`,
+          gatewayResult.providerPaymentId,
+          gatewayResult.checkoutUrl ?? null,
+          gatewayResult.pixCopyPaste ?? null,
+          gatewayResult.pixQrCode ?? null,
+          nowIso(),
+          paymentId,
+        );
+
+        if (gatewayResult.status !== 'pending') {
+          await applyPaymentStatusTransition({
+            db,
+            paymentId,
+            provider: selectedGateway,
+            providerPaymentId: gatewayResult.providerPaymentId,
+            eventId: `init:${gatewayResult.providerPaymentId}:${gatewayResult.status}`,
+            eventType: `${selectedGateway}.checkout_init`,
+            rawPayload: JSON.stringify(gatewayResult),
+            targetStatus: gatewayResult.status,
+            actorId: userId,
+            actorRole: 'member',
+            ipAddress: req.ip,
+          });
+        }
 
         await recordAuditLog(db, {
           actorId: userId,
@@ -350,35 +468,6 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         });
         return;
       }
-
-      const providerPaymentId = `pending-${selectedGateway}-${paymentId.slice(0, 12)}`;
-      await db.run(
-        `INSERT INTO payments (
-          id, user_id, product_id, amount_cents, base_amount_cents, installments,
-          card_fee_cents, card_fee_rate_percent, currency, gateway, payment_method,
-          provider_payment_id, status, coupon_id, coupon_code, discount_cents, original_amount_cents,
-          notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
-        paymentId,
-        userId,
-        product.id,
-        finalAmountCents,
-        baseAmountCents,
-        selectedInstallments,
-        cardFeeCents,
-        cardFeeRatePercent,
-        product.currency,
-        selectedGateway,
-        parsed.data.paymentMethod,
-        providerPaymentId,
-        appliedCouponId,
-        appliedCouponCode,
-        discountCents,
-        originalAmountCents,
-        `Gateway ${selectedGateway} aguardando configuração de credenciais`,
-        now,
-        now,
-      );
 
       await recordAuditLog(db, {
         actorId: userId,
@@ -484,6 +573,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       }
       if (payment.status === 'approved') {
         res.json({ status: 'approved', accessUnlocked: true });
+        return;
+      }
+      if (payment.status !== 'pending') {
+        res.status(409).json({ error: 'Este pedido já foi cancelado ou expirado. Inicie um novo pagamento.' });
         return;
       }
 
@@ -774,43 +867,75 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         return;
       }
 
-      const cardCharge =
-        parsed.data.paymentMethod === 'credit_card'
-          ? calculateCardInstallmentOption(link.amount_cents, parsed.data.installments, cardFeeConfig)
-          : null;
-      const finalAmountCents = cardCharge ? cardCharge.totalAmountCents : link.amount_cents;
-      const baseAmountCents = link.amount_cents;
-      const selectedInstallments = cardCharge ? cardCharge.installments : 1;
-      const cardFeeCents = cardCharge ? cardCharge.feeCents : 0;
-      const cardFeeRatePercent = cardCharge ? cardCharge.feeRatePercent : 0;
-      const installmentAmountCents = cardCharge ? cardCharge.installmentAmountCents : link.amount_cents;
-
+      await expireStalePendingPayments(db);
       const paymentId = newId();
       const productIdForRow = link.product_id || 'custom-link-avulso';
+      const rawCouponCode = parsed.data.couponCode?.trim() || '';
 
-      if (adapterStatus.configured) {
-        const gatewayResult = await adapter.createCheckout({
-          paymentId,
-          amountCents: finalAmountCents,
-          currency: 'BRL',
-          productName: link.title,
-          customerName: cleanName,
-          customerEmail,
-          customerCpf: cleanCpf,
-          paymentMethod: parsed.data.paymentMethod,
-          installments: selectedInstallments,
-          maxInstallments: cardFeeConfig.maxInstallments,
-          successUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=retorno`,
-          cancelUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=cancelado`,
-        });
+      type PreparedLinkTx =
+        | { ok: false; error: string }
+        | {
+            ok: true;
+            finalAmountCents: number;
+            baseAmountCents: number;
+            selectedInstallments: number;
+            cardFeeCents: number;
+            cardFeeRatePercent: number;
+            installmentAmountCents: number;
+            appliedCouponCode: string | null;
+            discountCents: number;
+            originalAmountCents: number | null;
+            providerPaymentId: string;
+          };
 
-        await db.run(
+      const txRes: PreparedLinkTx = await db.transaction(async (tx) => {
+        let subtotalCents = link.amount_cents;
+        let originalAmountCents: number | null = null;
+        let discountCents = 0;
+        let appliedCouponId: string | null = null;
+        let appliedCouponCode: string | null = null;
+        let couponData: ValidatedCouponResult | null = null;
+
+        if (rawCouponCode) {
+          const couponRes = await lockAndPrepareCouponInTx(tx, db.kind === 'postgres', {
+            rawCode: rawCouponCode,
+            productPriceCents: link.amount_cents,
+            userId,
+            customerEmail,
+            customerCpf: cleanCpf,
+            referenceIso: now,
+          });
+          if (!couponRes.ok) {
+            return { ok: false, error: couponRes.error };
+          }
+          couponData = couponRes.data;
+          appliedCouponId = couponData.couponId;
+          appliedCouponCode = couponData.code;
+          discountCents = couponData.discountCents;
+          originalAmountCents = couponData.originalAmountCents;
+          subtotalCents = couponData.finalAmountCents;
+        }
+
+        const cardCharge =
+          parsed.data.paymentMethod === 'credit_card'
+            ? calculateCardInstallmentOption(subtotalCents, parsed.data.installments, cardFeeConfig)
+            : null;
+        const finalAmountCents = cardCharge ? cardCharge.totalAmountCents : subtotalCents;
+        const baseAmountCents = subtotalCents;
+        const selectedInstallments = cardCharge ? cardCharge.installments : 1;
+        const cardFeeCents = cardCharge ? cardCharge.feeCents : 0;
+        const cardFeeRatePercent = cardCharge ? cardCharge.feeRatePercent : 0;
+        const installmentAmountCents = cardCharge ? cardCharge.installmentAmountCents : subtotalCents;
+        const initialProviderPaymentId = `pending-${selectedGateway}-${paymentId.slice(0, 12)}`;
+
+        await tx.run(
           `INSERT INTO payments (
             id, user_id, product_id, payment_link_id, custom_title,
             amount_cents, base_amount_cents, installments, card_fee_cents, card_fee_rate_percent,
             currency, gateway, payment_method, provider_payment_id, status,
-            checkout_url, pix_copy_paste, pix_qr_code, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            coupon_id, coupon_code, discount_cents, original_amount_cents,
+            notes, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
           paymentId,
           userId,
           productIdForRow,
@@ -823,14 +948,117 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           cardFeeRatePercent,
           selectedGateway,
           parsed.data.paymentMethod,
-          gatewayResult.providerPaymentId,
-          gatewayResult.status,
-          gatewayResult.checkoutUrl ?? null,
-          gatewayResult.pixCopyPaste ?? null,
-          gatewayResult.pixQrCode ?? null,
+          initialProviderPaymentId,
+          appliedCouponId,
+          appliedCouponCode,
+          discountCents,
+          originalAmountCents,
+          `Link de pagamento: ${link.title}`,
           now,
           now,
         );
+
+        if (couponData) {
+          await insertCouponReservationInTx(tx, {
+            couponId: couponData.couponId,
+            paymentId,
+            userId,
+            customerEmail,
+            customerCpf: cleanCpf,
+            discountCents: couponData.discountCents,
+            now,
+          });
+        }
+
+        return {
+          ok: true,
+          finalAmountCents,
+          baseAmountCents,
+          selectedInstallments,
+          cardFeeCents,
+          cardFeeRatePercent,
+          installmentAmountCents,
+          appliedCouponCode,
+          discountCents,
+          originalAmountCents,
+          providerPaymentId: initialProviderPaymentId,
+        };
+      });
+
+      if (!txRes.ok) {
+        res.status(400).json({ error: txRes.error });
+        return;
+      }
+
+      const {
+        finalAmountCents,
+        baseAmountCents,
+        selectedInstallments,
+        cardFeeCents,
+        cardFeeRatePercent,
+        installmentAmountCents,
+        appliedCouponCode,
+        discountCents,
+        originalAmountCents,
+        providerPaymentId,
+      } = txRes;
+
+      if (adapterStatus.configured) {
+        let gatewayResult;
+        try {
+          gatewayResult = await adapter.createCheckout({
+            paymentId,
+            amountCents: finalAmountCents,
+            currency: 'BRL',
+            productName: link.title,
+            customerName: cleanName,
+            customerEmail,
+            customerCpf: cleanCpf,
+            paymentMethod: parsed.data.paymentMethod,
+            installments: selectedInstallments,
+            maxInstallments: cardFeeConfig.maxInstallments,
+            successUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=retorno`,
+            cancelUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=cancelado`,
+          });
+        } catch (gatewayErr) {
+          await db.transaction(async (tx) => {
+            await tx.run(
+              "UPDATE payments SET status = 'canceled', updated_at = ? WHERE id = ? AND status = 'pending'",
+              nowIso(),
+              paymentId,
+            );
+            await releaseCouponReservationForPayment(tx, paymentId, nowIso());
+          });
+          throw gatewayErr;
+        }
+
+        await db.run(
+          `UPDATE payments
+           SET provider_payment_id = ?, checkout_url = ?, pix_copy_paste = ?, pix_qr_code = ?, updated_at = ?
+           WHERE id = ?`,
+          gatewayResult.providerPaymentId,
+          gatewayResult.checkoutUrl ?? null,
+          gatewayResult.pixCopyPaste ?? null,
+          gatewayResult.pixQrCode ?? null,
+          nowIso(),
+          paymentId,
+        );
+
+        if (gatewayResult.status !== 'pending') {
+          await applyPaymentStatusTransition({
+            db,
+            paymentId,
+            provider: selectedGateway,
+            providerPaymentId: gatewayResult.providerPaymentId,
+            eventId: `link:${gatewayResult.providerPaymentId}:${gatewayResult.status}`,
+            eventType: `${selectedGateway}.payment_link_init`,
+            rawPayload: JSON.stringify(gatewayResult),
+            targetStatus: gatewayResult.status,
+            actorId: userId,
+            actorRole: 'member',
+            ipAddress: req.ip,
+          });
+        }
 
         await recordAuditLog(db, {
           actorId: userId,
@@ -838,7 +1066,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           action: 'payment_link.checkout_initiated',
           entityType: 'payment',
           entityId: paymentId,
-          summary: `Link de pagamento iniciado (${parsed.data.paymentMethod.toUpperCase()}): ${cleanName} — ${link.title}`,
+          summary: `Link de pagamento iniciado (${parsed.data.paymentMethod.toUpperCase()}): ${cleanName} — ${link.title}${appliedCouponCode ? ` (Cupom ${appliedCouponCode})` : ''}`,
           ipAddress: req.ip,
         });
 
@@ -855,6 +1083,9 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
             installmentAmountCents,
             cardFeeCents,
             cardFeeRatePercent,
+            originalAmountCents,
+            discountCents,
+            couponCode: appliedCouponCode,
             checkoutUrl: gatewayResult.checkoutUrl ?? null,
             pixCopyPaste: gatewayResult.pixCopyPaste ?? null,
             pixQrCode: gatewayResult.pixQrCode ?? null,
@@ -864,31 +1095,6 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         });
         return;
       }
-
-      const providerPaymentId = `pending-${selectedGateway}-${paymentId.slice(0, 12)}`;
-      await db.run(
-        `INSERT INTO payments (
-          id, user_id, product_id, payment_link_id, custom_title,
-          amount_cents, base_amount_cents, installments, card_fee_cents, card_fee_rate_percent,
-          currency, gateway, payment_method, provider_payment_id, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, 'pending', ?, ?, ?)`,
-        paymentId,
-        userId,
-        productIdForRow,
-        link.id,
-        link.title,
-        finalAmountCents,
-        baseAmountCents,
-        selectedInstallments,
-        cardFeeCents,
-        cardFeeRatePercent,
-        selectedGateway,
-        parsed.data.paymentMethod,
-        providerPaymentId,
-        `Link de pagamento: ${link.title}`,
-        now,
-        now,
-      );
 
       res.status(201).json({
         payment: {
@@ -903,6 +1109,9 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           installmentAmountCents,
           cardFeeCents,
           cardFeeRatePercent,
+          originalAmountCents,
+          discountCents,
+          couponCode: appliedCouponCode,
           checkoutUrl: null,
           pixCopyPaste: null,
           pixQrCode: null,

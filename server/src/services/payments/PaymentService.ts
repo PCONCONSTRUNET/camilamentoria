@@ -4,6 +4,10 @@ import { decryptSecret, encryptSecret, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { recordAuditLog } from '../audit.js';
 import { createNotification, notifyAdminsPush } from '../notifications/NotificationService.js';
+import {
+  markCouponRedeemedForPayment,
+  releaseCouponReservationForPayment,
+} from './CouponService.js';
 import { EfiAdapter } from './EfiAdapter.js';
 import { MercadoPagoAdapter } from './MercadoPagoAdapter.js';
 import { StripeAdapter } from './StripeAdapter.js';
@@ -162,6 +166,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           amount_cents: number;
           gateway: string;
           coupon_id?: string | null;
+          discount_cents?: number | null;
           custom_title?: string | null;
           status: NormalizedPaymentStatus;
         }>('SELECT * FROM payments WHERE id = ?', input.paymentId)
@@ -172,6 +177,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           amount_cents: number;
           gateway: string;
           coupon_id?: string | null;
+          discount_cents?: number | null;
           custom_title?: string | null;
           status: NormalizedPaymentStatus;
         }>('SELECT * FROM payments WHERE provider_payment_id = ? LIMIT 1', input.providerPaymentId ?? '');
@@ -306,14 +312,6 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
 
           enrollmentCreated = true;
 
-          if (payment.coupon_id) {
-            await tx.run(
-              'UPDATE coupons SET used_count = used_count + 1, updated_at = ? WHERE id = ?',
-              now,
-              payment.coupon_id,
-            );
-          }
-
           await createNotification(tx, {
             userId: payment.user_id,
             type: 'payment_approved',
@@ -333,6 +331,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           });
         }
       }
+      await markCouponRedeemedForPayment(tx, payment, now);
     } else {
       await tx.run(
         `UPDATE enrollments SET status = 'revoked', updated_at = ?
@@ -340,6 +339,9 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
         now,
         payment.id,
       );
+      if (input.targetStatus === 'canceled' || input.targetStatus === 'refused') {
+        await releaseCouponReservationForPayment(tx, payment.id, now);
+      }
     }
 
     await recordAuditLog(tx, {
@@ -423,6 +425,8 @@ export async function expireStalePendingPayments(
       );
 
       if (updated.changes === 0) continue;
+
+      await releaseCouponReservationForPayment(tx, row.id, now);
 
       const activeEnroll = await tx.get<{ cnt: number }>(
         "SELECT COUNT(*) AS cnt FROM enrollments WHERE user_id = ? AND status = 'active'",

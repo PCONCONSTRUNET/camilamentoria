@@ -912,21 +912,72 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
     code: z.string().min(2, 'Informe o código do cupom.').max(32),
     description: z.string().max(180).optional().default(''),
     campaignSource: z.string().max(80).optional().default(''),
-    discountType: z.enum(['percent', 'fixed']),
-    discountValue: z.number().int().positive('Informe um valor de desconto válido.'),
+    discountType: z.enum(['percent', 'fixed', 'percent_and_fixed']),
+    discountValue: z.number().int().min(0).optional(),
+    discountPercent: z.number().int().min(0).max(95).optional(),
+    discountFixedCents: z.number().int().min(0).max(100_000_000).optional(),
+    singleUsePerUser: z.boolean().optional().default(true),
     maxUses: z.number().int().positive().nullable().optional(),
     expiresAt: z.string().nullable().optional(),
     active: z.boolean().optional().default(true),
   });
 
+  function resolveAndValidateCouponPayload(input: {
+    discountType: 'percent' | 'fixed' | 'percent_and_fixed';
+    discountValue?: number;
+    discountPercent?: number;
+    discountFixedCents?: number;
+  }):
+    | { ok: true; discountPercent: number; discountFixedCents: number; discountValue: number }
+    | { ok: false; error: string } {
+    if (input.discountType === 'percent') {
+      const pct = input.discountPercent ?? input.discountValue ?? 0;
+      if (pct < 1 || pct > 95) {
+        return { ok: false, error: 'Desconto percentual deve ficar entre 1% e 95%.' };
+      }
+      return { ok: true, discountPercent: pct, discountFixedCents: 0, discountValue: pct };
+    }
+    if (input.discountType === 'fixed') {
+      const fixed = input.discountFixedCents ?? input.discountValue ?? 0;
+      if (fixed < 100) {
+        return { ok: false, error: 'Valor fixo de desconto deve ser de pelo menos R$ 1,00.' };
+      }
+      return { ok: true, discountPercent: 0, discountFixedCents: fixed, discountValue: fixed };
+    }
+    const pct = input.discountPercent ?? 0;
+    const fixed = input.discountFixedCents ?? input.discountValue ?? 0;
+    if (pct < 1 || pct > 95) {
+      return { ok: false, error: 'No cupom combinado, o percentual deve ficar entre 1% e 95%.' };
+    }
+    if (fixed < 100) {
+      return { ok: false, error: 'No cupom combinado, o valor fixo deve ser de pelo menos R$ 1,00.' };
+    }
+    return { ok: true, discountPercent: pct, discountFixedCents: fixed, discountValue: fixed };
+  }
+
+  function mapCouponRow(r: Record<string, unknown>) {
+    return {
+      ...r,
+      active: r.active === 1,
+      single_use_per_user: r.single_use_per_user !== 0,
+      discount_percent: Number(r.discount_percent ?? 0),
+      discount_fixed_cents: Number(r.discount_fixed_cents ?? 0),
+      reserved_count: Number(r.reserved_count ?? 0),
+    };
+  }
+
   router.get('/coupons', async (_req, res, next) => {
     try {
       const db = getDb();
       const rows = await db.all<Record<string, unknown>>(
-        'SELECT * FROM coupons ORDER BY created_at DESC',
+        `SELECT c.*,
+                (SELECT COUNT(*) FROM coupon_redemptions cr
+                 WHERE cr.coupon_id = c.id AND cr.status = 'reserved') AS reserved_count
+         FROM coupons c
+         ORDER BY c.created_at DESC`,
       );
       res.json({
-        coupons: rows.map((r) => ({ ...r, active: r.active === 1 })),
+        coupons: rows.map(mapCouponRow),
       });
     } catch (err) {
       next(err);
@@ -942,13 +993,24 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
       }
 
       const d = parsed.data;
-      if (d.discountType === 'percent' && (d.discountValue < 1 || d.discountValue > 95)) {
-        res.status(400).json({ error: 'Desconto percentual deve ficar entre 1% e 95%.' });
+      const values = resolveAndValidateCouponPayload(d);
+      if (!values.ok) {
+        res.status(400).json({ error: values.error });
+        return;
+      }
+
+      const normalizedExpiresAt = d.expiresAt?.trim() || null;
+      if (normalizedExpiresAt && Number.isNaN(new Date(normalizedExpiresAt).getTime())) {
+        res.status(400).json({ error: 'Data de validade inválida.' });
         return;
       }
 
       const db = getDb();
       const code = normalizeCouponCode(d.code);
+      if (code.length < 2) {
+        res.status(400).json({ error: 'Código do cupom inválido (use letras ou números).' });
+        return;
+      }
       const exists = await db.get<{ id: string }>('SELECT id FROM coupons WHERE code = ?', code);
       if (exists) {
         res.status(409).json({ error: `Já existe um cupom com o código ${code}.` });
@@ -960,36 +1022,46 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
       await db.run(
         `INSERT INTO coupons (
           id, code, description, campaign_source, discount_type, discount_value,
+          discount_percent, discount_fixed_cents, single_use_per_user,
           max_uses, used_count, expires_at, active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
         id,
         code,
         d.description.trim(),
         d.campaignSource.trim(),
         d.discountType,
-        d.discountValue,
+        values.discountValue,
+        values.discountPercent,
+        values.discountFixedCents,
+        d.singleUsePerUser ? 1 : 0,
         d.maxUses ?? null,
-        d.expiresAt?.trim() || null,
+        normalizedExpiresAt,
         d.active ? 1 : 0,
         now,
         now,
       );
 
+      const summaryParts: string[] = [];
+      if (values.discountPercent > 0) summaryParts.push(`${values.discountPercent}%`);
+      if (values.discountFixedCents > 0) summaryParts.push(`R$ ${(values.discountFixedCents / 100).toFixed(2)}`);
       await recordAuditLog(db, {
         actorId: req.user!.id,
         actorRole: 'admin',
         action: 'coupon.created',
         entityType: 'coupon',
         entityId: id,
-        summary: `Cupom ${code} criado (${d.discountType === 'percent' ? `${d.discountValue}%` : `R$ ${(d.discountValue / 100).toFixed(2)}`}).`,
+        summary: `Cupom ${code} criado (${summaryParts.join(' + ')}).`,
         ipAddress: req.ip,
       });
 
       const created = await db.get<Record<string, unknown>>(
-        'SELECT * FROM coupons WHERE id = ?',
+        `SELECT c.*,
+                (SELECT COUNT(*) FROM coupon_redemptions cr
+                 WHERE cr.coupon_id = c.id AND cr.status = 'reserved') AS reserved_count
+         FROM coupons c WHERE c.id = ?`,
         id,
       );
-      res.status(201).json({ coupon: created ? { ...created, active: created.active === 1 } : null });
+      res.status(201).json({ coupon: created ? mapCouponRow(created) : null });
     } catch (err) {
       next(err);
     }
@@ -1016,17 +1088,66 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
 
       const d = parsed.data;
       const nextCode = d.code ? normalizeCouponCode(d.code) : String(existing.code);
-      const nextType = d.discountType ?? (existing.discount_type as 'percent' | 'fixed');
-      const nextVal = d.discountValue ?? Number(existing.discount_value);
-      if (nextType === 'percent' && (nextVal < 1 || nextVal > 95)) {
-        res.status(400).json({ error: 'Desconto percentual deve ficar entre 1% e 95%.' });
+      if (nextCode.length < 2) {
+        res.status(400).json({ error: 'Código do cupom inválido.' });
+        return;
+      }
+      if (nextCode !== String(existing.code)) {
+        const dup = await db.get<{ id: string }>(
+          'SELECT id FROM coupons WHERE code = ? AND id != ?',
+          nextCode,
+          req.params.id,
+        );
+        if (dup) {
+          res.status(409).json({ error: `Já existe um cupom com o código ${nextCode}.` });
+          return;
+        }
+      }
+
+      const nextType = (d.discountType ?? existing.discount_type) as
+        | 'percent'
+        | 'fixed'
+        | 'percent_and_fixed';
+      const nextPct =
+        d.discountPercent !== undefined
+          ? d.discountPercent
+          : d.discountType === 'fixed'
+            ? 0
+            : d.discountValue !== undefined && nextType === 'percent'
+              ? d.discountValue
+              : Number(existing.discount_percent ?? 0);
+      const nextFixed =
+        d.discountFixedCents !== undefined
+          ? d.discountFixedCents
+          : d.discountType === 'percent'
+            ? 0
+            : d.discountValue !== undefined && nextType !== 'percent'
+              ? d.discountValue
+              : Number(existing.discount_fixed_cents ?? 0);
+
+      const values = resolveAndValidateCouponPayload({
+        discountType: nextType,
+        discountPercent: nextPct,
+        discountFixedCents: nextFixed,
+        discountValue: d.discountValue,
+      });
+      if (!values.ok) {
+        res.status(400).json({ error: values.error });
+        return;
+      }
+
+      const nextExpiresAt =
+        d.expiresAt !== undefined ? (d.expiresAt?.trim() || null) : (existing.expires_at as string | null);
+      if (nextExpiresAt && Number.isNaN(new Date(nextExpiresAt).getTime())) {
+        res.status(400).json({ error: 'Data de validade inválida.' });
         return;
       }
 
       await db.run(
         `UPDATE coupons
          SET code = ?, description = ?, campaign_source = ?, discount_type = ?,
-             discount_value = ?, max_uses = ?, expires_at = ?, active = ?, updated_at = ?
+             discount_value = ?, discount_percent = ?, discount_fixed_cents = ?,
+             single_use_per_user = ?, max_uses = ?, expires_at = ?, active = ?, updated_at = ?
          WHERE id = ?`,
         nextCode,
         d.description !== undefined ? d.description.trim() : String(existing.description ?? ''),
@@ -1034,21 +1155,29 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
           ? d.campaignSource.trim()
           : String(existing.campaign_source ?? ''),
         nextType,
-        nextVal,
+        values.discountValue,
+        values.discountPercent,
+        values.discountFixedCents,
+        d.singleUsePerUser !== undefined
+          ? d.singleUsePerUser
+            ? 1
+            : 0
+          : Number(existing.single_use_per_user ?? 1),
         d.maxUses !== undefined ? d.maxUses : (existing.max_uses as number | null),
-        d.expiresAt !== undefined
-          ? (d.expiresAt?.trim() || null)
-          : (existing.expires_at as string | null),
+        nextExpiresAt,
         d.active !== undefined ? (d.active ? 1 : 0) : Number(existing.active),
         nowIso(),
         req.params.id,
       );
 
       const updated = await db.get<Record<string, unknown>>(
-        'SELECT * FROM coupons WHERE id = ?',
+        `SELECT c.*,
+                (SELECT COUNT(*) FROM coupon_redemptions cr
+                 WHERE cr.coupon_id = c.id AND cr.status = 'reserved') AS reserved_count
+         FROM coupons c WHERE c.id = ?`,
         req.params.id,
       );
-      res.json({ coupon: updated ? { ...updated, active: updated.active === 1 } : null });
+      res.json({ coupon: updated ? mapCouponRow(updated) : null });
     } catch (err) {
       next(err);
     }

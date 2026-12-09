@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Check,
   CheckCircle2,
@@ -17,6 +17,7 @@ import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
+import { CouponInputBox, type AppliedCouponInfo } from '../../components/checkout/CouponInputBox';
 import { TransparentCardForm } from '../../components/checkout/TransparentCardForm';
 import {
   apiFetch,
@@ -43,6 +44,7 @@ interface PublicPaymentLink {
 
 export function PaymentLinkCheckoutPage() {
   const { slug } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { config } = useConfig();
   const { showToast } = useToast();
@@ -56,6 +58,8 @@ export function PaymentLinkCheckoutPage() {
   const [email, setEmail] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'pix' | 'credit_card'>('pix');
   const [cardInstallments, setCardInstallments] = useState(1);
+  const initialCouponCode = (searchParams.get('cupom') ?? '').trim().toUpperCase();
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponInfo | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -168,6 +172,7 @@ export function PaymentLinkCheckoutPage() {
         body: JSON.stringify({
           paymentMethod,
           installments: 1,
+          couponCode: appliedCoupon?.code || undefined,
           customer: {
             fullName: fullName.trim(),
             cpf,
@@ -392,7 +397,7 @@ export function PaymentLinkCheckoutPage() {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
             {/* Cobrança summary */}
-            <Card padding="sm" className="space-y-1.5 border-[#DFD2E3] bg-gradient-to-br from-[#FFFDF9] to-[#FAF6FB] sm:p-5">
+            <Card padding="sm" className="space-y-2 border-[#DFD2E3] bg-gradient-to-br from-[#FFFDF9] to-[#FAF6FB] sm:p-5">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <div className="min-w-0 flex-1">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
@@ -402,13 +407,30 @@ export function PaymentLinkCheckoutPage() {
                     {link.title}
                   </h1>
                 </div>
-                <span className="shrink-0 whitespace-nowrap text-lg font-extrabold text-[#3E0049] sm:text-2xl">
-                  {formatCurrencyBrl(link.amountCents)}
-                </span>
+                <div className="shrink-0 text-right">
+                  {appliedCoupon && (
+                    <p className="text-[11px] text-[#746978] line-through">
+                      {formatCurrencyBrl(appliedCoupon.originalAmountCents)}
+                    </p>
+                  )}
+                  <span className="whitespace-nowrap text-lg font-extrabold text-[#3E0049] sm:text-2xl">
+                    {formatCurrencyBrl(appliedCoupon ? appliedCoupon.finalAmountCents : link.amountCents)}
+                  </span>
+                </div>
               </div>
               {link.description && (
                 <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">{link.description}</p>
               )}
+              <div className="border-t border-[#E8DCEB] pt-2">
+                <CouponInputBox
+                  appliedCoupon={appliedCoupon}
+                  onApply={setAppliedCoupon}
+                  paymentLinkSlug={slug}
+                  email={email}
+                  cpf={cpf}
+                  initialCode={initialCouponCode}
+                />
+              </div>
             </Card>
 
             {/* Customer Nome & CPF */}
@@ -462,7 +484,7 @@ export function PaymentLinkCheckoutPage() {
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-[#1F1722]">Pix</p>
                       <p className="text-[11px] font-medium text-[#1C6445]">
-                        {formatCurrencyBrl(link.amountCents)} à vista
+                        {formatCurrencyBrl(appliedCoupon ? appliedCoupon.finalAmountCents : link.amountCents)} à vista
                       </p>
                     </div>
                   </button>
@@ -497,7 +519,7 @@ export function PaymentLinkCheckoutPage() {
 
               <Button type="submit" fullWidth size="lg" loading={submitting}>
                 {paymentMethod === 'pix'
-                  ? `Gerar Pix — ${formatCurrencyBrl(link.amountCents)}`
+                  ? `Gerar Pix — ${formatCurrencyBrl(appliedCoupon ? appliedCoupon.finalAmountCents : link.amountCents)}`
                   : 'Continuar para dados do cartão'}
               </Button>
 

@@ -46,6 +46,7 @@ const AdminClientsPage = lazyNamed(() => import('./pages/admin/AdminClientsPage'
 const AdminClientDetailPage = lazyNamed(() => import('./pages/admin/AdminClientDetailPage') as never, 'AdminClientDetailPage');
 const AdminSubscriptionsPage = lazyNamed(() => import('./pages/admin/AdminSubscriptionsPage') as never, 'AdminSubscriptionsPage');
 const AdminProductsPage = lazyNamed(() => import('./pages/admin/AdminProductsPage') as never, 'AdminProductsPage');
+const AdminCouponsPage = lazyNamed(() => import('./pages/admin/AdminCouponsPage') as never, 'AdminCouponsPage');
 const AdminContentsPage = lazyNamed(() => import('./pages/admin/AdminContentsPage') as never, 'AdminContentsPage');
 const AdminMentorshipsPage = lazyNamed(() => import('./pages/admin/AdminMentorshipsPage') as never, 'AdminMentorshipsPage');
 const AdminCertificatesPage = lazyNamed(() => import('./pages/admin/AdminCertificatesPage') as never, 'AdminCertificatesPage');
@@ -183,6 +184,7 @@ export function App() {
                   <Route path="clientes/:id" element={<AdminClientDetailPage />} />
                   <Route path="assinaturas" element={<AdminSubscriptionsPage />} />
                   <Route path="produtos" element={<AdminProductsPage />} />
+                  <Route path="cupons" element={<AdminCouponsPage />} />
                   <Route path="conteudos" element={<AdminContentsPage />} />
                   <Route path="mentorias" element={<AdminMentorshipsPage />} />
                   <Route path="certificados" element={<AdminCertificatesPage />} />

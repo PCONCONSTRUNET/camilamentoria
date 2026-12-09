@@ -5,6 +5,7 @@ import {
   Edit2,
   Instagram,
   Plus,
+  ShieldCheck,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -24,21 +25,40 @@ import {
   formatCurrencyMask,
   formatDateTimeSp,
   parseBrlToCents,
+  toSpInputDateAndTime,
 } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
+
+type CouponDiscountType = 'percent' | 'fixed' | 'percent_and_fixed';
 
 interface CouponItem {
   id: string;
   code: string;
   description: string;
   campaign_source: string;
-  discount_type: 'percent' | 'fixed';
+  discount_type: CouponDiscountType;
   discount_value: number;
+  discount_percent: number;
+  discount_fixed_cents: number;
+  single_use_per_user: boolean;
   max_uses: number | null;
   used_count: number;
+  reserved_count?: number;
   expires_at: string | null;
   active: boolean;
   created_at: string;
+}
+
+function formatCouponDiscountLabel(c: CouponItem): string {
+  const pct = c.discount_percent || (c.discount_type === 'percent' ? c.discount_value : 0);
+  const fixed = c.discount_fixed_cents || (c.discount_type === 'fixed' ? c.discount_value : 0);
+  if (c.discount_type === 'percent_and_fixed' || (pct > 0 && fixed > 0)) {
+    return `${pct}% + ${formatCurrencyBrl(fixed)} OFF`;
+  }
+  if (c.discount_type === 'percent') {
+    return `${pct}% OFF`;
+  }
+  return `${formatCurrencyBrl(fixed)} OFF`;
 }
 
 export function AdminCouponsPanel() {
@@ -52,11 +72,13 @@ export function AdminCouponsPanel() {
   const [code, setCode] = useState('');
   const [description, setDescription] = useState('');
   const [campaignSource, setCampaignSource] = useState('Instagram');
-  const [discountType, setDiscountType] = useState<'percent' | 'fixed'>('percent');
+  const [discountType, setDiscountType] = useState<CouponDiscountType>('percent');
   const [percentValue, setPercentValue] = useState('10');
-  const [fixedBrl, setFixedBrl] = useState('100,00');
+  const [fixedBrl, setFixedBrl] = useState('50,00');
   const [maxUses, setMaxUses] = useState('');
   const [expiresDate, setExpiresDate] = useState('');
+  const [expiresTime, setExpiresTime] = useState('23:59');
+  const [singleUsePerUser, setSingleUsePerUser] = useState(true);
   const [active, setActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -83,9 +105,11 @@ export function AdminCouponsPanel() {
     setCampaignSource('Instagram');
     setDiscountType('percent');
     setPercentValue('10');
-    setFixedBrl('100,00');
+    setFixedBrl('50,00');
     setMaxUses('');
     setExpiresDate('');
+    setExpiresTime('23:59');
+    setSingleUsePerUser(true);
     setActive(true);
     setOpen(true);
   }
@@ -96,13 +120,20 @@ export function AdminCouponsPanel() {
     setDescription(c.description ?? '');
     setCampaignSource(c.campaign_source ?? '');
     setDiscountType(c.discount_type);
-    if (c.discount_type === 'percent') {
-      setPercentValue(String(c.discount_value));
-    } else {
-      setFixedBrl(formatCentsAsInputBrl(c.discount_value));
-    }
+    const pct = c.discount_percent || (c.discount_type === 'percent' ? c.discount_value : 10);
+    const fixed = c.discount_fixed_cents || (c.discount_type === 'fixed' ? c.discount_value : 5000);
+    setPercentValue(String(pct || 10));
+    setFixedBrl(formatCentsAsInputBrl(fixed || 5000));
     setMaxUses(c.max_uses !== null ? String(c.max_uses) : '');
-    setExpiresDate(c.expires_at ? c.expires_at.slice(0, 10) : '');
+    if (c.expires_at) {
+      const sp = toSpInputDateAndTime(c.expires_at);
+      setExpiresDate(sp.date);
+      setExpiresTime(sp.time || '23:59');
+    } else {
+      setExpiresDate('');
+      setExpiresTime('23:59');
+    }
+    setSingleUsePerUser(c.single_use_per_user !== false);
     setActive(c.active);
     setOpen(true);
   }
@@ -111,15 +142,23 @@ export function AdminCouponsPanel() {
     e.preventDefault();
     setSaving(true);
     try {
-      const discountValue =
-        discountType === 'percent' ? Number(percentValue) : parseBrlToCents(fixedBrl);
-      const expiresAtIso = expiresDate ? `${expiresDate}T23:59:59.999Z` : null;
+      const pctNum = discountType === 'fixed' ? 0 : Math.max(0, Math.round(Number(percentValue) || 0));
+      const fixedCents = discountType === 'percent' ? 0 : Math.max(0, parseBrlToCents(fixedBrl));
+      const discountValue = discountType === 'percent' ? pctNum : fixedCents;
+      const safeTime = /^\d{2}:\d{2}$/.test(expiresTime) ? expiresTime : '23:59';
+      const expiresAtIso = expiresDate
+        ? new Date(`${expiresDate}T${safeTime}:59-03:00`).toISOString()
+        : null;
+
       const body = {
         code: code.trim().toUpperCase(),
         description: description.trim(),
         campaignSource: campaignSource.trim(),
         discountType,
         discountValue,
+        discountPercent: pctNum,
+        discountFixedCents: fixedCents,
+        singleUsePerUser,
         maxUses: maxUses.trim() ? Number(maxUses) : null,
         expiresAt: expiresAtIso,
         active,
@@ -182,11 +221,20 @@ export function AdminCouponsPanel() {
     showToast(`Link copiado com cupom ${couponCode}!`, 'success');
   }
 
+  const simSampleCents = 100_000; // R$ 1.000,00
+  const simPct = discountType === 'fixed' ? 0 : Math.max(0, Math.min(95, Number(percentValue) || 0));
+  const simFixed = discountType === 'percent' ? 0 : Math.max(0, parseBrlToCents(fixedBrl));
+  const simPctCents = simPct > 0 ? Math.round((simSampleCents * simPct) / 100) : 0;
+  const simTotalDiscount = Math.min(simSampleCents - 100, simPctCents + simFixed);
+  const simFinalCents = Math.max(100, simSampleCents - simTotalDiscount);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[#594E5C] sm:text-sm">
-          Crie cupons em % ou R$ para campanhas do Instagram, lançamentos e indicações de ex-alunas.
+          Crie cupons em <strong>%</strong>, <strong>R$ fixo</strong> ou{' '}
+          <strong>% + R$ combinados</strong>, com data de validade, limite de usos e trava de uso
+          único por cliente.
         </p>
         <Button onClick={openNew}>
           <Plus className="h-4 w-4" />
@@ -211,11 +259,9 @@ export function AdminCouponsPanel() {
           <div className="grid gap-3 md:grid-cols-2">
             {couponsPage.visibleItems.map((c) => {
               const isExpired = Boolean(c.expires_at && new Date(c.expires_at).getTime() <= Date.now());
-              const isExhausted = c.max_uses !== null && c.used_count >= c.max_uses;
-              const discountLabel =
-                c.discount_type === 'percent'
-                  ? `${c.discount_value}% OFF`
-                  : `${formatCurrencyBrl(c.discount_value)} OFF`;
+              const totalActive = c.used_count + (c.reserved_count ?? 0);
+              const isExhausted = c.max_uses !== null && totalActive >= c.max_uses;
+              const discountLabel = formatCouponDiscountLabel(c);
               return (
                 <Card key={c.id} className="flex flex-col justify-between gap-3">
                   <div className="space-y-2">
@@ -247,12 +293,19 @@ export function AdminCouponsPanel() {
                           {c.campaign_source}
                         </span>
                       )}
+                      {c.single_use_per_user && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#ECF7F1] px-2 py-0.5 font-semibold text-[#1C6445]">
+                          <ShieldCheck className="h-3 w-3" />
+                          1x por cliente
+                        </span>
+                      )}
                       <span>
                         Usos: <strong>{c.used_count}</strong>
                         {c.max_uses !== null ? ` / ${c.max_uses}` : ' (ilimitado)'}
+                        {(c.reserved_count ?? 0) > 0 && ` (+${c.reserved_count} em andamento)`}
                       </span>
                       {c.expires_at && (
-                        <span>• Válido até {formatDateTimeSp(c.expires_at).date}</span>
+                        <span>• Válido até {formatDateTimeSp(c.expires_at).full}</span>
                       )}
                     </div>
                   </div>
@@ -305,7 +358,7 @@ export function AdminCouponsPanel() {
         open={open}
         onClose={() => setOpen(false)}
         title={editingId ? 'Editar Cupom' : 'Criar Cupom de Desconto'}
-        subtitle="Aplicável diretamente no checkout público ou via link ?cupom=CODIGO"
+        subtitle="Válido no checkout, links diretos, links de pagamento e renovação."
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -326,24 +379,27 @@ export function AdminCouponsPanel() {
 
           <Input
             label="Descrição interna / chamada"
-            placeholder="Ex.: Campanha Stories Maio — 10% de desconto"
+            placeholder="Ex.: Campanha Maio — 10% + R$ 50 de bônus"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Select
-              label="Tipo de desconto"
-              value={discountType}
-              onChange={(e) => setDiscountType(e.target.value as 'percent' | 'fixed')}
-            >
-              <option value="percent">Porcentagem (%)</option>
-              <option value="fixed">Valor fixo (R$)</option>
-            </Select>
+          <Select
+            label="Modelo de desconto"
+            value={discountType}
+            onChange={(e) => setDiscountType(e.target.value as CouponDiscountType)}
+          >
+            <option value="percent">Porcentagem (%)</option>
+            <option value="fixed">Valor fixo (R$)</option>
+            <option value="percent_and_fixed">Porcentagem + Valor fixo (% + R$)</option>
+          </Select>
 
-            {discountType === 'percent' ? (
+          <div
+            className={`grid gap-3 ${discountType === 'percent_and_fixed' ? 'sm:grid-cols-2' : 'grid-cols-1'}`}
+          >
+            {(discountType === 'percent' || discountType === 'percent_and_fixed') && (
               <Input
-                label="Percentual (%)"
+                label="Desconto percentual (%)"
                 type="number"
                 min={1}
                 max={95}
@@ -351,9 +407,14 @@ export function AdminCouponsPanel() {
                 onChange={(e) => setPercentValue(e.target.value)}
                 required
               />
-            ) : (
+            )}
+            {(discountType === 'fixed' || discountType === 'percent_and_fixed') && (
               <Input
-                label="Valor do desconto (R$)"
+                label={
+                  discountType === 'percent_and_fixed'
+                    ? 'Desconto fixo adicional (R$)'
+                    : 'Valor fixo de desconto (R$)'
+                }
                 inputMode="numeric"
                 value={fixedBrl}
                 onChange={(e) => setFixedBrl(formatCurrencyMask(e.target.value))}
@@ -362,32 +423,96 @@ export function AdminCouponsPanel() {
             )}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-[#E6D9C4] bg-[#FFFDF8] px-3 py-2 text-xs text-[#433946]">
+            Simulação em <strong>R$ 1.000,00</strong>: desconto de{' '}
+            <strong className="text-[#1C6445]">{formatCurrencyBrl(simTotalDiscount)}</strong> →
+            cliente paga <strong className="text-[#3E0049]">{formatCurrencyBrl(simFinalCents)}</strong>.
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-[#3E0049]">
+                Validade de uso (limite global)
+              </label>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { label: 'Uso único (1)', val: '1' },
+                  { label: '10 usos', val: '10' },
+                  { label: '50 usos', val: '50' },
+                  { label: 'Ilimitado', val: '' },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setMaxUses(preset.val)}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                      maxUses === preset.val
+                        ? 'bg-[#3E0049] text-white'
+                        : 'border border-[#DDD3C8] bg-white text-[#433946]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <Input
-              label="Limite de usos (opcional)"
+              label="Quantidade máxima de usos (vazio = ilimitado)"
               type="number"
               min={1}
               placeholder="Vazio = ilimitado"
               value={maxUses}
               onChange={(e) => setMaxUses(e.target.value)}
             />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
             <Input
-              label="Validade (opcional)"
+              label="Data de validade (opcional)"
               type="date"
               value={expiresDate}
               onChange={(e) => setExpiresDate(e.target.value)}
             />
+            <Input
+              label="Horário limite (Brasília)"
+              type="time"
+              value={expiresTime}
+              onChange={(e) => setExpiresTime(e.target.value)}
+              disabled={!expiresDate}
+            />
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-medium text-[#1F1722]">
-            <input
-              type="checkbox"
-              checked={active}
-              onChange={(e) => setActive(e.target.checked)}
-            />
-            <CheckCircle2 className="h-3.5 w-3.5 text-[#1C6445]" />
-            Cupom ativo para clientes no checkout
-          </label>
+          <div className="space-y-2 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-3">
+            <label className="flex items-start gap-2 text-xs font-medium text-[#1F1722]">
+              <input
+                type="checkbox"
+                checked={singleUsePerUser}
+                onChange={(e) => setSingleUsePerUser(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#3E0049]"
+              />
+              <span>
+                <strong className="flex items-center gap-1 text-[#3E0049]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#1C6445]" />
+                  Uso único por cliente (anti-fraude)
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-[#594E5C]">
+                  Bloqueia o mesmo CPF, e-mail ou conta de usar este cupom mais de 1 vez e impede
+                  múltiplos pedidos pendentes paralelos.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2 pt-1 text-xs font-medium text-[#1F1722]">
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+                className="h-4 w-4 accent-[#3E0049]"
+              />
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#1C6445]" />
+              Cupom ativo para clientes no checkout
+            </label>
+          </div>
 
           <Button type="submit" fullWidth size="lg" loading={saving}>
             {editingId ? 'Salvar alterações' : 'Criar cupom'}

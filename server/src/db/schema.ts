@@ -450,8 +450,11 @@ CREATE TABLE IF NOT EXISTS coupons (
   code TEXT NOT NULL UNIQUE,
   description TEXT NOT NULL DEFAULT '',
   campaign_source TEXT NOT NULL DEFAULT '',
-  discount_type TEXT NOT NULL CHECK(discount_type IN ('percent', 'fixed')),
-  discount_value INTEGER NOT NULL CHECK(discount_value > 0),
+  discount_type TEXT NOT NULL CHECK(discount_type IN ('percent', 'fixed', 'percent_and_fixed')),
+  discount_value INTEGER NOT NULL CHECK(discount_value >= 0),
+  discount_percent INTEGER NOT NULL DEFAULT 0,
+  discount_fixed_cents INTEGER NOT NULL DEFAULT 0,
+  single_use_per_user INTEGER NOT NULL DEFAULT 1,
   max_uses INTEGER,
   used_count INTEGER NOT NULL DEFAULT 0,
   expires_at TEXT,
@@ -461,6 +464,24 @@ CREATE TABLE IF NOT EXISTS coupons (
 );
 
 CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons(code);
+
+CREATE TABLE IF NOT EXISTS coupon_redemptions (
+  id TEXT PRIMARY KEY,
+  coupon_id TEXT NOT NULL REFERENCES coupons(id) ON DELETE CASCADE,
+  payment_id TEXT NOT NULL UNIQUE REFERENCES payments(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  customer_email TEXT NOT NULL DEFAULT '',
+  customer_cpf TEXT NOT NULL DEFAULT '',
+  discount_cents INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK(status IN ('reserved', 'redeemed', 'released')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_coupon ON coupon_redemptions(coupon_id, status);
+CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_user ON coupon_redemptions(coupon_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_email ON coupon_redemptions(coupon_id, customer_email);
+CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_cpf ON coupon_redemptions(coupon_id, customer_cpf);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,
@@ -729,6 +750,57 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!overrideCols.includes('is_gift')) {
       await db.exec('ALTER TABLE user_content_overrides ADD COLUMN is_gift INTEGER NOT NULL DEFAULT 0');
     }
+
+    const couponMaster = await db.get<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'coupons' LIMIT 1",
+    );
+    const couponCols = (await db.all<{ name: string }>('PRAGMA table_info(coupons)')).map((c) => c.name);
+    if (
+      (couponMaster?.sql && !couponMaster.sql.includes('percent_and_fixed')) ||
+      !couponCols.includes('discount_percent') ||
+      !couponCols.includes('discount_fixed_cents') ||
+      !couponCols.includes('single_use_per_user')
+    ) {
+      await db.exec('PRAGMA foreign_keys = OFF');
+      try {
+        await db.exec(`
+          CREATE TABLE coupons_v2 (
+            id TEXT PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL DEFAULT '',
+            campaign_source TEXT NOT NULL DEFAULT '',
+            discount_type TEXT NOT NULL CHECK(discount_type IN ('percent', 'fixed', 'percent_and_fixed')),
+            discount_value INTEGER NOT NULL CHECK(discount_value >= 0),
+            discount_percent INTEGER NOT NULL DEFAULT 0,
+            discount_fixed_cents INTEGER NOT NULL DEFAULT 0,
+            single_use_per_user INTEGER NOT NULL DEFAULT 1,
+            max_uses INTEGER,
+            used_count INTEGER NOT NULL DEFAULT 0,
+            expires_at TEXT,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          INSERT INTO coupons_v2 (
+            id, code, description, campaign_source, discount_type, discount_value,
+            discount_percent, discount_fixed_cents, single_use_per_user,
+            max_uses, used_count, expires_at, active, created_at, updated_at
+          )
+          SELECT
+            id, code, description, campaign_source, discount_type, discount_value,
+            CASE WHEN discount_type = 'percent' THEN discount_value ELSE 0 END,
+            CASE WHEN discount_type = 'fixed' THEN discount_value ELSE 0 END,
+            1,
+            max_uses, used_count, expires_at, active, created_at, updated_at
+          FROM coupons;
+          DROP TABLE coupons;
+          ALTER TABLE coupons_v2 RENAME TO coupons;
+          CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons(code);
+        `);
+      } finally {
+        await db.exec('PRAGMA foreign_keys = ON');
+      }
+    }
   } else {
     await db.exec(POSTGRES_SCHEMA_SQL);
     await db.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS cpf TEXT DEFAULT ''");
@@ -770,6 +842,21 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec(
       'ALTER TABLE user_content_overrides ADD COLUMN IF NOT EXISTS is_gift INTEGER NOT NULL DEFAULT 0',
     );
+    await db.exec('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS discount_percent INTEGER NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS discount_fixed_cents INTEGER NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS single_use_per_user INTEGER NOT NULL DEFAULT 1');
+    await db.exec('ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_discount_type_check');
+    await db.exec(
+      "ALTER TABLE coupons ADD CONSTRAINT coupons_discount_type_check CHECK (discount_type IN ('percent', 'fixed', 'percent_and_fixed'))",
+    );
+    await db.exec('ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_discount_value_check');
+    await db.exec('ALTER TABLE coupons ADD CONSTRAINT coupons_discount_value_check CHECK (discount_value >= 0)');
+    await db.exec(
+      "UPDATE coupons SET discount_percent = discount_value WHERE discount_type = 'percent' AND discount_percent = 0",
+    );
+    await db.exec(
+      "UPDATE coupons SET discount_fixed_cents = discount_value WHERE discount_type = 'fixed' AND discount_fixed_cents = 0",
+    );
 
     // Supabase defense-in-depth: if running on Supabase (role `anon` exists and app user bypasses RLS),
     // automatically enable RLS without public policies so PostgREST Data API cannot expose any table.
@@ -798,6 +885,51 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     } catch (err) {
       console.warn('[DB SECURITY] Aviso ao configurar RLS no Postgres:', err);
     }
+  }
+
+  // Backfill historical coupon-linked payments into coupon_redemptions safely
+  const missingRedemptions = await db.all<{
+    payment_id: string;
+    coupon_id: string;
+    user_id: string | null;
+    email: string | null;
+    cpf: string | null;
+    discount_cents: number | null;
+    status: string;
+    created_at: string;
+    updated_at: string;
+  }>(
+    `SELECT p.id AS payment_id, p.coupon_id, p.user_id, u.email, u.cpf,
+            p.discount_cents, p.status, p.created_at, p.updated_at
+     FROM payments p
+     LEFT JOIN users u ON u.id = p.user_id
+     LEFT JOIN coupon_redemptions cr ON cr.payment_id = p.id
+     WHERE p.coupon_id IS NOT NULL AND cr.id IS NULL`,
+  );
+  for (const r of missingRedemptions) {
+    const mappedStatus =
+      r.status === 'approved' || r.status === 'refunded'
+        ? 'redeemed'
+        : r.status === 'pending'
+          ? 'reserved'
+          : 'released';
+    await db.run(
+      `INSERT INTO coupon_redemptions (
+         id, coupon_id, payment_id, user_id, customer_email, customer_cpf,
+         discount_cents, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (payment_id) DO NOTHING`,
+      `${r.coupon_id.slice(0, 8)}-${r.payment_id.slice(0, 16)}`,
+      r.coupon_id,
+      r.payment_id,
+      r.user_id,
+      (r.email ?? '').trim().toLowerCase(),
+      (r.cpf ?? '').replace(/\D/g, ''),
+      Number(r.discount_cents ?? 0),
+      mappedStatus,
+      r.created_at,
+      r.updated_at,
+    );
   }
 
   const existingCustomPlaceholder = await db.get<{ id: string }>(
