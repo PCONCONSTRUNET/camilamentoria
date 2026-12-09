@@ -8,6 +8,8 @@ export const ROOT_DIR = path.resolve(__dirname, '../../..');
 
 dotenv.config({ path: path.join(ROOT_DIR, '.env') });
 
+const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
 function resolveFromRoot(p: string | undefined, fallback: string): string {
   const target = p && p.trim().length > 0 ? p.trim() : fallback;
   return path.isAbsolute(target) ? target : path.resolve(ROOT_DIR, target);
@@ -23,8 +25,14 @@ export const env = {
 
   databaseUrl: (process.env.DATABASE_URL ?? '').trim(),
   databasePath: resolveFromRoot(process.env.DATABASE_PATH, './data/camila-mentoria.db'),
-  uploadsDir: resolveFromRoot(process.env.UPLOADS_DIR, './uploads'),
-  backupsDir: resolveFromRoot(process.env.BACKUPS_DIR, './backups'),
+  uploadsDir: resolveFromRoot(
+    process.env.UPLOADS_DIR,
+    isServerlessRuntime ? '/tmp/uploads' : './uploads',
+  ),
+  backupsDir: resolveFromRoot(
+    process.env.BACKUPS_DIR,
+    isServerlessRuntime ? '/tmp/backups' : './backups',
+  ),
   clientDistDir: resolveFromRoot(process.env.CLIENT_DIST_DIR, './client/dist'),
 
   sessionSecret: process.env.SESSION_SECRET ?? 'dev-session-secret-change-in-production-32bytes',
