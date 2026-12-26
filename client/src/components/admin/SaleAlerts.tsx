@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { PartyPopper, X } from 'lucide-react';
+import { PartyPopper, Volume2, X } from 'lucide-react';
 import { apiFetch, formatCurrencyBrl } from '../../lib/api';
 import { isSaleSoundMuted, playSaleSound, unlockSaleSound } from '../../lib/saleSound';
 
@@ -17,6 +17,7 @@ export const TEST_SALE_EVENT = 'cim:admin-test-sale';
 /** Announces newly approved payments, with a chime, on whichever admin page is open. */
 export function SaleAlerts({ onSale }: { onSale: () => void }) {
   const [alerts, setAlerts] = useState<SaleAlertItem[]>([]);
+  const [soundBlocked, setSoundBlocked] = useState(false);
   const onSaleRef = useRef(onSale);
   onSaleRef.current = onSale;
 
@@ -24,10 +25,24 @@ export function SaleAlerts({ onSale }: { onSale: () => void }) {
     const seen = new Set<string>();
     let since = '';
     let busy = false;
+    let missedSound = false;
+
+    async function handleInteraction() {
+      if (!(await unlockSaleSound())) return;
+      setSoundBlocked(false);
+      if (missedSound) {
+        missedSound = false;
+        void playSaleSound(); // A sale arrived while the browser was still blocking sound
+      }
+    }
 
     function announce(items: SaleAlertItem[]) {
       setAlerts((prev) => [...items, ...prev].slice(0, 4));
-      if (!isSaleSoundMuted()) playSaleSound();
+      if (isSaleSoundMuted()) return;
+      void playSaleSound().then((played) => {
+        missedSound = !played;
+        setSoundBlocked(!played);
+      });
     }
 
     async function poll() {
@@ -63,15 +78,17 @@ export function SaleAlerts({ onSale }: { onSale: () => void }) {
       ]);
     }
 
+    // Tell right away when the browser is blocking sound, instead of only when a sale is missed
+    if (!isSaleSoundMuted()) void unlockSaleSound().then((ok) => setSoundBlocked(!ok));
     void poll();
     const timer = window.setInterval(() => void poll(), POLL_MS);
-    window.addEventListener('pointerdown', unlockSaleSound);
-    window.addEventListener('keydown', unlockSaleSound);
+    window.addEventListener('pointerdown', handleInteraction);
+    window.addEventListener('keydown', handleInteraction);
     window.addEventListener(TEST_SALE_EVENT, handleTest);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener('pointerdown', unlockSaleSound);
-      window.removeEventListener('keydown', unlockSaleSound);
+      window.removeEventListener('pointerdown', handleInteraction);
+      window.removeEventListener('keydown', handleInteraction);
       window.removeEventListener(TEST_SALE_EVENT, handleTest);
     };
   }, []);
@@ -86,8 +103,20 @@ export function SaleAlerts({ onSale }: { onSale: () => void }) {
     };
   }, [alerts.length]);
 
-  if (alerts.length === 0) return null;
+  const soundButton = soundBlocked && (
+    <button
+      type="button"
+      className="fixed bottom-24 right-4 z-[60] flex items-center gap-2 rounded-full bg-[#C98C0E] px-4 py-2.5 text-sm font-semibold text-white shadow-lg lg:bottom-6"
+    >
+      <Volume2 className="h-4 w-4" />
+      Clique para ativar o som das vendas
+    </button>
+  );
+
+  if (alerts.length === 0) return <>{soundButton}</>;
   return (
+    <>
+    {soundButton}
     <div
       role="alert"
       className="fixed inset-x-3 top-3 z-[70] flex flex-col gap-2 sm:left-auto sm:right-5 sm:top-5 sm:w-96"
@@ -125,5 +154,6 @@ export function SaleAlerts({ onSale }: { onSale: () => void }) {
         </div>
       ))}
     </div>
+    </>
   );
 }
