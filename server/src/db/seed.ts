@@ -16,6 +16,16 @@ export async function ensureStandardOnboardingCurriculum(db: DbClient): Promise<
     'SELECT id, title FROM modules ORDER BY sort_order ASC, created_at ASC',
   );
 
+  // Create the standard modules only once: if the admin later deletes them all, they stay deleted
+  const seedState = await db.get<{ onboarding_seeded: number }>(
+    'SELECT onboarding_seeded FROM platform_settings WHERE id = 1',
+  );
+  if (seedState?.onboarding_seeded !== 1) {
+    await db.run('UPDATE platform_settings SET onboarding_seeded = 1 WHERE id = 1');
+  } else if (existingModules.length === 0) {
+    return;
+  }
+
   // Case 1: Fresh database with no modules -> create standard 2-module curriculum
   if (existingModules.length === 0) {
     const mod1 = newId();

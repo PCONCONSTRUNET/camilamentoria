@@ -15,6 +15,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { apiFetch, ApiError } from '../../lib/api';
 import { uploadFileSmart } from '../../lib/r2Upload';
@@ -122,6 +123,32 @@ export function AdminContentsPage() {
   const [lStatus, setLStatus] = useState<'draft' | 'published'>('published');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadPercent, setUploadPercent] = useState(0);
+
+  const [deleteTarget, setDeleteTarget] = useState<{
+    kind: 'module' | 'lesson';
+    id: string;
+    title: string;
+    lessonCount: number;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    const isModule = deleteTarget.kind === 'module';
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/admin/${isModule ? 'modules' : 'lessons'}/${deleteTarget.id}`, {
+        method: 'DELETE',
+      });
+      setDeleteTarget(null);
+      showToast(isModule ? 'Módulo excluído.' : 'Aula excluída.', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao excluir.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function loadAll() {
     const [cRes, catRes, pRes, stRes] = await Promise.all([
@@ -510,6 +537,22 @@ export function AdminContentsPage() {
                   <Plus className="h-4 w-4" />
                   Aula
                 </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Excluir ${mod.title}`}
+                  onClick={() =>
+                    setDeleteTarget({
+                      kind: 'module',
+                      id: mod.id,
+                      title: mod.title,
+                      lessonCount: mod.lessons.length,
+                    })
+                  }
+                >
+                  <Trash2 className="h-4 w-4 text-[#9E2A3B]" />
+                  <span className="text-[#9E2A3B]">Excluir</span>
+                </Button>
               </div>
             </div>
 
@@ -600,10 +643,10 @@ export function AdminContentsPage() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={async () => {
-                          await apiFetch(`/api/admin/lessons/${l.id}`, { method: 'DELETE' });
-                          await loadAll();
-                        }}
+                        aria-label={`Excluir ${l.title}`}
+                        onClick={() =>
+                          setDeleteTarget({ kind: 'lesson', id: l.id, title: l.title, lessonCount: 0 })
+                        }
                       >
                         <Trash2 className="h-3.5 w-3.5 text-[#9E2A3B]" />
                       </Button>
@@ -615,6 +658,22 @@ export function AdminContentsPage() {
           </Card>
         ))}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title={deleteTarget?.kind === 'module' ? 'Excluir módulo?' : 'Excluir aula?'}
+        message={
+          deleteTarget
+            ? `"${deleteTarget.title}" será excluíd${deleteTarget.kind === 'module' ? 'o' : 'a'} definitivamente${
+                deleteTarget.lessonCount > 0 ? `, junto com ${deleteTarget.lessonCount} aula(s)` : ''
+              }. O progresso e as respostas das alunas nesse conteúdo também serão apagados.`
+            : ''
+        }
+        confirmLabel="Excluir definitivamente"
+      />
 
       {/* Module Modal */}
       <BottomSheet open={modOpen} onClose={() => setModOpen(false)} title={editModId ? 'Editar Módulo' : 'Novo Módulo'}>

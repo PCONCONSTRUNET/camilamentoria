@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createDatabase, ensureAdminAccount } from '../src/db/connection.js';
-import { seedDevelopmentData } from '../src/db/seed.js';
+import { ensureStandardOnboardingCurriculum, seedDevelopmentData } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
 import { createDatabaseBackup } from '../src/db/backup.js';
 import { GoogleCalendarMeetProvider } from '../src/services/conference/GoogleCalendarMeetProvider.js';
@@ -3167,4 +3167,32 @@ test('Promotional price: original price is shown publicly but only the promotion
     server.close();
     await db.close();
   }
+});
+
+test('Admin deletes modules for good: lessons go along and defaults are not recreated on restart', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    await ensureStandardOnboardingCurriculum(db); // server start
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const del = (id: string) =>
+      fetch(`${baseUrl}/api/admin/modules/${id}`, { method: 'DELETE', headers: { Cookie: admin.cookie } });
+    const modules = await db.all<{ id: string }>('SELECT id FROM modules');
+    assert.ok(modules.length > 0);
+    for (const m of modules) assert.equal((await del(m.id)).status, 200);
+    assert.equal((await del(modules[0].id)).status, 404);
+
+    await ensureStandardOnboardingCurriculum(db); // next server start
+    assert.equal((await db.all('SELECT id FROM modules')).length, 0);
+    assert.equal((await db.all('SELECT id FROM lessons')).length, 0);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Fresh database still receives the standard onboarding modules', async () => {
+  const db = await createDatabase(':memory:');
+  await ensureStandardOnboardingCurriculum(db);
+  assert.equal((await db.all('SELECT id FROM modules')).length, 2);
+  await db.close();
 });

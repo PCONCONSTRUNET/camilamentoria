@@ -663,7 +663,25 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
 
   router.delete('/modules/:id', async (req, res, next) => {
     try {
-      await getDb().run('DELETE FROM modules WHERE id = ?', req.params.id);
+      const db = getDb();
+      const existing = await db.get<{ title: string }>(
+        'SELECT title FROM modules WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Módulo não encontrado.' });
+        return;
+      }
+      await db.run('DELETE FROM modules WHERE id = ?', req.params.id);
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'module.deleted',
+        entityType: 'module',
+        entityId: req.params.id,
+        summary: `Módulo excluído: ${existing.title}`,
+        ipAddress: req.ip,
+      });
       res.json({ ok: true });
     } catch (err) {
       next(err);
@@ -908,7 +926,25 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
 
   router.delete('/lessons/:id', async (req, res, next) => {
     try {
-      await getDb().run('DELETE FROM lessons WHERE id = ?', req.params.id);
+      const db = getDb();
+      const existing = await db.get<{ title: string }>(
+        'SELECT title FROM lessons WHERE id = ?',
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Aula não encontrada.' });
+        return;
+      }
+      await db.run('DELETE FROM lessons WHERE id = ?', req.params.id);
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'lesson.deleted',
+        entityType: 'lesson',
+        entityId: req.params.id,
+        summary: `Aula excluída: ${existing.title}`,
+        ipAddress: req.ip,
+      });
       res.json({ ok: true });
     } catch (err) {
       next(err);
