@@ -349,7 +349,9 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       throw new CardNotChargedError(
         res.status >= 500
           ? 'O Mercado Pago está instável no momento. Aguarde um instante e tente de novo, ou pague com Pix.'
-          : 'O Mercado Pago não aceitou este cartão. Confira número, validade, CVV e CPF do titular, use outro cartão ou pague com Pix.',
+          : /\b(10102|10111):/.test(detail)
+            ? 'O Mercado Pago não aceita este cartão para compras no crédito. Use outro cartão de crédito ou pague com Pix.'
+            : 'O Mercado Pago não aceitou este cartão. Confira número, validade, CVV e CPF do titular, use outro cartão ou pague com Pix.',
         detail,
       );
     }

@@ -3589,7 +3589,7 @@ test('Card issuer rejected by Mercado Pago falls back to the next one and keeps 
     tried.push(issuer_id);
     keys.add((init.headers as Record<string, string>)['X-Idempotency-Key']);
     if (accepts !== null && issuer_id === accepts) return Response.json({ id: 777, status: 'approved' }, { status: 201 });
-    return Response.json({ message: 'bad', cause: [{ code: 10114, description: problem }] }, { status: 400 });
+    return Response.json({ message: 'bad', cause: [{ code: 10111, description: problem }] }, { status: 400 });
   }) as typeof fetch;
   try {
     const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
@@ -3610,10 +3610,11 @@ test('Card issuer rejected by Mercado Pago falls back to the next one and keeps 
     const failed = await pay();
     assert.equal(failed.code, 422);
     assert.doesNotMatch(failed.body.error, /BIN/);
+    assert.match(failed.body.error, /outro cartão de crédito/);
     assert.deepEqual(tried, [99, 25, undefined]);
     assert.equal(keys.size, 3);
     const row = await db.get<{ notes: string; status: string }>('SELECT notes, status FROM payments WHERE id = ?', payment.id);
-    assert.match(row!.notes, /elo.*10114: The sent BIN/);
+    assert.match(row!.notes, /elo.*10111: The sent BIN/);
     assert.equal(row!.status, 'pending');
 
     // Unrelated problems are not retried
