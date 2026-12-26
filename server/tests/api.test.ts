@@ -3262,15 +3262,21 @@ test('Clearing test payments keeps real gateway charges, client accounts and gra
 test('Package order: one-time setup puts Novo Ciclo first, new packages go last and admin can reorder', async () => {
   const { db, server, baseUrl } = await startTestServer();
   try {
-    await db.run("UPDATE products SET name = 'Sessão Online' WHERE featured = 1");
-    await db.run("UPDATE products SET name = 'Mentoria ELO Novo Ciclo' WHERE featured = 0 AND id != 'custom-link-avulso'");
-    await db.run('UPDATE platform_settings SET products_order_ready = 0');
-    await initializeSchema(db);
+    // Both real packages carry "Novo ciclo"; a database already on version 1 must be corrected too
+    await db.run("UPDATE products SET name = 'Sessão Online - Novo ciclo', sort_order = 1 WHERE featured = 1");
+    await db.run("UPDATE products SET name = 'Mentoria Elo - Novo ciclo', sort_order = 2 WHERE featured = 0 AND id != 'custom-link-avulso'");
+    for (const version of [0, 1]) {
+      await db.run("UPDATE products SET sort_order = CASE WHEN name LIKE 'Mentoria%' THEN 2 ELSE 1 END WHERE id != 'custom-link-avulso'");
+      await db.run('UPDATE platform_settings SET products_order_ready = ?', version);
+      await initializeSchema(db);
+      const first = await db.get<{ name: string }>('SELECT name FROM products ORDER BY sort_order LIMIT 1');
+      assert.equal(first?.name, 'Mentoria Elo - Novo ciclo');
+    }
     const names = async () => {
       const res = await fetch(`${baseUrl}/api/public/products`);
       return ((await res.json()) as { products: Array<{ id: string; name: string }> }).products;
     };
-    assert.deepEqual((await names()).map((p) => p.name), ['Mentoria ELO Novo Ciclo', 'Sessão Online']);
+    assert.deepEqual((await names()).map((p) => p.name), ['Mentoria Elo - Novo ciclo', 'Sessão Online - Novo ciclo']);
 
     const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
     const headers = { 'Content-Type': 'application/json', Cookie: admin.cookie };
@@ -3288,7 +3294,7 @@ test('Package order: one-time setup puts Novo Ciclo first, new packages go last 
     });
     assert.equal(reorder.status, 200);
     await initializeSchema(db); // later releases keep the admin's order
-    assert.deepEqual((await names()).map((p) => p.name), ['Pacote Extra', 'Mentoria ELO Novo Ciclo', 'Sessão Online']);
+    assert.deepEqual((await names()).map((p) => p.name), ['Pacote Extra', 'Mentoria Elo - Novo ciclo', 'Sessão Online - Novo ciclo']);
 
     const cached = await fetch(`${baseUrl}/api/public/products?cached=1`);
     assert.match(cached.headers.get('cache-control') ?? '', /s-maxage=60/);

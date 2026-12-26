@@ -1156,24 +1156,25 @@ export async function initializeSchema(db: DbClient): Promise<void> {
 
 /**
  * Runs once: turns the former implicit order (featured, then newest) into explicit positions the
- * admin can rearrange, with the "Novo Ciclo" mentorship first as requested by the owner.
+ * admin can rearrange, with the "Mentoria ... Novo Ciclo" package first as requested by the owner.
+ * Version 2 repeats the placement because version 1 also matched "Sessão Online - Novo ciclo".
  */
 async function initializeProductOrder(db: DbClient): Promise<void> {
   const state = await db.get<{ products_order_ready: number }>(
     'SELECT products_order_ready FROM platform_settings WHERE id = 1',
   );
-  if (!state || state.products_order_ready === 1) return;
+  if (!state || state.products_order_ready >= 2) return;
 
   const rows = await db.all<{ id: string; name: string }>(
     `SELECT id, name FROM products WHERE id != 'custom-link-avulso'
-     ORDER BY featured DESC, sort_order ASC, created_at DESC`,
+     ORDER BY ${state.products_order_ready === 0 ? 'featured DESC, ' : ''}sort_order ASC, created_at DESC`,
   );
-  const isNewCycle = (p: { name: string }) => p.name.toLowerCase().includes('novo ciclo');
-  const ordered = [...rows.filter(isNewCycle), ...rows.filter((p) => !isNewCycle(p))];
+  const isFirst = (p: { name: string }) => /mentoria.*novo ciclo/i.test(p.name);
+  const ordered = [...rows.filter(isFirst), ...rows.filter((p) => !isFirst(p))];
   for (const [index, p] of ordered.entries()) {
     await db.run('UPDATE products SET sort_order = ? WHERE id = ?', index + 1, p.id);
   }
-  await db.run('UPDATE platform_settings SET products_order_ready = 1 WHERE id = 1');
+  await db.run('UPDATE platform_settings SET products_order_ready = 2 WHERE id = 1');
 }
 
 /** Release whose migrations already ran on this database (empty when unknown). */
