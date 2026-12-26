@@ -23,7 +23,7 @@ export interface PurchaseEmailData {
   /** For buyers who paid through a link and never chose a password. */
   setPasswordUrl: string | null;
   whatsappUrl: string | null;
-  logoUrl: string;
+  headerImageUrl: string;
 }
 
 function escapeHtml(value: string): string {
@@ -89,43 +89,47 @@ export function buildPurchaseEmail(data: PurchaseEmailData): {
   ].join('\n');
 
   const button = (href: string, label: string, background: string) =>
-    `<a href="${escapeHtml(href)}" style="display:block;padding:14px 20px;border-radius:12px;background:${background};color:#ffffff;font-size:16px;font-weight:bold;text-align:center;text-decoration:none">${label}</a>`;
+    `<a href="${escapeHtml(href)}" style="display:block;padding:13px 16px;border-radius:12px;background:${background};color:#ffffff;font-size:16px;font-weight:bold;text-align:center;text-decoration:none">${label}</a>`;
+
+  const headline = data.accessUrl
+    ? `${firstName ? `${firstName}, seu` : 'Seu'} acesso está liberado!`
+    : `${firstName ? `${firstName}, seu` : 'Seu'} pagamento foi aprovado!`;
+  const smallPrint = [
+    `${formatDateTimeBr(data.paidAt).full} · Pedido ${data.orderCode}`,
+    ...(data.accessUrl && data.accessExpiresAt
+      ? [`Acesso até ${formatDateTimeBr(data.accessExpiresAt).date}`]
+      : []),
+  ];
 
   const accessHtml = data.accessUrl
-    ? `<div style="margin:24px 0 0">${button(data.accessUrl, 'Acessar meu conteúdo', '#3E0049')}</div>
-       <p style="margin:16px 0 0;font-size:14px;line-height:1.6;color:#433946">Seu login: <strong>${escapeHtml(data.customerEmail)}</strong><br>${
-         data.setPasswordUrl
-           ? `Primeiro acesso ou esqueceu a senha? <a href="${escapeHtml(data.setPasswordUrl)}" style="color:#3E0049;font-weight:bold">Crie sua senha aqui</a> (link válido por ${SET_PASSWORD_LINK_DAYS} dias).`
-           : escapeHtml(passwordHint)
-       }</p>`
+    ? `<div style="margin:18px 0 0">${button(data.accessUrl, 'Acessar meu conteúdo', '#3E0049')}</div>
+      <p style="margin:12px 0 0;font-size:13px;line-height:1.5;text-align:center;color:#433946">Seu login: <strong>${escapeHtml(data.customerEmail)}</strong><br>${
+        data.setPasswordUrl
+          ? `Primeiro acesso? <a href="${escapeHtml(data.setPasswordUrl)}" style="color:#3E0049;font-weight:bold">Crie sua senha aqui</a> (válido por ${SET_PASSWORD_LINK_DAYS} dias)`
+          : 'Use a senha que você criou na compra.'
+      }</p>`
     : '';
 
   const whatsappHtml = data.whatsappUrl
-    ? `<div style="margin:24px 0 0;padding:20px 0 0;border-top:1px solid #EFEAE4">
-         <p style="margin:0 0 12px;font-size:14px;color:#433946">Ficou com alguma dúvida? Fale com a gente:</p>
-         ${button(data.whatsappUrl, 'Falar no WhatsApp', '#157A43')}
-       </div>`
+    ? `<p style="margin:16px 0 0;padding:14px 0 0;border-top:1px solid #EFEAE4;font-size:14px;text-align:center;color:#433946">Precisa de ajuda? <a href="${escapeHtml(data.whatsappUrl)}" style="color:#157A43;font-weight:bold">Fale no WhatsApp</a></p>`
     : '';
 
+  // The header is one picture with its own background: Gmail's dark mode recolors the rest of the
+  // e-mail, and a logo laid over a recolored background ends up boxed or unreadable.
   const html = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pagamento aprovado</title></head>
-<body style="margin:0;padding:24px 12px;background:#FAF8F5;font-family:Arial,Helvetica,sans-serif;color:#1F1722">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #DFD2E3;border-radius:16px;overflow:hidden">
-    <div style="padding:24px;background:#ffffff;border-top:6px solid #3E0049;border-bottom:1px solid #EFEAE4;text-align:center">
-      <img src="${escapeHtml(data.logoUrl)}" width="220" height="73" alt="Mentoria ELO" style="display:inline-block;width:220px;height:auto;border:0;color:#3E0049;font-family:Georgia,serif;font-size:24px">
-    </div>
-    <div style="padding:24px">
-      <h1 style="margin:0;font-family:Georgia,serif;font-size:26px;line-height:1.3;color:#3E0049">Pagamento aprovado</h1>
-      <p style="margin:12px 0 20px;font-size:16px;line-height:1.6;color:#433946">${escapeHtml(greeting)} ${escapeHtml(intro)}</p>
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px">
-        ${details
-          .map(
-            ([label, value]) =>
-              `<tr><td style="padding:10px 12px 10px 0;border-bottom:1px solid #EFEAE4;color:#665B69">${escapeHtml(label)}</td><td align="right" style="padding:10px 0;border-bottom:1px solid #EFEAE4;font-weight:bold">${escapeHtml(value)}</td></tr>`,
-          )
-          .join('\n        ')}
-      </table>
+<body style="margin:0;padding:12px 8px;background:#FAF8F5;font-family:Arial,Helvetica,sans-serif;color:#1F1722">
+  <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #DFD2E3;border-radius:16px;overflow:hidden">
+    <img src="${escapeHtml(data.headerImageUrl)}" width="480" alt="Mentoria ELO" style="display:block;width:100%;height:auto;border:0;color:#3E0049;font-family:Georgia,serif;font-size:24px;text-align:center">
+    <div style="padding:20px">
+      <h1 style="margin:0;font-family:Georgia,serif;font-size:22px;line-height:1.25;text-align:center;color:#3E0049">${escapeHtml(headline)}</h1>
+      <p style="margin:6px 0 16px;font-size:14px;line-height:1.5;text-align:center;color:#433946">Pagamento aprovado. Que bom ter você aqui!</p>
+      <div style="padding:14px 16px;border:1px solid #E3D0E8;border-radius:12px;background:#FAF6FB;text-align:center">
+        <div style="font-size:15px;font-weight:bold;line-height:1.35">${escapeHtml(data.productName)}</div>
+        <div style="margin:4px 0 0;font-size:15px;color:#433946"><strong style="color:#3E0049">${escapeHtml(formatBrl(data.amountCents))}</strong> &middot; ${escapeHtml(paymentMethodLabel(data.paymentMethod, data.installments))}</div>
+        <div style="margin:6px 0 0;font-size:12px;line-height:1.5;color:#665B69">${smallPrint.map(escapeHtml).join('<br>')}</div>
+      </div>
       ${accessHtml}
       ${whatsappHtml}
     </div>
@@ -179,7 +183,7 @@ export async function sendPurchaseEmailSample(
       : null,
     setPasswordUrl: null,
     whatsappUrl: whatsappDigits ? `https://wa.me/${whatsappDigits}` : null,
-    logoUrl: `${appUrl}/brand/logo-email.png`,
+    headerImageUrl: `${appUrl}/brand/email-topo.jpg`,
   });
   const { delivered } = await sendEmail({
     to,
@@ -257,7 +261,7 @@ export async function sendPurchaseApprovedEmail(db: DbClient, paymentId: string)
       accessUrl: hasAccess ? `${appUrl}/membros/login` : null,
       accessExpiresAt: row.expires_at,
       setPasswordUrl,
-      logoUrl: `${appUrl}/brand/logo-email.png`,
+      headerImageUrl: `${appUrl}/brand/email-topo.jpg`,
       whatsappUrl: whatsappDigits ? `https://wa.me/${whatsappDigits}` : null,
     });
 
