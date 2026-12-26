@@ -18,7 +18,7 @@ export function createPublicRouter(getDb: () => DbClient): Router {
     res.json({ status: 'ok', timezone: env.timezone, environment: env.nodeEnv, db: getDb().kind });
   });
 
-  router.get('/config', async (_req, res, next) => {
+  router.get('/config', async (req, res, next) => {
     try {
       const db = getDb();
       const [settings] = await Promise.all([
@@ -36,6 +36,9 @@ export function createPublicRouter(getDb: () => DbClient): Router {
       }));
 
       const vapid = getPublicVapidKey();
+      if (req.query.cached === '1') {
+        res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400');
+      }
 
       res.json({
         platformName: settings.platform_name,

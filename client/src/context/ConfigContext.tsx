@@ -48,16 +48,20 @@ export interface PublicConfig {
 
 interface ConfigContextValue {
   config: PublicConfig | null;
+  /** False until the settings arrive (or fail), so nothing is presented as missing too early. */
+  configReady: boolean;
   refreshConfig: () => Promise<void>;
 }
 
 const ConfigContext = createContext<ConfigContextValue>({
   config: null,
+  configReady: false,
   refreshConfig: async () => {},
 });
 
 export function ConfigProvider({ children }: { children: React.ReactNode }) {
   const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [configReady, setConfigReady] = useState(false);
 
   async function refreshConfig() {
     try {
@@ -65,10 +69,19 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
       setConfig(data);
     } catch {
       // Keep graceful defaults
+    } finally {
+      setConfigReady(true);
     }
   }
 
   useEffect(() => {
+    // The CDN copy shows the page at once; the live settings replace it as soon as they arrive
+    apiFetch<PublicConfig>('/api/public/config?cached=1')
+      .then((data) => {
+        setConfig((live) => live ?? data);
+        setConfigReady(true);
+      })
+      .catch(() => {});
     void refreshConfig();
   }, []);
 
@@ -78,7 +91,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   }, [config?.platformName]);
 
   return (
-    <ConfigContext.Provider value={{ config, refreshConfig }}>
+    <ConfigContext.Provider value={{ config, configReady, refreshConfig }}>
       {children}
     </ConfigContext.Provider>
   );

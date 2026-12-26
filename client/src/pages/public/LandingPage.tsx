@@ -64,7 +64,7 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage() {
-  const { config } = useConfig();
+  const { config, configReady } = useConfig();
   const [products, setProducts] = useState<PublicProduct[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [mentorCertificates, setMentorCertificates] = useState<MentorCertificate[]>([]);
@@ -415,6 +415,7 @@ export function LandingPage() {
           </div>
           <IntroVideoPlayer
             url={config?.introVideo?.url ?? ''}
+            loading={!configReady}
             title={config?.introVideo?.title || 'Apresentação Camila Machado Mentoria'}
           />
         </Card>

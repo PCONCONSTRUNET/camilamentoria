@@ -5,13 +5,15 @@ import { parseVideoLink } from '../../lib/videoLink';
 interface IntroVideoPlayerProps {
   url: string;
   title?: string;
+  /** The video address is still being fetched: do not announce it as "coming soon". */
+  loading?: boolean;
 }
 
 /**
  * Shared responsive 16:9 presentation video player for the Landing Page
  * and Admin Settings preview (supports YouTube, Vimeo, and uploaded MP4/WebM).
  */
-export function IntroVideoPlayer({ url, title }: IntroVideoPlayerProps) {
+export function IntroVideoPlayer({ url, title, loading = false }: IntroVideoPlayerProps) {
   const parsed = parseVideoLink(url);
 
   if (!parsed) {
@@ -30,7 +32,7 @@ export function IntroVideoPlayer({ url, title }: IntroVideoPlayerProps) {
           <Play className="ml-0.5 h-6 w-6 fill-current" />
         </span>
 
-        <div className="relative mt-3 space-y-1">
+        <div className={`relative mt-3 space-y-1 ${loading ? 'invisible' : ''}`} aria-busy={loading}>
           <span className="inline-block rounded-full border border-[#C98C0E]/50 bg-[#290031]/60 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#F5D68B]">
             Em breve disponível
           </span>
