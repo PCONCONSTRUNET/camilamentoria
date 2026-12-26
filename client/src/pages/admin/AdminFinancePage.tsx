@@ -27,6 +27,7 @@ import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { ReceiptPreviewModal } from '../../components/receipts/ReceiptPreviewModal';
 import { AdminPaymentLinksPanel } from '../../components/admin/AdminPaymentLinksPanel';
+import { ClearTestPaymentsButton } from '../../components/admin/ClearTestPaymentsButton';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import type { ReceiptDocumentInput } from '../../lib/receiptGenerator';
 import {
@@ -1174,6 +1175,8 @@ export function AdminFinancePage() {
           </Button>
         </form>
       </BottomSheet>
+
+      {financeTab === 'overview' && <ClearTestPaymentsButton onCleared={() => loadAll()} />}
 
       <ReceiptPreviewModal
         open={Boolean(receiptModal)}

@@ -159,6 +159,25 @@ function buildFinancePaymentsQuery(query: Record<string, unknown>, limit: number
   return { sql, params };
 }
 
+interface ClearableRow {
+  id: string;
+  gateway: string;
+  status: string;
+  provider_payment_id: string | null;
+  created_at: string;
+}
+
+/**
+ * Only orders that never moved money through a gateway may be wiped. Once the gateway accepts an
+ * order, its 'pending-*' placeholder ID is replaced, so an approved/refunded order with a gateway ID
+ * may be a real sale, and a recent unpaid one may still be paid.
+ */
+function isClearablePayment(p: ClearableRow): boolean {
+  if (p.gateway === 'manual' || (p.provider_payment_id ?? '').startsWith('pending-')) return true;
+  if (p.status === 'approved' || p.status === 'refunded') return false;
+  return Date.now() - new Date(p.created_at).getTime() > 60 * 60_000;
+}
+
 export function createAdminFinanceRouter(getDb: () => DbClient): Router {
   const router = Router();
 
@@ -392,6 +411,79 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
       res.setHeader('Content-Disposition', `attachment; filename="financeiro-mentoria-elo-${dateTag}.csv"`);
       res.setHeader('Cache-Control', 'no-store');
       res.send(`\uFEFF${lines.join('\r\n')}`);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/finance/clearable-payments', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const all = await db.all<ClearableRow>('SELECT * FROM payments ORDER BY created_at DESC');
+      const payments = all.filter(isClearablePayment);
+      const ids = new Set(payments.map((p) => p.id));
+      const related = async (table: 'refund_requests' | 'coupon_redemptions') =>
+        (await db.all<{ payment_id: string }>(`SELECT * FROM ${table}`)).filter((r) =>
+          ids.has(r.payment_id),
+        );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        payments,
+        refundRequests: await related('refund_requests'),
+        couponRedemptions: await related('coupon_redemptions'),
+        keptCount: all.length - payments.length,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/finance/clear-payments', async (req, res, next) => {
+    try {
+      const parsed = z
+        .object({ paymentIds: z.array(z.string().min(1)).min(1).max(20_000) })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Nenhum pagamento selecionado para limpeza.' });
+        return;
+      }
+
+      const db = getDb();
+      const requested = new Set(parsed.data.paymentIds);
+      const deleted = await db.transaction(async (tx) => {
+        const rows = (
+          await tx.all<ClearableRow>(
+            `SELECT id, gateway, status, provider_payment_id, created_at FROM payments${
+              db.kind === 'postgres' ? ' FOR UPDATE' : ''
+            }`,
+          )
+        ).filter((p) => requested.has(p.id) && isClearablePayment(p));
+
+        for (let i = 0; i < rows.length; i += 500) {
+          const ids = rows.slice(i, i + 500).map((r) => r.id);
+          await tx.run(`DELETE FROM payments WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+        }
+        // Redemptions are removed along with their payments, so free those coupon uses
+        await tx.run(
+          `UPDATE coupons SET used_count = (
+             SELECT COUNT(*) FROM coupon_redemptions cr
+             WHERE cr.coupon_id = coupons.id AND cr.status = 'redeemed'
+           )`,
+        );
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'finance.payments_cleared',
+          entityType: 'payment',
+          entityId: null,
+          summary: `Limpeza de pagamentos de teste: ${rows.length} registro(s) apagado(s).`,
+          metadata: { count: rows.length },
+          ipAddress: req.ip,
+        });
+        return rows.length;
+      });
+
+      res.json({ ok: true, deleted });
     } catch (err) {
       next(err);
     }

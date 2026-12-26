@@ -3196,3 +3196,64 @@ test('Fresh database still receives the standard onboarding modules', async () =
   assert.equal((await db.all('SELECT id FROM modules')).length, 2);
   await db.close();
 });
+
+test('Clearing test payments keeps real gateway charges, client accounts and granted access', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const headers = { 'Content-Type': 'application/json', Cookie: admin.cookie };
+    const user = await db.get<{ id: string }>("SELECT id FROM users WHERE email = 'mariana@exemplo.com'");
+    const product = await db.get<{ id: string }>('SELECT id FROM products LIMIT 1');
+    await db.run('DELETE FROM payments');
+    const old = '2026-01-01T00:00:00.000Z';
+    const rows: Array<[string, string, string, string, string]> = [
+      ['manual', 'manual', 'approved', 'manual-1', old],
+      ['test', 'mercadopago', 'approved', 'pending-mercadopago-1', old],
+      ['unpaid', 'mercadopago', 'canceled', '111', old],
+      ['real', 'mercadopago', 'approved', '222', old],
+      ['live', 'mercadopago', 'pending', '333', new Date().toISOString()],
+    ];
+    for (const [id, gateway, status, providerId, at] of rows) {
+      await db.run(
+        `INSERT INTO payments (id, user_id, product_id, amount_cents, currency, gateway, payment_method,
+           provider_payment_id, status, notes, created_at, updated_at)
+         VALUES (?, ?, ?, 1000, 'BRL', ?, 'pix', ?, ?, '', ?, ?)`,
+        id, user!.id, product!.id, gateway, providerId, status, at, at,
+      );
+    }
+    await db.run("UPDATE enrollments SET payment_id = 'manual' WHERE user_id = ?", user!.id);
+    const counts = async () => [
+      (await db.all('SELECT id FROM users')).length,
+      (await db.all("SELECT id FROM enrollments WHERE status = 'active'")).length,
+    ];
+    const before = await counts();
+
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const denied = await fetch(`${baseUrl}/api/admin/finance/clear-payments`, {
+      method: 'POST',
+      headers: { ...headers, Cookie: mariana.cookie },
+      body: JSON.stringify({ paymentIds: ['manual'] }),
+    });
+    assert.equal(denied.status, 403);
+
+    const preview = (await (
+      await fetch(`${baseUrl}/api/admin/finance/clearable-payments`, { headers })
+    ).json()) as { payments: Array<{ id: string }>; keptCount: number };
+    assert.deepEqual(preview.payments.map((p) => p.id).sort(), ['manual', 'test', 'unpaid']);
+    assert.equal(preview.keptCount, 2);
+
+    // Even when asked explicitly, real charges survive
+    const res = await fetch(`${baseUrl}/api/admin/finance/clear-payments`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ paymentIds: rows.map((r) => r[0]) }),
+    });
+    assert.equal(((await res.json()) as { deleted: number }).deleted, 3);
+    const left = await db.all<{ id: string }>('SELECT id FROM payments ORDER BY id');
+    assert.deepEqual(left.map((p) => p.id), ['live', 'real']);
+    assert.deepEqual(await counts(), before);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
