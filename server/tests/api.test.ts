@@ -3536,3 +3536,37 @@ test('Certificate progress tells clients with an active plan apart from the othe
     await db.close();
   }
 });
+
+test('New-sales feed announces only approved gateway payments since the last check, to admins only', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const url = `${baseUrl}/api/admin/finance/new-sales?since=${encodeURIComponent(new Date().toISOString())}`;
+    assert.equal((await fetch(url, { headers: { Cookie: mariana.cookie } })).status, 403);
+    const user = await db.get<{ id: string }>("SELECT id FROM users WHERE email = 'mariana@exemplo.com'");
+    const product = await db.get<{ id: string }>('SELECT id FROM products LIMIT 1');
+    await db.run('DELETE FROM payments');
+    const now = new Date().toISOString();
+    for (const [id, gateway, status, paidAt] of [
+      ['sale', 'mercadopago', 'approved', now],
+      ['old', 'mercadopago', 'approved', '2026-01-01T00:00:00.000Z'],
+      ['typed', 'manual', 'approved', now],
+      ['waiting', 'mercadopago', 'pending', null],
+    ]) {
+      await db.run(
+        `INSERT INTO payments (id, user_id, product_id, amount_cents, currency, gateway, payment_method,
+           provider_payment_id, status, notes, paid_at, created_at, updated_at)
+         VALUES (?, ?, ?, 1000, 'BRL', ?, 'pix', ?, ?, '', ?, ?, ?)`,
+        id, user!.id, product!.id, gateway, `p-${id}`, status, paidAt, now, now,
+      );
+    }
+    const feed = (await (await fetch(url, { headers: { Cookie: admin.cookie } })).json()) as {
+      sales: Array<{ id: string; clientName: string }>;
+    };
+    assert.deepEqual(feed.sales.map((s) => [s.id, s.clientName]), [['sale', 'Mariana Costa']]);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { GoogleMeetIcon } from '../components/ui/BrandChannelIcon';
 import { BrandLogo } from '../components/brand/BrandLogo';
+import { SaleAlerts } from '../components/admin/SaleAlerts';
 import { PageSkeleton } from '../components/ui/PageSkeleton';
 import { useAuth } from '../context/AuthContext';
 import { BottomSheet } from '../components/ui/BottomSheet';
@@ -619,6 +620,7 @@ export function AdminLayout() {
         </button>
       </BottomSheet>
 
+      <SaleAlerts onSale={refreshDashboardNav} />
       <PushOptInPrompt portal="admin" user={user} />
     </div>
   );

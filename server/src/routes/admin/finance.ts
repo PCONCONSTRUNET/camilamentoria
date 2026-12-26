@@ -429,6 +429,39 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
     }
   });
 
+  // Polled by the open admin panel to announce sales. Payments typed in by the admin are not news.
+  router.get('/finance/new-sales', async (req, res, next) => {
+    try {
+      const now = Date.now();
+      const requested = typeof req.query.since === 'string' ? Date.parse(req.query.since) : NaN;
+      // Look slightly back: an approval may be committed after its own timestamp
+      const from = (Number.isFinite(requested) ? requested : now) - 2 * 60_000;
+      const rows = await getDb().all<Record<string, unknown>>(
+        `SELECT p.id, p.amount_cents, u.full_name AS client_name,
+                COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name
+         FROM payments p
+         JOIN users u ON u.id = p.user_id
+         JOIN products pr ON pr.id = p.product_id
+         WHERE p.status = 'approved' AND p.gateway != 'manual' AND p.paid_at >= ?
+         ORDER BY p.paid_at DESC
+         LIMIT 20`,
+        new Date(from).toISOString(),
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        now: new Date(now).toISOString(),
+        sales: rows.map((r) => ({
+          id: r.id,
+          clientName: r.client_name,
+          productName: r.product_name,
+          amountCents: Number(r.amount_cents ?? 0),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/finance/clearable-payments', async (_req, res, next) => {
     try {
       const db = getDb();

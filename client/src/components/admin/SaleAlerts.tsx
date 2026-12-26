@@ -1,0 +1,129 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { PartyPopper, X } from 'lucide-react';
+import { apiFetch, formatCurrencyBrl } from '../../lib/api';
+import { isSaleSoundMuted, playSaleSound, unlockSaleSound } from '../../lib/saleSound';
+
+export interface SaleAlertItem {
+  id: string;
+  clientName: string;
+  productName: string;
+  amountCents: number;
+}
+
+const POLL_MS = 15_000;
+export const TEST_SALE_EVENT = 'cim:admin-test-sale';
+
+/** Announces newly approved payments, with a chime, on whichever admin page is open. */
+export function SaleAlerts({ onSale }: { onSale: () => void }) {
+  const [alerts, setAlerts] = useState<SaleAlertItem[]>([]);
+  const onSaleRef = useRef(onSale);
+  onSaleRef.current = onSale;
+
+  useEffect(() => {
+    const seen = new Set<string>();
+    let since = '';
+    let busy = false;
+
+    function announce(items: SaleAlertItem[]) {
+      setAlerts((prev) => [...items, ...prev].slice(0, 4));
+      if (!isSaleSoundMuted()) playSaleSound();
+    }
+
+    async function poll() {
+      if (busy) return;
+      busy = true;
+      try {
+        const res = await apiFetch<{ now: string; sales: SaleAlertItem[] }>(
+          `/api/admin/finance/new-sales${since ? `?since=${encodeURIComponent(since)}` : ''}`,
+        );
+        const fresh = res.sales.filter((s) => !seen.has(s.id));
+        for (const s of res.sales) seen.add(s.id);
+        // The first answer is only the starting point: older sales are not news
+        if (since && fresh.length > 0) {
+          announce(fresh);
+          onSaleRef.current();
+        }
+        since = res.now;
+      } catch {
+        // Offline or session ended: the next round picks up from the same point
+      } finally {
+        busy = false;
+      }
+    }
+
+    function handleTest() {
+      announce([
+        {
+          id: `test-${Date.now()}`,
+          clientName: 'Cliente de teste',
+          productName: 'Exemplo de pacote',
+          amountCents: 160_000,
+        },
+      ]);
+    }
+
+    void poll();
+    const timer = window.setInterval(() => void poll(), POLL_MS);
+    window.addEventListener('pointerdown', unlockSaleSound);
+    window.addEventListener('keydown', unlockSaleSound);
+    window.addEventListener(TEST_SALE_EVENT, handleTest);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pointerdown', unlockSaleSound);
+      window.removeEventListener('keydown', unlockSaleSound);
+      window.removeEventListener(TEST_SALE_EVENT, handleTest);
+    };
+  }, []);
+
+  // Makes the sale noticeable in the browser tab while another tab is in use
+  useEffect(() => {
+    if (alerts.length === 0) return;
+    const original = document.title;
+    document.title = `(${alerts.length}) Nova venda! — ELO Admin`;
+    return () => {
+      document.title = original;
+    };
+  }, [alerts.length]);
+
+  if (alerts.length === 0) return null;
+  return (
+    <div
+      role="alert"
+      className="fixed inset-x-3 top-3 z-[70] flex flex-col gap-2 sm:left-auto sm:right-5 sm:top-5 sm:w-96"
+    >
+      {alerts.map((a) => (
+        <div
+          key={a.id}
+          className="animate-fade-slide flex items-start gap-3 rounded-2xl border-[1.5px] border-[#BFE3D0] bg-white p-4 shadow-[0_16px_40px_rgba(41,0,49,0.22)]"
+        >
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#ECF7F1] text-[#1C6445]">
+            <PartyPopper className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-[#1C6445]">Nova mentoria comprada!</p>
+            <p className="mt-0.5 text-sm font-semibold text-[#1F1722]">{a.clientName}</p>
+            <p className="text-xs text-[#594E5C]">
+              {a.productName} • <strong>{formatCurrencyBrl(a.amountCents)}</strong>
+            </p>
+            <Link
+              to="/studio-elo-7k9m/financeiro"
+              onClick={() => setAlerts([])}
+              className="mt-1.5 inline-block text-xs font-semibold text-[#3E0049] underline"
+            >
+              Ver no Financeiro
+            </Link>
+          </div>
+          <button
+            type="button"
+            aria-label="Fechar alerta de venda"
+            onClick={() => setAlerts((prev) => prev.filter((x) => x.id !== a.id))}
+            className="rounded-lg p-1.5 text-[#665B69] hover:bg-[#F4ECF6]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

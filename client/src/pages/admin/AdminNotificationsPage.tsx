@@ -17,6 +17,8 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { Button } from '../../components/ui/Button';
+import { TEST_SALE_EVENT } from '../../components/admin/SaleAlerts';
+import { isSaleSoundMuted, setSaleSoundMuted } from '../../lib/saleSound';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
@@ -137,6 +139,7 @@ export function AdminNotificationsPage() {
   const [notifications, setNotifications] = usePageState<AdminNotificationRow[]>('admin/notifications', 'notifications', []);
   const [unreadCount, setUnreadCount] = usePageState('admin/notifications', 'unreadCount', 0);
   const [loading, setLoading] = usePageLoading('admin/notifications');
+  const [soundOn, setSoundOn] = useState(() => !isSaleSoundMuted());
   const [markingAll, setMarkingAll] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -309,6 +312,36 @@ export function AdminNotificationsPage() {
         message="Todas as notificações do sistema saem desta lista. O histórico continua guardado na aba Auditoria."
         confirmLabel="Limpar todas"
       />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#BFE3D0] bg-[#F4FBF7] px-4 py-3">
+        <div>
+          <p className="text-sm font-semibold text-[#1C6445]">Alerta de venda com som</p>
+          <p className="text-xs text-[#3B5A4A]">
+            Com o painel aberto, cada pagamento aprovado aparece na tela e toca um som.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#1C6445]">
+            <input
+              type="checkbox"
+              checked={soundOn}
+              onChange={(e) => {
+                setSoundOn(e.target.checked);
+                setSaleSoundMuted(!e.target.checked);
+              }}
+              className="h-4 w-4 accent-[#1C6445]"
+            />
+            Som ligado
+          </label>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => window.dispatchEvent(new Event(TEST_SALE_EVENT))}
+          >
+            Testar alerta
+          </Button>
+        </div>
+      </div>
 
       {/* Category Filter Strip */}
       <div className="flex flex-wrap gap-2">
