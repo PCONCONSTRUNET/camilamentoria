@@ -72,6 +72,7 @@ interface ClientProgressRow {
   certificates_count: number;
   plan_name: string | null;
   billing_cycle: BillingCycle | null;
+  hasActivePlan: boolean;
   eligibleForCertificate: boolean;
 }
 
@@ -340,17 +341,26 @@ export function AdminCertificatesPage() {
     }
   }
 
-  const eligibleCount = clients.filter((c) => c.eligibleForCertificate).length;
+  // Progress is for clients with an active plan, plus those who finished and still await a certificate.
+  // Issuing manually (picker below) stays available for every client.
+  const progressClients = useMemo(
+    () =>
+      clients.filter(
+        (c) => c.hasActivePlan || (c.eligibleForCertificate && Number(c.certificates_count ?? 0) === 0),
+      ),
+    [clients],
+  );
+  const eligibleCount = progressClients.filter((c) => c.eligibleForCertificate).length;
 
   const filteredClients = useMemo(
     () =>
-      clients.filter((c) =>
+      progressClients.filter((c) =>
         matchesClientSearch(
           { ...c, extra: c.plan_name ?? '' },
           pageSearch,
         ),
       ),
-    [clients, pageSearch],
+    [progressClients, pageSearch],
   );
 
   const filteredCertificates = useMemo(

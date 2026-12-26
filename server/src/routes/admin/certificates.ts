@@ -70,10 +70,16 @@ export function createAdminCertificatesRouter(getDb: () => DbClient): Router {
                   WHERE e.user_id = u.id
                   ORDER BY CASE WHEN e.status = 'active' THEN 0 ELSE 1 END, e.created_at DESC
                   LIMIT 1
-                ) AS billing_cycle
+                ) AS billing_cycle,
+                (
+                  SELECT COUNT(*) FROM enrollments e
+                  WHERE e.user_id = u.id AND e.status = 'active'
+                    AND (e.expires_at IS NULL OR e.expires_at > ?)
+                ) AS active_plans
          FROM users u
          WHERE u.role = 'member'
          ORDER BY completed_sessions DESC, u.full_name ASC`,
+        nowIso(),
       );
 
       res.json({
@@ -81,6 +87,7 @@ export function createAdminCertificatesRouter(getDb: () => DbClient): Router {
         certificates,
         clients: clientProgress.map((c) => ({
           ...c,
+          hasActivePlan: Number(c.active_plans ?? 0) > 0,
           eligibleForCertificate: Number(c.completed_sessions ?? 0) >= 6,
         })),
       });

@@ -3516,3 +3516,23 @@ test('Card checkout: declined card can be retried and a payment under review is 
     await db.close();
   }
 });
+
+test('Certificate progress tells clients with an active plan apart from the others', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const active = async () => {
+      const res = await fetch(`${baseUrl}/api/admin/certificates`, { headers: { Cookie: admin.cookie } });
+      const { clients } = (await res.json()) as { clients: Array<{ email: string; hasActivePlan: boolean }> };
+      return Object.fromEntries(clients.map((c) => [c.email, c.hasActivePlan]));
+    };
+    const before = await active();
+    assert.equal(before['mariana@exemplo.com'], true);
+    assert.equal(before['beatriz@exemplo.com'], false);
+    await db.run("UPDATE enrollments SET expires_at = '2020-01-01T00:00:00.000Z'");
+    assert.equal((await active())['mariana@exemplo.com'], false);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
