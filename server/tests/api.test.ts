@@ -3747,3 +3747,41 @@ test('Video lessons expose a preview image in the member contents list', async (
     server.close();
   }
 });
+
+test('Reordering lessons in the admin changes the order members see', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const member = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const memberOrder = async () => {
+      const res = await fetch(`${baseUrl}/api/member/contents`, { headers: { Cookie: member.cookie } });
+      const data = (await res.json()) as { modules: Array<{ id: string; lessons: Array<{ id: string }> }> };
+      return { moduleId: data.modules[0].id, ids: data.modules[0].lessons.map((l) => l.id) };
+    };
+
+    const { moduleId } = await memberOrder();
+    for (const title of ['Vídeo 2', 'Vídeo 3']) {
+      const created = await fetch(`${baseUrl}/api/admin/lessons`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+        body: JSON.stringify({ moduleId, title, contentType: 'video', status: 'published' }),
+      });
+      assert.equal(created.status, 201);
+    }
+
+    const [first, second, third] = (await memberOrder()).ids;
+    const orderedIds = [third, first, second];
+    const reorder = (cookie: string) =>
+      fetch(`${baseUrl}/api/admin/lessons/reorder`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ orderedIds }),
+      });
+
+    assert.equal((await reorder(member.cookie)).status, 403);
+    assert.equal((await reorder(admin.cookie)).status, 200);
+    assert.deepEqual((await memberOrder()).ids, orderedIds);
+  } finally {
+    server.close();
+  }
+});

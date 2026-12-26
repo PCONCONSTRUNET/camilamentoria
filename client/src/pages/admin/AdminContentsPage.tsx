@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -6,6 +6,7 @@ import {
   Download,
   Edit2,
   FileText,
+  GripVertical,
   Image as ImageIcon,
   Paperclip,
   Plus,
@@ -148,6 +149,11 @@ export function AdminContentsPage() {
     lessonCount: number;
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Lesson ordering
+  const [draggedLesson, setDraggedLesson] = useState<{ moduleId: string; index: number } | null>(null);
+  const [dropLessonId, setDropLessonId] = useState<string | null>(null);
+  const lessonOrderQueue = useRef<Promise<void>>(Promise.resolve());
 
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
@@ -401,6 +407,36 @@ export function AdminContentsPage() {
       method: 'PUT',
       body: JSON.stringify({ orderedIds: copy.map((m) => m.id) }),
     });
+  }
+
+  function moveLesson(moduleId: string, from: number, to: number) {
+    const mod = modules.find((m) => m.id === moduleId);
+    if (!mod || from === to || to < 0 || to >= mod.lessons.length) return;
+    const lessons = [...mod.lessons];
+    const [moved] = lessons.splice(from, 1);
+    lessons.splice(to, 0, moved);
+    setModules(modules.map((m) => (m.id === moduleId ? { ...m, lessons } : m)));
+
+    // One request at a time, so quick successive moves are stored in the order they were made
+    lessonOrderQueue.current = lessonOrderQueue.current.then(async () => {
+      try {
+        await apiFetch('/api/admin/lessons/reorder', {
+          method: 'PUT',
+          body: JSON.stringify({ orderedIds: lessons.map((l) => l.id) }),
+        });
+      } catch (err) {
+        showToast(
+          err instanceof ApiError ? err.message : 'Não foi possível salvar a nova ordem.',
+          'error',
+        );
+        await loadAll().catch(() => undefined);
+      }
+    });
+  }
+
+  function endLessonDrag() {
+    setDraggedLesson(null);
+    setDropLessonId(null);
   }
 
   function openNewLesson(moduleId: string) {
@@ -765,12 +801,58 @@ export function AdminContentsPage() {
               {mod.lessons.length === 0 ? (
                 <p className="text-xs text-[#665B69]">Nenhuma aula neste módulo.</p>
               ) : (
-                mod.lessons.map((l) => (
+                mod.lessons.map((l, lessonIdx) => (
                   <div
                     key={l.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFEAE4] bg-[#FAF8F5] px-3.5 py-2.5"
+                    onDragOver={(e) => {
+                      if (draggedLesson?.moduleId !== mod.id) return;
+                      e.preventDefault();
+                      setDropLessonId(l.id);
+                    }}
+                    onDrop={(e) => {
+                      if (draggedLesson?.moduleId !== mod.id) return;
+                      e.preventDefault();
+                      moveLesson(mod.id, draggedLesson.index, lessonIdx);
+                      endLessonDrag();
+                    }}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 ${
+                      dropLessonId === l.id && draggedLesson?.index !== lessonIdx
+                        ? 'border-[#3E0049] bg-[#F4ECF6]'
+                        : 'border-[#EFEAE4] bg-[#FAF8F5]'
+                    }`}
                   >
-                    <div className="min-w-0">
+                    {mod.lessons.length > 1 && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <span
+                          draggable
+                          title="Arraste para mudar a ordem"
+                          onDragStart={(e) => {
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', l.id);
+                            const row = e.currentTarget.parentElement?.parentElement;
+                            if (row) e.dataTransfer.setDragImage(row, 16, 16);
+                            setDraggedLesson({ moduleId: mod.id, index: lessonIdx });
+                          }}
+                          onDragEnd={endLessonDrag}
+                          className="hidden cursor-grab p-1 text-[#9A8C9E] hover:text-[#3E0049] md:block"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </span>
+                        <select
+                          value={lessonIdx}
+                          onChange={(e) => moveLesson(mod.id, lessonIdx, Number(e.target.value))}
+                          aria-label={`Posição de ${l.title}`}
+                          className="h-9 cursor-pointer rounded-lg border border-[#DFD2E3] bg-white px-1.5 text-sm font-bold text-[#3E0049]"
+                        >
+                          {mod.lessons.map((other, position) => (
+                            <option key={other.id} value={position}>
+                              {position + 1}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-[#1F1722]">{l.title}</p>
                       <p className="text-xs text-[#665B69]">
                         Tipo: {l.content_type} •{' '}
@@ -788,8 +870,35 @@ export function AdminContentsPage() {
                             : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => openEditLesson(l)}>
+                    <div className="flex w-full items-center justify-end gap-1 sm:w-auto">
+                      {mod.lessons.length > 1 && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={lessonIdx === 0}
+                            onClick={() => moveLesson(mod.id, lessonIdx, lessonIdx - 1)}
+                            aria-label={`Mover ${l.title} para cima`}
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={lessonIdx === mod.lessons.length - 1}
+                            onClick={() => moveLesson(mod.id, lessonIdx, lessonIdx + 1)}
+                            aria-label={`Mover ${l.title} para baixo`}
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Editar ${l.title}`}
+                        onClick={() => openEditLesson(l)}
+                      >
                         <Edit2 className="h-3.5 w-3.5" />
                       </Button>
                       <Button
