@@ -7,6 +7,7 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { EmailIcon } from '../../components/ui/BrandChannelIcon';
+import { InterestFreeBanner } from '../../components/public/InterestFreeBanner';
 import { ProductPlanCard } from '../../components/public/ProductPlanCard';
 import { useConfig } from '../../context/ConfigContext';
 import { apiFetch, type PublicProduct } from '../../lib/api';
@@ -78,6 +79,7 @@ export function PlansPage() {
             <ShieldCheck className="h-4 w-4" />
             Pagamento protegido • Garantia de 7 dias
           </div>
+          <InterestFreeBanner />
         </div>
 
         <div className="mt-8">

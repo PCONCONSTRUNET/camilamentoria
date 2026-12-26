@@ -1,3 +1,5 @@
+import { formatCurrencyBrl } from './api';
+
 export interface CardFeeConfig {
   passThroughEnabled: boolean;
   maxInstallments: number;
@@ -114,10 +116,29 @@ export function calculateCardInstallmentTable(
   return rows;
 }
 
+/** Highest number of installments charged at the plain price (0 when none). */
+export function getInterestFreeMax(config: CardFeeConfig | undefined): number {
+  if (!config) return 0;
+  const max = config.maxInstallments;
+  return config.passThroughEnabled ? Math.min(config.interestFreeInstallments ?? 0, max) : max;
+}
+
+/** Installments at the plain price, e.g. "3x de R$ 533,33 sem juros"; null when none are offered. */
+export function formatInterestFreeOffer(
+  priceCents: number,
+  config: CardFeeConfig | undefined,
+): string | null {
+  if (!config || priceCents <= 0) return null;
+  const free = getInterestFreeMax(config);
+  if (free < 2) return null;
+  const quote = calculateCardInstallmentOption(priceCents, free, config);
+  return `${free}x de ${formatCurrencyBrl(quote.installmentAmountCents)} sem juros`;
+}
+
 /** Short label for the card option, e.g. "Em até 6x • 3x sem juros". */
 export function formatInstallmentsLabel(config: CardFeeConfig): string {
   const max = config.maxInstallments;
-  const free = config.passThroughEnabled ? Math.min(config.interestFreeInstallments ?? 0, max) : max;
+  const free = getInterestFreeMax(config);
   if (max <= 1 || free < 2) return `Em até ${max}x`;
   return free === max ? `Em até ${max}x sem juros` : `Em até ${max}x • ${free}x sem juros`;
 }

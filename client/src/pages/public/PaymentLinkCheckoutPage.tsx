@@ -26,7 +26,7 @@ import {
   formatCurrencyBrl,
   isValidCpf,
 } from '../../lib/api';
-import { DEFAULT_CARD_FEE_CONFIG, formatInstallmentsLabel } from '../../lib/cardFees';
+import { DEFAULT_CARD_FEE_CONFIG, formatInstallmentsLabel, formatInterestFreeOffer } from '../../lib/cardFees';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 
@@ -85,6 +85,9 @@ export function PaymentLinkCheckoutPage() {
   } | null>(null);
 
   const cardFeeConfig = config?.cardFees ?? DEFAULT_CARD_FEE_CONFIG;
+  const interestFreeOffer = link?.allowCard
+    ? formatInterestFreeOffer(appliedCoupon?.finalAmountCents ?? link.amountCents, config?.cardFees)
+    : null;
 
   useEffect(() => {
     if (!slug) return;
@@ -420,6 +423,9 @@ export function PaymentLinkCheckoutPage() {
                   <span className="whitespace-nowrap text-lg font-extrabold text-[#3E0049] sm:text-2xl">
                     {formatCurrencyBrl(appliedCoupon ? appliedCoupon.finalAmountCents : link.amountCents)}
                   </span>
+                  {interestFreeOffer && (
+                    <p className="text-[11px] font-semibold text-[#1C6445] sm:text-xs">ou {interestFreeOffer}</p>
+                  )}
                 </div>
               </div>
               {link.description && (

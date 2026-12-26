@@ -1,5 +1,7 @@
 import React from 'react';
+import { useConfig } from '../../context/ConfigContext';
 import { formatCurrencyBrl, formatPriceWithCycle } from '../../lib/api';
+import { formatInterestFreeOffer } from '../../lib/cardFees';
 
 interface PlanPriceProps {
   product: { price_cents: number; original_price_cents?: number | null; billing_cycle?: string };
@@ -7,8 +9,10 @@ interface PlanPriceProps {
   className?: string;
 }
 
-/** Charged price, preceded by the struck-through original price and discount when on promotion. */
+/** Charged price, with the original price on promotions and the interest-free card offer. */
 export function PlanPrice({ product, className = '' }: PlanPriceProps) {
+  const { config } = useConfig();
+  const interestFree = formatInterestFreeOffer(product.price_cents, config?.cardFees);
   const original = product.original_price_cents ?? 0;
   const onSale = original > product.price_cents;
   const percent = onSale ? Math.floor(((original - product.price_cents) * 100) / original) : 0;
@@ -31,6 +35,11 @@ export function PlanPrice({ product, className = '' }: PlanPriceProps) {
         {onSale && <span className="sr-only">Preço promocional: </span>}
         {formatPriceWithCycle(product.price_cents, product.billing_cycle)}
       </span>
+      {interestFree && (
+        <span className="mt-0.5 whitespace-nowrap text-[11px] font-semibold text-[#1C6445] sm:text-xs">
+          ou {interestFree}
+        </span>
+      )}
     </span>
   );
 }

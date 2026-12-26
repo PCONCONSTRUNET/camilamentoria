@@ -32,6 +32,7 @@ import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { EmailIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
+import { InterestFreeBanner } from '../../components/public/InterestFreeBanner';
 import { ProductPlanCard } from '../../components/public/ProductPlanCard';
 import { useConfig } from '../../context/ConfigContext';
 import { useBodyScrollLock } from '../../lib/scrollLock';
@@ -428,6 +429,7 @@ export function LandingPage() {
           <h2 className="mt-1 font-display text-3xl font-semibold text-[#3E0049] sm:text-4xl">
             Escolha o acompanhamento ideal para o seu momento
           </h2>
+          <InterestFreeBanner />
           {products.length > 1 && (
             <div className="mt-4 flex items-center justify-center gap-3 md:hidden">
               <button
