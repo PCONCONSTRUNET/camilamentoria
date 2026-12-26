@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PartyPopper, Volume2, X } from 'lucide-react';
 import { apiFetch, formatCurrencyBrl } from '../../lib/api';
+import { announceLiveChange } from '../../lib/liveRefresh';
 import { isSaleSoundMuted, playSaleSound, unlockSaleSound } from '../../lib/saleSound';
 
 export interface SaleAlertItem {
@@ -11,19 +12,23 @@ export interface SaleAlertItem {
   amountCents: number;
 }
 
-const POLL_MS = 15_000;
+const POLL_MS = 8_000;
 export const TEST_SALE_EVENT = 'cim:admin-test-sale';
 
-/** Announces newly approved payments, with a chime, on whichever admin page is open. */
-export function SaleAlerts({ onSale }: { onSale: () => void }) {
+/**
+ * Watches the server from whichever admin page is open: announces approved payments with a chime
+ * and makes the page refresh itself when anything changes.
+ */
+export function SaleAlerts({ onChange }: { onChange: () => void }) {
   const [alerts, setAlerts] = useState<SaleAlertItem[]>([]);
   const [soundBlocked, setSoundBlocked] = useState(false);
-  const onSaleRef = useRef(onSale);
-  onSaleRef.current = onSale;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   useEffect(() => {
     const seen = new Set<string>();
     let since = '';
+    let revision = '';
     let busy = false;
     let missedSound = false;
 
@@ -49,7 +54,7 @@ export function SaleAlerts({ onSale }: { onSale: () => void }) {
       if (busy) return;
       busy = true;
       try {
-        const res = await apiFetch<{ now: string; sales: SaleAlertItem[] }>(
+        const res = await apiFetch<{ now: string; revision: string; sales: SaleAlertItem[] }>(
           `/api/admin/finance/new-sales${since ? `?since=${encodeURIComponent(since)}` : ''}`,
         );
         const fresh = res.sales.filter((s) => !seen.has(s.id));
@@ -57,8 +62,12 @@ export function SaleAlerts({ onSale }: { onSale: () => void }) {
         // The first answer is only the starting point: older sales are not news
         if (since && fresh.length > 0) {
           announce(fresh);
-          onSaleRef.current();
         }
+        if (since && res.revision !== revision) {
+          announceLiveChange();
+          onChangeRef.current();
+        }
+        revision = res.revision;
         since = res.now;
       } catch {
         // Offline or session ended: the next round picks up from the same point
@@ -82,11 +91,16 @@ export function SaleAlerts({ onSale }: { onSale: () => void }) {
     if (!isSaleSoundMuted()) void unlockSaleSound().then((ok) => setSoundBlocked(!ok));
     void poll();
     const timer = window.setInterval(() => void poll(), POLL_MS);
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible') void poll();
+    };
+    document.addEventListener('visibilitychange', handleVisible);
     window.addEventListener('pointerdown', handleInteraction);
     window.addEventListener('keydown', handleInteraction);
     window.addEventListener(TEST_SALE_EVENT, handleTest);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisible);
       window.removeEventListener('pointerdown', handleInteraction);
       window.removeEventListener('keydown', handleInteraction);
       window.removeEventListener(TEST_SALE_EVENT, handleTest);

@@ -29,6 +29,7 @@ import {
   formatAuditActionPtBr,
   formatDateTimeSp,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useBodyScrollLock } from '../../lib/scrollLock';
 import { useToast } from '../../context/ToastContext';
@@ -162,6 +163,8 @@ export function AdminNotificationsPage() {
       setLoading(false);
     }
   }
+
+  useLiveRefresh(() => loadAll());
 
   useEffect(() => {
     void loadAll();

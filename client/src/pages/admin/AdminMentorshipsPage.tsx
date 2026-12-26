@@ -36,6 +36,7 @@ import {
   toSpInputDateAndTime,
   type BillingCycle,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
@@ -229,6 +230,8 @@ export function AdminMentorshipsPage() {
       setLoading(false);
     }
   }
+
+  useLiveRefresh(() => loadAll());
 
   useEffect(() => {
     void loadAll();

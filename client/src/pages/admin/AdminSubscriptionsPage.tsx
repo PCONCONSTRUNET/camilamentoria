@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -33,6 +33,7 @@ import {
   formatPhoneBrMask,
   type BillingCycle,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageFilter, usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
@@ -122,13 +123,17 @@ export function AdminSubscriptionsPage() {
     }
   }
 
-  async function loadAll() {
+  // Last search actually applied: a background refresh must not use text still being typed
+  const applied = useRef(search);
+
+  async function loadAll(query = search) {
+    applied.current = query;
     if (subscriptions.length === 0) setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (statusFilter !== 'all') qs.set('status', statusFilter);
       if (cycleFilter !== 'all') qs.set('cycle', cycleFilter);
-      if (search.trim()) qs.set('search', search.trim());
+      if (query.trim()) qs.set('search', query.trim());
       const res = await apiFetch<{ subscriptions: SubscriptionRow[] }>(
         `/api/admin/subscriptions?${qs.toString()}`,
       );
@@ -137,6 +142,8 @@ export function AdminSubscriptionsPage() {
       setLoading(false);
     }
   }
+
+  useLiveRefresh(() => loadAll(applied.current));
 
   useEffect(() => {
     void loadAll();

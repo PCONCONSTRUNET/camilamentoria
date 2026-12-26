@@ -21,6 +21,7 @@ import {
   formatDateTimeSp,
   type BillingCycle,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageLoading, usePageState } from '../../lib/pageCache';
 
 interface DashboardData {
@@ -98,6 +99,8 @@ export function AdminDashboardPage() {
   const [loading, setLoading] = usePageLoading('admin/dashboard');
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
   const [chartMode, setChartMode] = useState<'combo' | 'area'>('combo');
+
+  useLiveRefresh(() => apiFetch<DashboardData>('/api/admin/dashboard').then(setData));
 
   useEffect(() => {
     apiFetch<DashboardData>('/api/admin/dashboard')

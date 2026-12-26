@@ -620,7 +620,7 @@ export function AdminLayout() {
         </button>
       </BottomSheet>
 
-      <SaleAlerts onSale={refreshDashboardNav} />
+      <SaleAlerts onChange={refreshDashboardNav} />
       <PushOptInPrompt portal="admin" user={user} />
     </div>
   );

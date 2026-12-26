@@ -41,6 +41,7 @@ import {
   type BillingCycle,
   type MentorCertificate,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
@@ -260,6 +261,8 @@ export function AdminCertificatesPage() {
       showToast(err instanceof ApiError ? err.message : 'Erro ao remover certificado.', 'error');
     }
   }
+
+  useLiveRefresh(() => loadAll());
 
   useEffect(() => {
     void loadAll();

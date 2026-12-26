@@ -48,6 +48,7 @@ import { AdminClientActionPlanPanel } from '../../components/admin/AdminClientAc
 import type { MemberDiagnosticData } from '../../components/member/MemberDiagnosticModal';
 import type { ActionPlanItem } from '../../pages/member/MemberActionPlanPage';
 import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
@@ -225,6 +226,8 @@ export function AdminClientDetailPage() {
       setLoading(false);
     }
   }
+
+  useLiveRefresh(() => loadAll());
 
   useEffect(() => {
     void loadAll();

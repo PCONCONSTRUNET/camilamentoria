@@ -436,6 +436,11 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
       const requested = typeof req.query.since === 'string' ? Date.parse(req.query.since) : NaN;
       // Look slightly back: an approval may be committed after its own timestamp
       const from = (Number.isFinite(requested) ? requested : now) - 2 * 60_000;
+      // Every relevant action is audited, so this changes whenever the panel has something new
+      const last = await getDb().get<{ audit: string | null; payment: string | null }>(
+        `SELECT (SELECT MAX(created_at) FROM audit_logs) AS audit,
+                (SELECT MAX(updated_at) FROM payments) AS payment`,
+      );
       const rows = await getDb().all<Record<string, unknown>>(
         `SELECT p.id, p.amount_cents, u.full_name AS client_name,
                 COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name
@@ -450,6 +455,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         now: new Date(now).toISOString(),
+        revision: `${last?.audit ?? ''}|${last?.payment ?? ''}`,
         sales: rows.map((r) => ({
           id: r.id,
           clientName: r.client_name,

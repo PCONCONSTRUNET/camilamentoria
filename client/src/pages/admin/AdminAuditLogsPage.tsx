@@ -25,6 +25,7 @@ import {
   formatAuditActionPtBr,
   formatDateTimeSp,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
@@ -35,6 +36,12 @@ export function AdminAuditLogsPage() {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<AuditLogRecord | null>(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+
+  useLiveRefresh(() =>
+    apiFetch<{ logs: AuditLogRecord[] }>('/api/admin/audit-logs?limit=200').then((res) =>
+      setLogs(res.logs),
+    ),
+  );
 
   useEffect(() => {
     setLoading(true);

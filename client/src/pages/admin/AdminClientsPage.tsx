@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -34,6 +34,7 @@ import {
   formatDateTimeSp,
   formatPhoneBrMask,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageFilter, usePageLoading, usePageState } from '../../lib/pageCache';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import {
@@ -193,7 +194,11 @@ export function AdminClientsPage() {
   const [customSessions, setCustomSessions] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Last search actually applied: a background refresh must not use text still being typed
+  const applied = useRef({ q: search, st: statusFilter });
+
   async function loadClients(q = search, st = statusFilter): Promise<ClientRow[]> {
+    applied.current = { q, st };
     if (!hasLoaded) setLoading(true);
     try {
       const qs = new URLSearchParams();
@@ -214,6 +219,8 @@ export function AdminClientsPage() {
       setHasLoaded(true);
     }
   }
+
+  useLiveRefresh(() => loadClients(applied.current.q, applied.current.st));
 
   useEffect(() => {
     void loadClients();

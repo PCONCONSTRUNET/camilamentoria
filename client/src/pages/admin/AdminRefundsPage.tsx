@@ -20,6 +20,7 @@ import {
   formatCurrencyBrl,
   formatDateTimeSp,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageFilter, usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
@@ -82,6 +83,8 @@ export function AdminRefundsPage() {
       setLoading(false);
     }
   }
+
+  useLiveRefresh(() => loadAll());
 
   useEffect(() => {
     void loadAll(filter);

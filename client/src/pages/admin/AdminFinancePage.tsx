@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BarChart3,
@@ -45,6 +45,7 @@ import {
   toSpInputDateAndTime,
   type BillingCycle,
 } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/liveRefresh';
 import { usePageFilter, usePageState } from '../../lib/pageCache';
 import { downloadJson } from '../../lib/downloadJson';
 import { useToast } from '../../context/ToastContext';
@@ -206,6 +207,9 @@ export function AdminFinancePage() {
     });
   }
 
+  // Last search actually applied: a background refresh must not use text still being typed
+  const applied = useRef({ from, to, search });
+
   async function loadAll(
     override?: Partial<{ from: string; to: string; status: string; gateway: string; search: string }>,
   ) {
@@ -214,6 +218,8 @@ export function AdminFinancePage() {
     const st = override?.status !== undefined ? override.status : statusFilter;
     const gw = override?.gateway !== undefined ? override.gateway : gatewayFilter;
     const q = override?.search !== undefined ? override.search : search;
+
+    applied.current = { from: f, to: t, search: q };
 
     const qsSum = new URLSearchParams();
     if (f) qsSum.set('from', f);
@@ -252,6 +258,8 @@ export function AdminFinancePage() {
       }
     }
   }
+
+  useLiveRefresh(() => loadAll(applied.current));
 
   useEffect(() => {
     void loadAll();
