@@ -90,8 +90,20 @@ export function LandingPage() {
   }, [menuOpen]);
 
   useEffect(() => {
+    // Show the CDN copy at once; the live list replaces it as soon as it arrives
+    let live = false;
+    apiFetch<{ products: PublicProduct[] }>('/api/public/products?cached=1')
+      .then((res) => {
+        if (live || res.products.length === 0) return;
+        setProducts(res.products);
+        setLoadingProducts(false);
+      })
+      .catch(() => {});
     apiFetch<{ products: PublicProduct[] }>('/api/public/products')
-      .then((res) => setProducts(res.products))
+      .then((res) => {
+        live = true;
+        setProducts(res.products);
+      })
       .catch(() => {})
       .finally(() => setLoadingProducts(false));
 
@@ -210,11 +222,11 @@ export function LandingPage() {
                   </Link>
                   {[
                     { href: '#apresentacao', label: 'Apresentação em Vídeo', icon: PlayCircle },
+                    { href: '#programas', label: 'Programas & Mentorias', icon: Sparkles },
                     { href: '#metodo', label: 'Metodologia ELO', icon: Compass },
                     ...(hasMentorBio
                       ? [{ href: '#sobre', label: 'Sobre a Mentora', icon: UserCheck }]
                       : []),
-                    { href: '#programas', label: 'Programas & Mentorias', icon: Sparkles },
                     ...(mentorCertificates.length > 0
                       ? [{ href: '#certificacoes', label: 'Certificações da Mentora', icon: Award }]
                       : []),
@@ -407,106 +419,6 @@ export function LandingPage() {
         </Card>
       </section>
 
-      {/* Methodology / Pillars — 2x2 grid */}
-      <section id="metodo" className="border-y border-[#E8E1D9] bg-white py-10 md:py-14">
-        <div className="mx-auto max-w-5xl px-4 md:px-6">
-          <div className="mb-6 text-center md:mb-8">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
-              Metodologia ELO
-            </p>
-            <h2 className="mt-1 font-display text-2xl font-semibold text-[#3E0049] sm:text-4xl">
-              Entrega particular pensada para o seu posicionamento
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
-            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F4ECF6] text-[#3E0049] sm:h-11 sm:w-11 sm:rounded-2xl">
-                <Sparkles className="h-4 w-4 sm:h-5 sm:w-5" />
-              </span>
-              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                Método Autoral na Prática
-              </h3>
-              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Práticas autorais testadas com resultado real, unindo humanismo e técnica para
-                posicionar e prospectar.
-              </p>
-            </Card>
-
-            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FBF4E3] text-[#A86F05] sm:h-11 sm:w-11 sm:rounded-2xl">
-                <Calendar className="h-4 w-4 sm:h-5 sm:w-5" />
-              </span>
-              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                Entrega Particular 1:1
-              </h3>
-              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Cada profissional é único: sessões individuais (mín. 2h) via Google Meet ou WhatsApp
-                adaptadas ao seu momento.
-              </p>
-            </Card>
-
-            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#ECF7F1] text-[#1C6445] sm:h-11 sm:w-11 sm:rounded-2xl">
-                <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" />
-              </span>
-              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                6 a 12 Aulas &amp; Mídia
-              </h3>
-              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Estrutura completa com estudos de caso, métodos para desenvolvimento na mídia e
-                demonstração real do que você entrega.
-              </p>
-            </Card>
-
-            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F4ECF6] text-[#3E0049] sm:h-11 sm:w-11 sm:rounded-2xl">
-                <Compass className="h-4 w-4 sm:h-5 sm:w-5" />
-              </span>
-              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
-                Parceria 50% / 50%
-              </h3>
-              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
-                Ninguém cresce esperando só pelo outro: 50% de método e entrega da mentora, 50% de
-                execução aplicada por você.
-              </p>
-            </Card>
-          </div>
-        </div>
-      </section>
-
-      {/* About the Mentor Section (Admin configurable) */}
-      {hasMentorBio && (
-        <section id="sobre" className="border-b border-[#E8E1D9] bg-[#FAF8F5] py-10 md:py-14">
-          <div className="mx-auto max-w-4xl px-4 md:px-6">
-            <Card className="overflow-hidden border-[#DFD2E3] bg-white p-5 sm:p-8">
-              <div className="flex flex-col items-center gap-6 md:flex-row md:items-start">
-                {config?.mentorBio?.photoUrl && (
-                  <img
-                    src={config.mentorBio.photoUrl}
-                    alt={config.mentorBio.title || 'Camila Machado'}
-                    className="h-44 w-44 shrink-0 rounded-2xl border-2 border-[#E3D4E7] object-cover shadow-sm sm:h-52 sm:w-52"
-                  />
-                )}
-                <div className="min-w-0 flex-1 space-y-2.5 text-center md:text-left">
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
-                    Sobre a Mentora
-                  </p>
-                  <h2 className="font-display text-2xl font-semibold text-[#3E0049] sm:text-3xl">
-                    {config?.mentorBio?.title || 'Camila Machado'}
-                  </h2>
-                  {config?.mentorBio?.text && (
-                    <p className="whitespace-pre-line text-sm leading-relaxed text-[#433946]">
-                      {config.mentorBio.text}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </Card>
-          </div>
-        </section>
-      )}
-
       {/* Programs / Products Section (Live from Database — Swipeable Horizontal Cards on Mobile) */}
       <section id="programas" className="mx-auto max-w-5xl overflow-x-clip px-4 py-12 md:px-6 md:py-16">
         <div className="mb-6 text-center md:mb-8">
@@ -616,6 +528,106 @@ export function LandingPage() {
           </div>
         </Card>
       </section>
+
+      {/* Methodology / Pillars — 2x2 grid */}
+      <section id="metodo" className="border-y border-[#E8E1D9] bg-white py-10 md:py-14">
+        <div className="mx-auto max-w-5xl px-4 md:px-6">
+          <div className="mb-6 text-center md:mb-8">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
+              Metodologia ELO
+            </p>
+            <h2 className="mt-1 font-display text-2xl font-semibold text-[#3E0049] sm:text-4xl">
+              Entrega particular pensada para o seu posicionamento
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F4ECF6] text-[#3E0049] sm:h-11 sm:w-11 sm:rounded-2xl">
+                <Sparkles className="h-4 w-4 sm:h-5 sm:w-5" />
+              </span>
+              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
+                Método Autoral na Prática
+              </h3>
+              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
+                Práticas autorais testadas com resultado real, unindo humanismo e técnica para
+                posicionar e prospectar.
+              </p>
+            </Card>
+
+            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FBF4E3] text-[#A86F05] sm:h-11 sm:w-11 sm:rounded-2xl">
+                <Calendar className="h-4 w-4 sm:h-5 sm:w-5" />
+              </span>
+              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
+                Entrega Particular 1:1
+              </h3>
+              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
+                Cada profissional é único: sessões individuais (mín. 2h) via Google Meet ou WhatsApp
+                adaptadas ao seu momento.
+              </p>
+            </Card>
+
+            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#ECF7F1] text-[#1C6445] sm:h-11 sm:w-11 sm:rounded-2xl">
+                <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" />
+              </span>
+              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
+                6 a 12 Aulas &amp; Mídia
+              </h3>
+              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
+                Estrutura completa com estudos de caso, métodos para desenvolvimento na mídia e
+                demonstração real do que você entrega.
+              </p>
+            </Card>
+
+            <Card className="space-y-2 bg-[#FAF8F5]/80 p-3.5 sm:p-5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F4ECF6] text-[#3E0049] sm:h-11 sm:w-11 sm:rounded-2xl">
+                <Compass className="h-4 w-4 sm:h-5 sm:w-5" />
+              </span>
+              <h3 className="font-display text-lg font-semibold leading-snug text-[#3E0049] sm:text-2xl">
+                Parceria 50% / 50%
+              </h3>
+              <p className="text-xs leading-relaxed text-[#564D58] sm:text-sm">
+                Ninguém cresce esperando só pelo outro: 50% de método e entrega da mentora, 50% de
+                execução aplicada por você.
+              </p>
+            </Card>
+          </div>
+        </div>
+      </section>
+
+      {/* About the Mentor Section (Admin configurable) */}
+      {hasMentorBio && (
+        <section id="sobre" className="border-b border-[#E8E1D9] bg-[#FAF8F5] py-10 md:py-14">
+          <div className="mx-auto max-w-4xl px-4 md:px-6">
+            <Card className="overflow-hidden border-[#DFD2E3] bg-white p-5 sm:p-8">
+              <div className="flex flex-col items-center gap-6 md:flex-row md:items-start">
+                {config?.mentorBio?.photoUrl && (
+                  <img
+                    src={config.mentorBio.photoUrl}
+                    alt={config.mentorBio.title || 'Camila Machado'}
+                    className="h-44 w-44 shrink-0 rounded-2xl border-2 border-[#E3D4E7] object-cover shadow-sm sm:h-52 sm:w-52"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-2.5 text-center md:text-left">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A86F05]">
+                    Sobre a Mentora
+                  </p>
+                  <h2 className="font-display text-2xl font-semibold text-[#3E0049] sm:text-3xl">
+                    {config?.mentorBio?.title || 'Camila Machado'}
+                  </h2>
+                  {config?.mentorBio?.text && (
+                    <p className="whitespace-pre-line text-sm leading-relaxed text-[#433946]">
+                      {config.mentorBio.text}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </Card>
+          </div>
+        </section>
+      )}
 
       {/* Mentor Certificates Showcase (Admin managed — below purchase section) */}
       {mentorCertificates.length > 0 && (

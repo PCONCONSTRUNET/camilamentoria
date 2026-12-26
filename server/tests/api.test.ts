@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { createDatabase, ensureAdminAccount } from '../src/db/connection.js';
 import { ensureStandardOnboardingCurriculum, seedDevelopmentData } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
+import { initializeSchema } from '../src/db/schema.js';
 import { createDatabaseBackup } from '../src/db/backup.js';
 import { GoogleCalendarMeetProvider } from '../src/services/conference/GoogleCalendarMeetProvider.js';
 import {
@@ -3252,6 +3253,46 @@ test('Clearing test payments keeps real gateway charges, client accounts and gra
     const left = await db.all<{ id: string }>('SELECT id FROM payments ORDER BY id');
     assert.deepEqual(left.map((p) => p.id), ['live', 'real']);
     assert.deepEqual(await counts(), before);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Package order: one-time setup puts Novo Ciclo first, new packages go last and admin can reorder', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    await db.run("UPDATE products SET name = 'Sessão Online' WHERE featured = 1");
+    await db.run("UPDATE products SET name = 'Mentoria ELO Novo Ciclo' WHERE featured = 0 AND id != 'custom-link-avulso'");
+    await db.run('UPDATE platform_settings SET products_order_ready = 0');
+    await initializeSchema(db);
+    const names = async () => {
+      const res = await fetch(`${baseUrl}/api/public/products`);
+      return ((await res.json()) as { products: Array<{ id: string; name: string }> }).products;
+    };
+    assert.deepEqual((await names()).map((p) => p.name), ['Mentoria ELO Novo Ciclo', 'Sessão Online']);
+
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const headers = { 'Content-Type': 'application/json', Cookie: admin.cookie };
+    await fetch(`${baseUrl}/api/admin/products`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Pacote Extra', description: 'Extra', priceCents: 1000, featured: true }),
+    });
+    const list = await names();
+    assert.equal(list[2].name, 'Pacote Extra');
+    const reorder = await fetch(`${baseUrl}/api/admin/products/reorder`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ orderedIds: [list[2].id, list[0].id, list[1].id] }),
+    });
+    assert.equal(reorder.status, 200);
+    await initializeSchema(db); // later releases keep the admin's order
+    assert.deepEqual((await names()).map((p) => p.name), ['Pacote Extra', 'Mentoria ELO Novo Ciclo', 'Sessão Online']);
+
+    const cached = await fetch(`${baseUrl}/api/public/products?cached=1`);
+    assert.match(cached.headers.get('cache-control') ?? '', /s-maxage=60/);
+    assert.equal(cached.headers.get('set-cookie'), null);
   } finally {
     server.close();
     await db.close();

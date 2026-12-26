@@ -94,8 +94,13 @@ export function createPublicRouter(getDb: () => DbClient): Router {
                 individual_mentorships_count, group_mentorships_access, access_duration_days, featured, show_on_landing
          FROM products
          ${whereClause}
-         ORDER BY featured DESC, sort_order ASC, created_at DESC`,
+         ORDER BY sort_order ASC, created_at DESC`,
       );
+
+      // Instant first paint on the landing page, which also requests the uncached list to correct it
+      if (req.query.cached === '1') {
+        res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400');
+      }
 
       res.json({
         products: products.map((p) => ({

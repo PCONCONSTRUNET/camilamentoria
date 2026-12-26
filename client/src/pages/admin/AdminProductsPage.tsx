@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   CheckCircle2,
   Copy,
@@ -138,6 +140,28 @@ export function AdminProductsPage() {
   }, [products, statusFilter]);
 
   const productsPage = useVisiblePagination(filteredProducts, statusFilter);
+
+  /** Swaps a package with its neighbour in the visible list; the landing page follows this order. */
+  async function moveProduct(id: string, delta: -1 | 1) {
+    const at = filteredProducts.findIndex((p) => p.id === id);
+    const neighbour = filteredProducts[at + delta];
+    if (at < 0 || !neighbour) return;
+    const previous = products;
+    const next = [...products];
+    const i = next.findIndex((p) => p.id === id);
+    const j = next.findIndex((p) => p.id === neighbour.id);
+    [next[i], next[j]] = [next[j], next[i]];
+    setProducts(next);
+    try {
+      await apiFetch('/api/admin/products/reorder', {
+        method: 'PUT',
+        body: JSON.stringify({ orderedIds: next.map((p) => p.id) }),
+      });
+    } catch (err) {
+      setProducts(previous);
+      showToast(err instanceof ApiError ? err.message : 'Erro ao mudar a ordem.', 'error');
+    }
+  }
 
   function handleCycleChange(nextCycle: BillingCycle) {
     setBillingCycle(nextCycle);
@@ -442,6 +466,26 @@ export function AdminProductsPage() {
                       <h2 className="text-base font-semibold text-[#1F1722]">{p.name}</h2>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label={`Mostrar ${p.name} antes`}
+                        title="Mostrar antes no site"
+                        disabled={filteredProducts[0]?.id === p.id}
+                        onClick={() => void moveProduct(p.id, -1)}
+                        className="rounded-lg p-1.5 text-[#3E0049] hover:bg-[#F4ECF6] disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Mostrar ${p.name} depois`}
+                        title="Mostrar depois no site"
+                        disabled={filteredProducts[filteredProducts.length - 1]?.id === p.id}
+                        onClick={() => void moveProduct(p.id, 1)}
+                        className="rounded-lg p-1.5 text-[#3E0049] hover:bg-[#F4ECF6] disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                      </button>
                       {p.featured && <Badge tone="gold">Destaque</Badge>}
                       <Badge
                         tone={

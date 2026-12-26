@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Pool, types as pgTypes, type PoolClient } from 'pg';
 import { env } from '../config/env.js';
-import { initializeSchema } from './schema.js';
+import { initializeSchema, readSchemaVersion, writeSchemaVersion } from './schema.js';
 import { ensureStandardOnboardingCurriculum } from './seed.js';
 import { syncGatewayConfigsFromDb } from '../services/payments/PaymentService.js';
 import { hashPassword, newId } from '../utils/crypto.js';
@@ -206,10 +206,16 @@ export async function ensureDatabaseReady(): Promise<DbClient> {
   if (!readyPromise) {
     readyPromise = (async () => {
       const db = getDb();
-      await initializeSchema(db);
+      // Migrations take dozens of round trips. On serverless every cold start would repeat them while
+      // a visitor waits, so run them only once per deployed release.
+      const release = (process.env.VERCEL_GIT_COMMIT_SHA ?? '').trim();
+      if (!release || (await readSchemaVersion(db)) !== release) {
+        await initializeSchema(db);
+        await ensureAdminAccount(db);
+        await ensureStandardOnboardingCurriculum(db);
+        if (release) await writeSchemaVersion(db, release);
+      }
       await syncGatewayConfigsFromDb(db);
-      await ensureAdminAccount(db);
-      await ensureStandardOnboardingCurriculum(db);
       return db;
     })().catch((err) => {
       readyPromise = null;

@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   card_max_installments INTEGER NOT NULL DEFAULT 6,
   card_interest_free_installments INTEGER NOT NULL DEFAULT 0,
   onboarding_seeded INTEGER NOT NULL DEFAULT 0,
+  products_order_ready INTEGER NOT NULL DEFAULT 0,
+  schema_version TEXT NOT NULL DEFAULT '',
   card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}',
   terms_of_use TEXT NOT NULL,
   privacy_policy TEXT NOT NULL,
@@ -742,6 +744,12 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!settingsCols.includes('onboarding_seeded')) {
       await db.exec('ALTER TABLE platform_settings ADD COLUMN onboarding_seeded INTEGER NOT NULL DEFAULT 0');
     }
+    if (!settingsCols.includes('products_order_ready')) {
+      await db.exec('ALTER TABLE platform_settings ADD COLUMN products_order_ready INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!settingsCols.includes('schema_version')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN schema_version TEXT NOT NULL DEFAULT ''");
+    }
     if (!settingsCols.includes('card_fee_rates_json')) {
       await db.exec(
         `ALTER TABLE platform_settings ADD COLUMN card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
@@ -854,6 +862,12 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     );
     await db.exec(
       'ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS onboarding_seeded INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.exec(
+      'ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS products_order_ready INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.exec(
+      "ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS schema_version TEXT NOT NULL DEFAULT ''",
     );
     await db.exec(
       `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
@@ -1111,4 +1125,44 @@ export async function initializeSchema(db: DbClient): Promise<void> {
       );
     }
   }
+
+  await initializeProductOrder(db);
+}
+
+/**
+ * Runs once: turns the former implicit order (featured, then newest) into explicit positions the
+ * admin can rearrange, with the "Novo Ciclo" mentorship first as requested by the owner.
+ */
+async function initializeProductOrder(db: DbClient): Promise<void> {
+  const state = await db.get<{ products_order_ready: number }>(
+    'SELECT products_order_ready FROM platform_settings WHERE id = 1',
+  );
+  if (!state || state.products_order_ready === 1) return;
+
+  const rows = await db.all<{ id: string; name: string }>(
+    `SELECT id, name FROM products WHERE id != 'custom-link-avulso'
+     ORDER BY featured DESC, sort_order ASC, created_at DESC`,
+  );
+  const isNewCycle = (p: { name: string }) => p.name.toLowerCase().includes('novo ciclo');
+  const ordered = [...rows.filter(isNewCycle), ...rows.filter((p) => !isNewCycle(p))];
+  for (const [index, p] of ordered.entries()) {
+    await db.run('UPDATE products SET sort_order = ? WHERE id = ?', index + 1, p.id);
+  }
+  await db.run('UPDATE platform_settings SET products_order_ready = 1 WHERE id = 1');
+}
+
+/** Release whose migrations already ran on this database (empty when unknown). */
+export async function readSchemaVersion(db: DbClient): Promise<string> {
+  try {
+    const row = await db.get<{ schema_version: string }>(
+      'SELECT schema_version FROM platform_settings WHERE id = 1',
+    );
+    return row?.schema_version ?? '';
+  } catch {
+    return ''; // First start: table or column does not exist yet
+  }
+}
+
+export async function writeSchemaVersion(db: DbClient, version: string): Promise<void> {
+  await db.run('UPDATE platform_settings SET schema_version = ? WHERE id = 1', version);
 }

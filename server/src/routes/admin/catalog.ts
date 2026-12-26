@@ -193,7 +193,7 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
     try {
       const db = getDb();
       const products = await db.all<Record<string, unknown>>(
-        "SELECT * FROM products WHERE id != 'custom-link-avulso' ORDER BY featured DESC, sort_order ASC, created_at DESC",
+        "SELECT * FROM products WHERE id != 'custom-link-avulso' ORDER BY sort_order ASC, created_at DESC",
       );
 
       const links = await db.all<{ product_id: string; module_id: string }>(
@@ -250,7 +250,8 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
             billing_cycle, mentorship_format,
             individual_mentorships_count, group_mentorships_access, access_duration_days,
             status, featured, show_on_landing, sort_order, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?,
+            (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM products WHERE id != 'custom-link-avulso'), ?, ?)`,
           id,
           slug,
           parsed.data.name.trim(),
@@ -290,6 +291,24 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
       });
 
       res.status(201).json({ id, slug });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/products/reorder', async (req, res, next) => {
+    try {
+      const parsed = reorderSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Lista de ordem inválida.' });
+        return;
+      }
+      await withTransaction(getDb(), async (tx) => {
+        for (const [index, id] of parsed.data.orderedIds.entries()) {
+          await tx.run('UPDATE products SET sort_order = ? WHERE id = ?', index + 1, id);
+        }
+      });
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }
