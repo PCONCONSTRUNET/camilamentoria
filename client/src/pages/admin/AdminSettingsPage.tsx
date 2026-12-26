@@ -29,6 +29,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { PurchaseEmailTestCard } from '../../components/admin/PurchaseEmailTestCard';
 import { PushDeviceControl } from '../../components/ui/PushDeviceControl';
 import { GoogleMeetIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
@@ -628,6 +629,8 @@ export function AdminSettingsPage() {
                   onChange={(e) => setSupportMessage(e.target.value)}
                 />
               </Card>
+
+              <PurchaseEmailTestCard />
             </div>
           )}
 

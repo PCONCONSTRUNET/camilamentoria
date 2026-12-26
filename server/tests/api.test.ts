@@ -3846,6 +3846,25 @@ test('Approved purchase e-mails the buyer once through Resend, and mail failures
     await approve('mailpay3-x');
     assert.ok(!sent[2].body.text.includes('/membros/login'));
 
+    // Admin sample: same e-mail, marked as a test, without recording a sale
+    const paymentsBefore = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM payments');
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const member = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const sendSample = (cookie: string, email: string) =>
+      fetch(`${baseUrl}/api/admin/settings/test-purchase-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ email }),
+      });
+    assert.equal((await sendSample(member.cookie, 'teste@exemplo.com')).status, 403);
+    assert.equal((await sendSample(admin.cookie, 'invalido')).status, 400);
+    assert.equal(sent.length, 3);
+    assert.equal((await sendSample(admin.cookie, 'teste@exemplo.com')).status, 200);
+    const sample = sent.pop()!;
+    assert.deepEqual(sample.body.to, ['teste@exemplo.com']);
+    assert.ok(sample.body.subject.startsWith('[Teste]'));
+    assert.deepEqual(await db.get('SELECT COUNT(*) AS n FROM payments'), paymentsBefore);
+
     // Resend down: retried once, sale still approved, failure visible in the audit log
     resendStatus = 500;
     await addPayment('mailpay4-x', null);

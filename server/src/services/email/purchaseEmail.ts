@@ -142,6 +142,54 @@ export function buildPurchaseEmail(data: PurchaseEmailData): {
   };
 }
 
+/** Sends a sample of the approval e-mail, built from the first active product. Records no sale. */
+export async function sendPurchaseEmailSample(
+  db: DbClient,
+  to: string,
+  customerName: string,
+): Promise<{ delivered: boolean }> {
+  const product = await db.get<{
+    name: string;
+    price_cents: number;
+    access_duration_days: number | null;
+  }>(
+    `SELECT name, price_cents, access_duration_days FROM products
+     WHERE status = 'active' AND id != ?
+     ORDER BY show_on_landing DESC, sort_order ASC, created_at DESC LIMIT 1`,
+    NO_ACCESS_PRODUCT_ID,
+  );
+  const settings = await db.get<{ whatsapp_number: string | null; contact_email: string | null }>(
+    'SELECT whatsapp_number, contact_email FROM platform_settings WHERE id = 1',
+  );
+  const appUrl = env.appUrl.replace(/\/+$/, '');
+  const whatsappDigits = (settings?.whatsapp_number ?? '').replace(/\D/g, '');
+  const now = nowIso();
+  const message = buildPurchaseEmail({
+    customerName,
+    customerEmail: to,
+    productName: product?.name ?? 'Mentoria ELO',
+    amountCents: Number(product?.price_cents ?? 0),
+    paymentMethod: 'pix',
+    installments: 1,
+    paidAt: now,
+    orderCode: 'TESTE',
+    accessUrl: `${appUrl}/membros/login`,
+    accessExpiresAt: product?.access_duration_days
+      ? addDaysIso(now, product.access_duration_days)
+      : null,
+    setPasswordUrl: null,
+    whatsappUrl: whatsappDigits ? `https://wa.me/${whatsappDigits}` : null,
+    logoUrl: `${appUrl}/brand/logo-email.png`,
+  });
+  const { delivered } = await sendEmail({
+    to,
+    ...message,
+    subject: `[Teste] ${message.subject}`,
+    replyTo: settings?.contact_email?.trim() || undefined,
+  });
+  return { delivered };
+}
+
 /** Sends the approval e-mail for a payment. Never throws: a mail problem must not undo a sale. */
 export async function sendPurchaseApprovedEmail(db: DbClient, paymentId: string): Promise<void> {
   try {

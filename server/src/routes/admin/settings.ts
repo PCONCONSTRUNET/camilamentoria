@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { DbClient } from '../../db/connection.js';
 import { isEmailConfigured } from '../../services/email/mailer.js';
+import { sendPurchaseEmailSample } from '../../services/email/purchaseEmail.js';
 import { env } from '../../config/env.js';
 import { nowIso } from '../../utils/timezone.js';
 import { GoogleCalendarMeetProvider } from '../../services/conference/GoogleCalendarMeetProvider.js';
@@ -172,6 +173,40 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         ipAddress: req.ip,
       });
 
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/settings/test-purchase-email', async (req, res, next) => {
+    try {
+      const parsed = z.object({ email: z.string().trim().email() }).safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Informe um e-mail válido.' });
+        return;
+      }
+      if (!isEmailConfigured()) {
+        res.status(503).json({ error: 'O envio de e-mails ainda não está configurado.' });
+        return;
+      }
+      const db = getDb();
+      try {
+        await sendPurchaseEmailSample(db, parsed.data.email, req.user!.fullName);
+      } catch (err) {
+        console.error('[MAILER] Falha no e-mail de teste:', err instanceof Error ? err.message : err);
+        res.status(502).json({ error: 'O serviço de e-mail recusou o envio. Tente de novo em instantes.' });
+        return;
+      }
+      await recordAuditLog(db, {
+        actorId: req.user!.id,
+        actorRole: 'admin',
+        action: 'email.purchase_test_sent',
+        entityType: 'settings',
+        entityId: '1',
+        summary: `E-mail de teste de compra aprovada enviado para ${parsed.data.email}`,
+        ipAddress: req.ip,
+      });
       res.json({ ok: true });
     } catch (err) {
       next(err);
