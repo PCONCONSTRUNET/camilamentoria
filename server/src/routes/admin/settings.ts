@@ -403,9 +403,10 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         active_payment_gateway: string;
         card_fee_passthrough_enabled: number;
         card_max_installments: number;
+        card_interest_free_installments: number;
         card_fee_rates_json: string;
       }>(
-        'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
+        'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_interest_free_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
       );
 
       const hostHeader = req.get('host') || '';
@@ -503,6 +504,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
   const cardFeesUpdateSchema = z.object({
     passThroughEnabled: z.boolean(),
     maxInstallments: z.number().int().min(1).max(12),
+    interestFreeInstallments: z.number().int().min(0).max(12).optional().default(0),
     ratesByInstallment: z.record(z.number().min(0).max(49.99)).optional(),
   });
 
@@ -520,17 +522,20 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
       const normalized = normalizeCardFeeConfig({
         passThroughEnabled: parsed.data.passThroughEnabled,
         maxInstallments: parsed.data.maxInstallments,
+        interestFreeInstallments: parsed.data.interestFreeInstallments,
       });
       const db = getDb();
       await db.run(
         `UPDATE platform_settings
          SET card_fee_passthrough_enabled = ?,
              card_max_installments = ?,
+             card_interest_free_installments = ?,
              card_fee_rates_json = ?,
              updated_at = ?
          WHERE id = 1`,
         normalized.passThroughEnabled ? 1 : 0,
         normalized.maxInstallments,
+        normalized.interestFreeInstallments,
         JSON.stringify(normalized.ratesByInstallment),
         nowIso(),
       );
@@ -540,7 +545,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
         actorRole: 'admin',
         action: 'gateway.card_fees_updated',
         entityType: 'platform_settings',
-        summary: `Taxas de cartão atualizadas: repasse ${normalized.passThroughEnabled ? 'ATIVADO' : 'DESATIVADO'}, até ${normalized.maxInstallments}x.`,
+        summary: `Taxas de cartão atualizadas: repasse ${normalized.passThroughEnabled ? 'ATIVADO' : 'DESATIVADO'}, até ${normalized.maxInstallments}x, sem juros ${normalized.interestFreeInstallments > 0 ? `até ${normalized.interestFreeInstallments}x` : 'desativado'}.`,
         ipAddress: req.ip,
       });
 

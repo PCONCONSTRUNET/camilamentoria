@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   active_payment_gateway TEXT NOT NULL DEFAULT 'none',
   card_fee_passthrough_enabled INTEGER NOT NULL DEFAULT 1,
   card_max_installments INTEGER NOT NULL DEFAULT 6,
+  card_interest_free_installments INTEGER NOT NULL DEFAULT 0,
   card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}',
   terms_of_use TEXT NOT NULL,
   privacy_policy TEXT NOT NULL,
@@ -728,6 +729,11 @@ export async function initializeSchema(db: DbClient): Promise<void> {
         'ALTER TABLE platform_settings ADD COLUMN card_max_installments INTEGER NOT NULL DEFAULT 6',
       );
     }
+    if (!settingsCols.includes('card_interest_free_installments')) {
+      await db.exec(
+        'ALTER TABLE platform_settings ADD COLUMN card_interest_free_installments INTEGER NOT NULL DEFAULT 0',
+      );
+    }
     if (!settingsCols.includes('card_fee_rates_json')) {
       await db.exec(
         `ALTER TABLE platform_settings ADD COLUMN card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
@@ -833,6 +839,9 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     );
     await db.exec(
       'ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_max_installments INTEGER NOT NULL DEFAULT 6',
+    );
+    await db.exec(
+      'ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_interest_free_installments INTEGER NOT NULL DEFAULT 0',
     );
     await db.exec(
       `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,

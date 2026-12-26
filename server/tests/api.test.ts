@@ -1243,6 +1243,18 @@ test('Credit card fee pass-through (1x-6x), gross-up accuracy, Mercado Pago card
   });
   assert.equal(disabledOpt.totalAmountCents, 100_000);
   assert.equal(disabledOpt.feeCents, 0);
+  assert.equal(disabledOpt.estimatedNetCents, 84_880); // merchant absorbs 15.12%
+
+  // Interest-free up to 3x: plain price on 1x-3x, normal pass-through from 4x on
+  const freeTable = calculateCardInstallmentTable(100_000, {
+    ...DEFAULT_CARD_FEE_CONFIG,
+    interestFreeInstallments: 3,
+  });
+  assert.deepEqual(
+    freeTable.map((r) => r.totalAmountCents),
+    [100_000, 100_000, 100_000, table[3].totalAmountCents, table[4].totalAmountCents, table[5].totalAmountCents],
+  );
+  assert.equal(freeTable[2].estimatedNetCents, 89_950); // 100000 - 10.05%
 
   const { db, server, baseUrl } = await startTestServer();
   const prevMpToken = env.mercadoPagoAccessToken;
@@ -1402,6 +1414,50 @@ test('Credit card fee pass-through (1x-6x), gross-up accuracy, Mercado Pago card
     };
     assert.equal(cfgAfter.cardFees.maxInstallments, 4);
     assert.equal(cfgAfter.cardFees.ratesByInstallment['4'], 11.74);
+
+    // 7. Interest-free up to 3x is saved by the admin and enforced by the server on the real charge
+    const freeRes = await prevFetch(`${baseUrl}/api/admin/gateways/card-fees`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({ passThroughEnabled: true, maxInstallments: 6, interestFreeInstallments: 3 }),
+    });
+    assert.equal(freeRes.status, 200);
+    const cfgFree = (await (await prevFetch(`${baseUrl}/api/public/config`)).json()) as {
+      cardFees: { interestFreeInstallments: number };
+    };
+    assert.equal(cfgFree.cardFees.interestFreeInstallments, 3);
+
+    for (const [installments, expectedTotal] of [
+      [3, product.price_cents],
+      [4, calculateCardInstallmentOption(product.price_cents, 4).totalAmountCents],
+    ]) {
+      const init = await prevFetch(`${baseUrl}/api/checkout/initiate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+        body: JSON.stringify({
+          productId: product.id,
+          paymentMethod: 'credit_card',
+          installments: 1,
+          gateway: 'mercadopago',
+        }),
+      });
+      const { payment } = (await init.json()) as { payment: { id: string; amountCents: number } };
+      assert.equal(payment.amountCents, product.price_cents);
+      assert.equal((capturedPrefPayload as any).payment_methods.installments, 3);
+      const paid = await prevFetch(`${baseUrl}/api/checkout/mercadopago-card`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+        body: JSON.stringify({
+          paymentId: payment.id,
+          token: `mp_card_tok_free_${installments}`,
+          paymentMethodId: 'master',
+          installments,
+        }),
+      });
+      assert.equal(paid.status, 200);
+      assert.equal((capturedCardPayload as any).installments, installments);
+      assert.equal((capturedCardPayload as any).transaction_amount, expectedTotal / 100);
+    }
   } finally {
     globalThis.fetch = prevFetch;
     env.mercadoPagoAccessToken = prevMpToken;

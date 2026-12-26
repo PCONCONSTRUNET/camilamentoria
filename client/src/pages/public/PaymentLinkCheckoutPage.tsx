@@ -26,7 +26,7 @@ import {
   formatCurrencyBrl,
   isValidCpf,
 } from '../../lib/api';
-import { DEFAULT_CARD_FEE_CONFIG } from '../../lib/cardFees';
+import { DEFAULT_CARD_FEE_CONFIG, formatInstallmentsLabel } from '../../lib/cardFees';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 
@@ -508,7 +508,7 @@ export function PaymentLinkCheckoutPage() {
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-[#1F1722]">Cartão</p>
                       <p className="text-[11px] text-[#594E5C]">
-                        Em até {cardFeeConfig.maxInstallments}x
+                        {formatInstallmentsLabel(cardFeeConfig)}
                       </p>
                     </div>
                   </button>

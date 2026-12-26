@@ -17,7 +17,7 @@ import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
-import { DEFAULT_CARD_FEE_CONFIG } from '../../lib/cardFees';
+import { DEFAULT_CARD_FEE_CONFIG, formatInstallmentsLabel } from '../../lib/cardFees';
 
 export interface RenewableSubscriptionInfo {
   productId: string;
@@ -392,7 +392,7 @@ export function RenewalCheckoutModal({
                     <CreditCard className="h-6 w-6 text-[#3E0049]" />
                     <span>Cartão de Crédito</span>
                     <span className="text-[10px] font-medium text-[#665B69]">
-                      Em até {cardFeeConfig.maxInstallments}x
+                      {formatInstallmentsLabel(cardFeeConfig)}
                     </span>
                   </button>
                 </div>

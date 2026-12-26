@@ -1,6 +1,8 @@
 export interface CardFeeConfig {
   passThroughEnabled: boolean;
   maxInstallments: number;
+  /** Installments 1..N charged at the plain price (merchant absorbs the fee). 0 = none. */
+  interestFreeInstallments: number;
   ratesByInstallment: Record<string, number>;
 }
 
@@ -33,6 +35,7 @@ export const DEFAULT_CARD_FEE_RATES: Record<string, number> = {
 export const DEFAULT_CARD_FEE_CONFIG: CardFeeConfig = {
   passThroughEnabled: true,
   maxInstallments: 6,
+  interestFreeInstallments: 0,
   ratesByInstallment: {
     '1': DEFAULT_CARD_FEE_RATES['1'],
     '2': DEFAULT_CARD_FEE_RATES['2'],
@@ -64,9 +67,11 @@ export function calculateCardInstallmentOption(
   const safeBase = Math.max(0, Math.round(baseAmountCents));
   const safeMax = Math.max(1, Math.min(12, Math.round(config.maxInstallments || 6)));
   const safeInstallments = Math.max(1, Math.min(safeMax, Math.round(installments || 1)));
-  const rawRate = config.passThroughEnabled ? getRateForInstallment(config, safeInstallments) : 0;
+  const gatewayRate = getRateForInstallment(config, safeInstallments);
+  const interestFree = safeInstallments <= (config.interestFreeInstallments ?? 0);
+  const rawRate = config.passThroughEnabled && !interestFree ? gatewayRate : 0;
 
-  if (!config.passThroughEnabled || rawRate <= 0 || safeBase === 0) {
+  if (rawRate <= 0 || safeBase === 0) {
     return {
       installments: safeInstallments,
       baseAmountCents: safeBase,
@@ -74,7 +79,8 @@ export function calculateCardInstallmentOption(
       feeCents: 0,
       totalAmountCents: safeBase,
       installmentAmountCents: Math.round(safeBase / safeInstallments),
-      estimatedNetCents: safeBase,
+      // Fee not passed on: the merchant absorbs it
+      estimatedNetCents: Math.round(safeBase * (1 - gatewayRate / 100)),
       passThroughApplied: false,
     };
   }
@@ -106,6 +112,14 @@ export function calculateCardInstallmentTable(
     rows.push(calculateCardInstallmentOption(baseAmountCents, n, config));
   }
   return rows;
+}
+
+/** Short label for the card option, e.g. "Em até 6x • 3x sem juros". */
+export function formatInstallmentsLabel(config: CardFeeConfig): string {
+  const max = config.maxInstallments;
+  const free = config.passThroughEnabled ? Math.min(config.interestFreeInstallments ?? 0, max) : max;
+  if (max <= 1 || free < 2) return `Em até ${max}x`;
+  return free === max ? `Em até ${max}x sem juros` : `Em até ${max}x • ${free}x sem juros`;
 }
 
 export function formatPercentBr(ratePercent: number): string {

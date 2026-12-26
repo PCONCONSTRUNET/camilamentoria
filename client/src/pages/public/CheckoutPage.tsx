@@ -40,6 +40,7 @@ import { useConfig } from '../../context/ConfigContext';
 import { useToast } from '../../context/ToastContext';
 import {
   DEFAULT_CARD_FEE_CONFIG,
+  formatInstallmentsLabel,
   formatPercentBr,
 } from '../../lib/cardFees';
 import seloGarantia from '../../assets/selo-garantia.webp';
@@ -1161,7 +1162,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                         <span>Cartão de Crédito</span>
                       </div>
                       <span className="text-[11px] font-medium text-[#665B69]">
-                        Em até {cardFeeConfig.maxInstallments}x
+                        {formatInstallmentsLabel(cardFeeConfig)}
                       </span>
                     </button>
                   </div>

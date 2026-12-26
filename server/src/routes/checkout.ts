@@ -30,6 +30,7 @@ import {
 } from '../services/payments/CouponService.js';
 import {
   calculateCardInstallmentOption,
+  maxInstallmentsForTotal,
   normalizeCardFeeConfig,
 } from '../services/payments/CardFeeService.js';
 import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
@@ -116,9 +117,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           active_payment_gateway: string;
           card_fee_passthrough_enabled: number;
           card_max_installments: number;
+          card_interest_free_installments: number;
           card_fee_rates_json: string;
         }>(
-          'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
+          'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_interest_free_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
         ),
         useExistingMember
           ? db.get<{ cpf?: string | null }>('SELECT cpf FROM users WHERE id = ? LIMIT 1', req.user!.id)
@@ -400,7 +402,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
             customerCpf,
             paymentMethod: parsed.data.paymentMethod,
             installments: selectedInstallments,
-            maxInstallments: cardFeeConfig.maxInstallments,
+            maxInstallments: maxInstallmentsForTotal(cardFeeConfig, selectedInstallments),
             successUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=retorno`,
             cancelUrl: `${env.appUrl}/checkout/${product.slug}?paymentId=${paymentId}&status=cancelado`,
           });
@@ -576,9 +578,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         db.get<{
           card_fee_passthrough_enabled: number;
           card_max_installments: number;
+          card_interest_free_installments: number;
           card_fee_rates_json: string;
         }>(
-          'SELECT card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
+          'SELECT card_fee_passthrough_enabled, card_max_installments, card_interest_free_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
         ),
       ]);
 
@@ -787,9 +790,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           active_payment_gateway: string;
           card_fee_passthrough_enabled: number;
           card_max_installments: number;
+          card_interest_free_installments: number;
           card_fee_rates_json: string;
         }>(
-          'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
+          'SELECT active_payment_gateway, card_fee_passthrough_enabled, card_max_installments, card_interest_free_installments, card_fee_rates_json FROM platform_settings WHERE id = 1',
         ),
       ]);
 
@@ -1055,7 +1059,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
             customerCpf: cleanCpf,
             paymentMethod: parsed.data.paymentMethod,
             installments: selectedInstallments,
-            maxInstallments: cardFeeConfig.maxInstallments,
+            maxInstallments: maxInstallmentsForTotal(cardFeeConfig, selectedInstallments),
             successUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=retorno`,
             cancelUrl: `${env.appUrl}/pagar/${link.slug}?paymentId=${paymentId}&status=cancelado`,
           });

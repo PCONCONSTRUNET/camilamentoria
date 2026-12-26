@@ -80,6 +80,7 @@ export function AdminGatewaysPage() {
   // Card fee pass-through settings (official Mercado Pago rates locked)
   const [cardFeeEnabled, setCardFeeEnabled] = useState(true);
   const [cardMaxInstallments, setCardMaxInstallments] = useState(6);
+  const [interestFreeInstallments, setInterestFreeInstallments] = useState(0);
   const [savingCardFees, setSavingCardFees] = useState(false);
 
   // Modal state for Mercado Pago config
@@ -118,6 +119,7 @@ export function AdminGatewaysPage() {
       if (res.cardFees) {
         setCardFeeEnabled(res.cardFees.passThroughEnabled);
         setCardMaxInstallments(res.cardFees.maxInstallments);
+        setInterestFreeInstallments(res.cardFees.interestFreeInstallments ?? 0);
       }
 
       const mp = res.gateways.find((g) => g.name === 'mercadopago') ?? null;
@@ -293,6 +295,7 @@ export function AdminGatewaysPage() {
     return {
       passThroughEnabled: cardFeeEnabled,
       maxInstallments: cardMaxInstallments,
+      interestFreeInstallments,
       ratesByInstallment,
     };
   }
@@ -306,6 +309,7 @@ export function AdminGatewaysPage() {
         body: JSON.stringify({
           passThroughEnabled: cardFeeEnabled,
           maxInstallments: cardMaxInstallments,
+          interestFreeInstallments,
         }),
       });
       await refreshConfig();
@@ -562,7 +566,7 @@ export function AdminGatewaysPage() {
                 </h2>
                 <Badge tone={cardFeeEnabled ? 'success' : 'neutral'}>
                   {cardFeeEnabled
-                    ? `Repasse ativo • até ${cardMaxInstallments}x`
+                    ? `Repasse ativo • até ${cardMaxInstallments}x${interestFreeInstallments > 0 ? ` • ${interestFreeInstallments}x sem juros` : ''}`
                     : `Sem repasse • até ${cardMaxInstallments}x`}
                 </Badge>
               </div>
@@ -596,7 +600,11 @@ export function AdminGatewaysPage() {
               <Select
                 label="Máximo de parcelas no cartão"
                 value={String(cardMaxInstallments)}
-                onChange={(e) => setCardMaxInstallments(Number(e.target.value))}
+                onChange={(e) => {
+                  const max = Number(e.target.value);
+                  setCardMaxInstallments(max);
+                  setInterestFreeInstallments((prev) => Math.min(prev, max));
+                }}
               >
                 {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
                   <option key={n} value={n}>
@@ -605,6 +613,27 @@ export function AdminGatewaysPage() {
                 ))}
               </Select>
             </div>
+
+            {cardFeeEnabled && (
+              <div className="rounded-2xl border border-[#CBE7D8] bg-[#F4FBF7] px-4 py-3 sm:col-span-2">
+                <Select
+                  label="Sem juros para a cliente"
+                  value={String(interestFreeInstallments)}
+                  onChange={(e) => setInterestFreeInstallments(Number(e.target.value))}
+                >
+                  <option value="0">Não oferecer (cliente paga a taxa em todas)</option>
+                  {Array.from({ length: cardMaxInstallments }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n === 1 ? 'Somente em 1x' : `De 1x até ${n}x sem juros`}
+                    </option>
+                  ))}
+                </Select>
+                <p className="mt-1.5 text-[11px] text-[#3B5A4A]">
+                  Nessas parcelas a cliente paga o preço normal do plano e a taxa é descontada do valor
+                  que você recebe. Acima disso, a taxa continua sendo repassada.
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6DFD6] bg-[#FAF8F5] px-3.5 py-2.5 text-xs text-[#433946]">
@@ -653,6 +682,11 @@ export function AdminGatewaysPage() {
                             (+{formatCurrencyBrl(sim.feeCents)} • {formatPercentBr(sim.feeRatePercent)})
                           </span>
                         )}
+                        {!sim.passThroughApplied && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-[#1C6445]">
+                            sem juros
+                          </span>
+                        )}
                       </td>
                       <td className="px-3.5 py-2.5 text-right font-bold text-[#3E0049]">
                         {formatCurrencyBrl(sim.totalAmountCents)}
@@ -670,8 +704,8 @@ export function AdminGatewaysPage() {
           <div className="flex items-start gap-2 rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] p-3 text-xs leading-relaxed text-[#6B4B06]">
             <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C98C0E]" />
             <div>
-              <strong>Alinhamento com o painel do Mercado Pago:</strong> quando o repasse está ativo,
-              mantenha a opção{' '}
+              <strong>Alinhamento com o painel do Mercado Pago:</strong> mesmo
+              com parcelas sem juros aqui, mantenha a opção{' '}
               <strong>"Parcelamento sem acréscimos até {cardMaxInstallments}x"</strong> ativada em{' '}
               <em>Mercado Pago → Seu negócio → Custos</em> para que o Mercado Pago não adicione uma
               segunda camada de juros sobre a fatura da aluna.
