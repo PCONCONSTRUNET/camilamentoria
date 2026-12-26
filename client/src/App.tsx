@@ -4,6 +4,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ConfigProvider } from './context/ConfigContext';
 import { ToastProvider } from './context/ToastContext';
 import { CookieConsentBanner } from './components/brand/CookieConsentBanner';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { loadChunk } from './lib/loadChunk';
 import { LandingPage } from './pages/public/LandingPage';
 
 const areaLoaders: Record<'admin' | 'member', Array<() => Promise<unknown>>> = {
@@ -18,7 +20,7 @@ function lazyNamed<P = Record<string, unknown>>(
   if (/^(Admin|Member)\w+Page$/.test(exportName) && !exportName.endsWith('LoginPage')) {
     areaLoaders[exportName.startsWith('Admin') ? 'admin' : 'member'].push(loader);
   }
-  return lazy(() => loader().then((mod) => ({ default: mod[exportName] })));
+  return lazy(() => loadChunk(loader).then((mod) => ({ default: mod[exportName] })));
 }
 
 /** Once inside an area, downloads the code of its other pages while the browser is idle. */
@@ -150,6 +152,7 @@ export function App() {
       <ConfigProvider>
         <AuthProvider>
           <ToastProvider>
+            <ErrorBoundary>
             <Suspense fallback={<FullScreenLoader />}>
               <Routes>
                 <Route path="/" element={<LandingPage />} />
@@ -221,6 +224,7 @@ export function App() {
                 <Route path="*" element={<CheckoutOrFallback />} />
               </Routes>
             </Suspense>
+            </ErrorBoundary>
             <CookieConsentBanner />
           </ToastProvider>
         </AuthProvider>

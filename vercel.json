@@ -14,7 +14,7 @@
     { "source": "/uploads/(.*)", "destination": "/api/index.mjs" },
     { "source": "/studio-elo-7k9m", "destination": "/api/index.mjs" },
     { "source": "/studio-elo-7k9m/(.*)", "destination": "/api/index.mjs" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!assets/).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
