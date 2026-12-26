@@ -27,6 +27,17 @@ export function normalizeMercadoPagoStatus(rawStatus: string | undefined): Norma
   }
 }
 
+/** Mercado Pago refused to create the charge; `detail` is its technical reason, for the admin. */
+export class CardNotChargedError extends Error {
+  readonly status = 422;
+  constructor(
+    message: string,
+    readonly detail: string,
+  ) {
+    super(message);
+  }
+}
+
 export class MercadoPagoAdapter implements PaymentGatewayAdapter {
   readonly name = 'mercadopago' as const;
   readonly label = 'Mercado Pago (Pix & Cartão)';
@@ -248,7 +259,8 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     productName: string;
     token: string;
     paymentMethodId: string;
-    issuerId?: string;
+    /** Candidate issuers, tried in order and finally without one when Mercado Pago rejects them. */
+    issuerIds?: string[];
     installments: number;
     customerName: string;
     customerEmail: string;
@@ -272,13 +284,13 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     const lastName = nameParts.slice(1).join(' ') || undefined;
     const notificationUrl = `${env.apiUrl}/api/webhooks/mercadopago`;
 
-    const res = await fetch('https://api.mercadopago.com/v1/payments', {
+    const send = (issuerId: string | undefined, attempt: number) => fetch('https://api.mercadopago.com/v1/payments', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${env.mercadoPagoAccessToken}`,
         'Content-Type': 'application/json',
         ...(input.deviceId ? { 'X-meli-session-id': input.deviceId } : {}),
-        'X-Idempotency-Key': `card-${input.paymentId}-${input.token.slice(0, 8)}`,
+        'X-Idempotency-Key': `card-${input.paymentId}-${input.token.slice(0, 8)}${attempt > 0 ? `-${attempt}` : ''}`,
       },
       body: JSON.stringify({
         transaction_amount: Number((input.amountCents / 100).toFixed(2)),
@@ -298,7 +310,7 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
         description: input.productName.slice(0, 200),
         installments: input.installments,
         payment_method_id: input.paymentMethodId,
-        ...(input.issuerId ? { issuer_id: Number(input.issuerId) || input.issuerId } : {}),
+        ...(issuerId ? { issuer_id: Number(issuerId) || issuerId } : {}),
         external_reference: input.paymentId,
         notification_url: notificationUrl,
         statement_descriptor: 'MENTORIA ELO',
@@ -313,18 +325,32 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       }),
     });
 
-    if (!res.ok) {
+    // A 4xx here means no charge was created, so trying the next issuer cannot charge twice
+    const candidates = [...(input.issuerIds ?? []), undefined];
+    const failures: string[] = [];
+    let res!: Response;
+    for (const [attempt, issuerId] of candidates.entries()) {
+      res = await send(issuerId, attempt);
+      if (res.ok) break;
       const errBody = (await res.json().catch(() => ({}))) as {
         message?: string;
-        cause?: Array<{ description?: string }>;
+        cause?: Array<{ code?: string | number; description?: string }>;
       };
-      const detail = errBody.cause?.[0]?.description || errBody.message;
-      // The gateway's English detail is for diagnosis; the customer gets something to act on
+      const cause = Array.isArray(errBody.cause) ? errBody.cause[0] : undefined;
+      const detail = cause?.description || errBody.message || 'sem detalhe';
+      failures.push(`${cause?.code ?? res.status}: ${detail}`);
+      const issuerProblem = res.status < 500 && /issuer|\bbin\b/i.test(detail);
+      if (!issuerProblem) break;
+    }
+
+    if (!res.ok) {
+      const detail = [...new Set(failures)].join(' | ').slice(0, 400);
       console.error('[MP CARD] Cobrança não criada', res.status, detail);
-      throw new Error(
+      throw new CardNotChargedError(
         res.status >= 500
           ? 'O Mercado Pago está instável no momento. Aguarde um instante e tente de novo, ou pague com Pix.'
-          : 'O Mercado Pago não aceitou os dados deste cartão. Confira número, validade, CVV e CPF do titular, ou pague com Pix.',
+          : 'O Mercado Pago não aceitou este cartão. Confira número, validade, CVV e CPF do titular, use outro cartão ou pague com Pix.',
+        detail,
       );
     }
 

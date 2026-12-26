@@ -17,10 +17,20 @@ import {
   type CardInstallmentOption,
 } from '../../lib/cardFees';
 
+interface CardMethod {
+  id: string;
+  payment_type_id?: string;
+  issuer?: { id?: string | number };
+}
+
 interface MercadoPagoSdkInstance {
   getPaymentMethods: (args: { bin: string }) => Promise<{
-    results?: Array<{ id: string; payment_type_id?: string }>;
+    results?: CardMethod[];
   }>;
+  getIssuers: (args: {
+    paymentMethodId: string;
+    bin: string;
+  }) => Promise<Array<{ id: string | number }>>;
   createCardToken: (args: {
     cardNumber: string;
     cardholderName: string;
@@ -40,14 +50,27 @@ declare global {
 }
 
 /** Looks up the card's payment method, preferring credit when the BIN also works as debit. */
-async function findCardMethodId(mp: MercadoPagoSdkInstance, digits: string): Promise<string | null> {
+async function findCardMethod(mp: MercadoPagoSdkInstance, digits: string): Promise<CardMethod | null> {
   for (const length of [8, 6]) {
     const res = await mp.getPaymentMethods({ bin: digits.slice(0, length) }).catch(() => null);
     const results = res?.results ?? [];
     const method = results.find((m) => m.payment_type_id === 'credit_card') ?? results[0];
-    if (method?.id) return method.id;
+    if (method?.id) return method;
   }
   return null;
+}
+
+/** Issuers that may own the card, most likely first; the server falls back through them. */
+async function findIssuerIds(
+  mp: MercadoPagoSdkInstance,
+  method: CardMethod,
+  digits: string,
+): Promise<string[]> {
+  const listed = await mp
+    .getIssuers({ paymentMethodId: method.id, bin: digits.slice(0, 8) })
+    .catch(() => []);
+  const ids = [method.issuer?.id, ...listed.map((i) => i.id)].filter(Boolean).map(String);
+  return [...new Set(ids)].slice(0, 3);
 }
 
 interface TransparentCardFormProps {
@@ -160,9 +183,9 @@ export function TransparentCardForm({
   useEffect(() => {
     if (!bin || !sdkReady || !window.MercadoPago) return;
     let active = true;
-    findCardMethodId(new window.MercadoPago(publicKey, { locale: 'pt-BR' }), bin)
-      .then((id) => {
-        if (active && id) setConfirmed({ bin, brand: brandFromMethodId(id) });
+    findCardMethod(new window.MercadoPago(publicKey, { locale: 'pt-BR' }), bin)
+      .then((method) => {
+        if (active && method) setConfirmed({ bin, brand: brandFromMethodId(method.id) });
       })
       .catch(() => {
         // The local guess stays on screen; payment looks the brand up again
@@ -205,11 +228,12 @@ export function TransparentCardForm({
     setProcessing(true);
     try {
       const mp = new window.MercadoPago(publicKey, { locale: 'pt-BR' });
-      const methodId = await findCardMethodId(mp, rawCard);
-      if (!methodId) {
+      const method = await findCardMethod(mp, rawCard);
+      if (!method) {
         throw new Error('Não foi possível identificar a bandeira do cartão. Confira os dígitos.');
       }
 
+      const issuerIds = await findIssuerIds(mp, method, rawCard);
       const tokenRes = await mp.createCardToken({
         cardNumber: rawCard,
         cardholderName: holderName.trim(),
@@ -230,9 +254,8 @@ export function TransparentCardForm({
         body: JSON.stringify({
           paymentId,
           token: tokenRes.id,
-          // The issuer is left out on purpose: Mercado Pago derives it from the card token, while the
-          // one listed for the BIN may belong to another bank and gets the payment rejected
-          paymentMethodId: methodId,
+          paymentMethodId: method.id,
+          issuerIds,
           installments: selectedQuote.installments,
           payerEmail: defaultEmail || undefined,
           payerCpf: cleanCpf,

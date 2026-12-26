@@ -3570,3 +3570,67 @@ test('New-sales feed announces only approved gateway payments since the last che
     await db.close();
   }
 });
+
+test('Card issuer rejected by Mercado Pago falls back to the next one and keeps the reason for the admin', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevToken = env.mercadoPagoAccessToken;
+  const prevFetch = globalThis.fetch;
+  env.mercadoPagoAccessToken = 'TEST-token';
+  const tried: Array<number | undefined> = [];
+  const keys = new Set<string>();
+  let accepts: number | undefined | null = 25;
+  let problem = 'The sent BIN is being attempted to use with an invalid issuer';
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (!u.startsWith('https://api.mercadopago.com/')) return prevFetch(url, init);
+    if (u.endsWith('/checkout/preferences')) return Response.json({ id: '1-pref' });
+    if (init?.method !== 'POST') return Response.json({ results: [] });
+    const { issuer_id } = JSON.parse(String(init.body)) as { issuer_id?: number };
+    tried.push(issuer_id);
+    keys.add((init.headers as Record<string, string>)['X-Idempotency-Key']);
+    if (accepts !== null && issuer_id === accepts) return Response.json({ id: 777, status: 'approved' }, { status: 201 });
+    return Response.json({ message: 'bad', cause: [{ code: 10114, description: problem }] }, { status: 400 });
+  }) as typeof fetch;
+  try {
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const product = await db.get<{ id: string }>("SELECT id FROM products WHERE status = 'active' LIMIT 1");
+    const post = async (path: string, body: unknown) => {
+      const res = await prevFetch(`${baseUrl}/api/checkout${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+        body: JSON.stringify(body),
+      });
+      return { code: res.status, body: (await res.json()) as any };
+    };
+    const { payment } = (await post('/initiate', { productId: product!.id, paymentMethod: 'credit_card', gateway: 'mercadopago' })).body;
+    const pay = () =>
+      post('/mercadopago-card', { paymentId: payment.id, token: 'tok-abcdefgh', paymentMethodId: 'elo', issuerIds: ['99', '25'], installments: 1 });
+
+    accepts = null;
+    const failed = await pay();
+    assert.equal(failed.code, 422);
+    assert.doesNotMatch(failed.body.error, /BIN/);
+    assert.deepEqual(tried, [99, 25, undefined]);
+    assert.equal(keys.size, 3);
+    const row = await db.get<{ notes: string; status: string }>('SELECT notes, status FROM payments WHERE id = ?', payment.id);
+    assert.match(row!.notes, /elo.*10114: The sent BIN/);
+    assert.equal(row!.status, 'pending');
+
+    // Unrelated problems are not retried
+    tried.length = 0;
+    problem = 'Invalid security code';
+    await pay();
+    assert.equal(tried.length, 1);
+
+    tried.length = 0;
+    problem = 'invalid issuer';
+    accepts = 25;
+    assert.equal((await pay()).body.status, 'approved');
+    assert.deepEqual(tried, [99, 25]);
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.mercadoPagoAccessToken = prevToken;
+    server.close();
+    await db.close();
+  }
+});

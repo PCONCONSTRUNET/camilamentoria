@@ -34,7 +34,7 @@ import {
   maxInstallmentsForTotal,
   normalizeCardFeeConfig,
 } from '../services/payments/CardFeeService.js';
-import { MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
+import { CardNotChargedError, MercadoPagoAdapter } from '../services/payments/MercadoPagoAdapter.js';
 import { ensureFreshMercadoPagoToken } from '../services/payments/MercadoPagoOAuthService.js';
 import { recordAuditLog } from '../services/audit.js';
 import type { GatewayName } from '../services/payments/PaymentGateway.js';
@@ -557,7 +557,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
     paymentId: z.string().min(1),
     token: z.string().min(8, 'Token do cartão inválido.'),
     paymentMethodId: z.string().min(1),
-    issuerId: z.string().optional(),
+    issuerIds: z.array(z.string().max(40)).max(3).optional(),
     installments: z.number().int().min(1).max(12).default(1),
     payerEmail: z.string().email().optional(),
     payerCpf: z.string().optional(),
@@ -703,12 +703,22 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         productName: payment.product_name,
         token: parsed.data.token,
         paymentMethodId: parsed.data.paymentMethodId,
-        issuerId: parsed.data.issuerId,
+        issuerIds: parsed.data.issuerIds,
         installments: cardCharge.installments,
         customerName: payment.full_name,
         customerEmail: parsed.data.payerEmail ?? payment.email,
         customerCpf: parsed.data.payerCpf ?? payment.cpf ?? undefined,
         deviceId: parsed.data.deviceId,
+      }).catch(async (err: unknown) => {
+        if (err instanceof CardNotChargedError) {
+          await db.run(
+            'UPDATE payments SET notes = ?, updated_at = ? WHERE id = ?',
+            `Cartão não aceito pelo Mercado Pago (${parsed.data.paymentMethodId}) — ${err.detail}`,
+            nowIso(),
+            payment.id,
+          );
+        }
+        throw err;
       });
       const refused = result.status === 'refused';
       const refusalNote = refused ? `Cartão recusado (${result.statusDetail ?? 'sem detalhe'}).` : '';
