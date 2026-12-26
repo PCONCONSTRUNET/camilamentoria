@@ -239,6 +239,35 @@ export function TransparentCardForm({
         </span>
       </div>
 
+      <div className="space-y-1">
+        <label className="block text-sm font-medium text-[#1F1722]">
+          Parcelamento (até {effectiveConfig.maxInstallments}x)
+        </label>
+        <button
+          type="button"
+          onClick={() => setInstallmentsSheetOpen(true)}
+          className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border-[1.5px] border-[#C9BCCB] bg-white px-3.5 py-2 text-left transition hover:border-[#3E0049] focus:border-[#3E0049] focus:outline-none"
+        >
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-[#1F1722]">
+              {selectedQuote.installments}x de {formatCurrencyBrl(selectedQuote.installmentAmountCents)}
+            </p>
+            <p className="truncate text-[11px] text-[#594E5C]">
+              Total {formatCurrencyBrl(selectedQuote.totalAmountCents)}
+              {selectedQuote.passThroughApplied
+                ? ` • taxa ${formatPercentBr(selectedQuote.feeRatePercent)}`
+                : selectedQuote.installments === 1
+                  ? ' • à vista'
+                  : ' • sem juros'}
+            </p>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#F4ECF6] px-2 py-1 text-[11px] font-semibold text-[#3E0049]">
+            Alterar
+            <ChevronDown className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      </div>
+
       <Input
         label="Número do cartão"
         inputMode="numeric"
@@ -289,35 +318,6 @@ export function TransparentCardForm({
           onChange={(e) => setCvv(e.target.value.replace(/\D/g, '').slice(0, 4))}
           required
         />
-      </div>
-
-      <div className="space-y-1">
-        <label className="block text-sm font-medium text-[#1F1722]">
-          Parcelamento (até {effectiveConfig.maxInstallments}x)
-        </label>
-        <button
-          type="button"
-          onClick={() => setInstallmentsSheetOpen(true)}
-          className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border-[1.5px] border-[#C9BCCB] bg-white px-3.5 py-2 text-left transition hover:border-[#3E0049] focus:border-[#3E0049] focus:outline-none"
-        >
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-[#1F1722]">
-              {selectedQuote.installments}x de {formatCurrencyBrl(selectedQuote.installmentAmountCents)}
-            </p>
-            <p className="truncate text-[11px] text-[#594E5C]">
-              Total {formatCurrencyBrl(selectedQuote.totalAmountCents)}
-              {selectedQuote.passThroughApplied
-                ? ` • taxa ${formatPercentBr(selectedQuote.feeRatePercent)}`
-                : selectedQuote.installments === 1
-                  ? ' • à vista'
-                  : ' • sem juros'}
-            </p>
-          </div>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#F4ECF6] px-2 py-1 text-[11px] font-semibold text-[#3E0049]">
-            Alterar
-            <ChevronDown className="h-3.5 w-3.5" />
-          </span>
-        </button>
       </div>
 
       {/* Live Transparent Breakdown */}
