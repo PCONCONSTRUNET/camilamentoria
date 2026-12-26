@@ -89,7 +89,7 @@ export function createPublicRouter(getDb: () => DbClient): Router {
         : "WHERE status = 'active' AND show_on_landing = 1";
 
       const products = await db.all<Record<string, unknown>>(
-        `SELECT id, slug, name, description, cover_image_url, price_cents, currency,
+        `SELECT id, slug, name, description, cover_image_url, price_cents, original_price_cents, currency,
                 billing_cycle, mentorship_format,
                 individual_mentorships_count, group_mentorships_access, access_duration_days, featured, show_on_landing
          FROM products
@@ -215,7 +215,7 @@ export function createPublicRouter(getDb: () => DbClient): Router {
         .trim()
         .replace(/^checkout-/i, '');
       const product = await db.get<Record<string, unknown>>(
-        `SELECT id, slug, name, description, cover_image_url, price_cents, currency,
+        `SELECT id, slug, name, description, cover_image_url, price_cents, original_price_cents, currency,
                 billing_cycle, mentorship_format,
                 individual_mentorships_count, group_mentorships_access, access_duration_days, featured, show_on_landing
          FROM products

@@ -63,6 +63,7 @@ export interface PublicProduct {
   description: string;
   cover_image_url: string | null;
   price_cents: number;
+  original_price_cents?: number | null;
   billing_cycle?: BillingCycle;
   mentorship_format?: MentorshipFormat;
   individual_mentorships_count: number;

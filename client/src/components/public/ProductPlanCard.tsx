@@ -4,9 +4,9 @@ import { ArrowRight, BookOpen, Sparkles } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { PlanPrice } from './PlanPrice';
 import {
   BILLING_CYCLE_LABELS,
-  formatPriceWithCycle,
   MENTORSHIP_FORMAT_LABELS,
   type PublicProduct,
 } from '../../lib/api';
@@ -87,9 +87,7 @@ export function ProductPlanCard({ product: prod, className = '' }: ProductPlanCa
             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#594E5C]">
               Investimento
             </span>
-            <span className="whitespace-nowrap text-base font-bold text-[#3E0049] sm:text-lg">
-              {formatPriceWithCycle(prod.price_cents, prod.billing_cycle)}
-            </span>
+            <PlanPrice product={prod} className="text-base font-bold text-[#3E0049] sm:text-lg" />
           </div>
           <Link to={`/checkout/${prod.slug}`} className="block">
             <Button

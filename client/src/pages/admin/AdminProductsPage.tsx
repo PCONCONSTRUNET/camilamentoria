@@ -28,6 +28,7 @@ import {
   BILLING_CYCLE_LABELS,
   formatCentsAsInputBrl,
   formatCurrencyMask,
+  formatCurrencyBrl,
   formatPriceWithCycle,
   MENTORSHIP_FORMAT_LABELS,
   parseBrlToCents,
@@ -44,6 +45,7 @@ interface ProductRow {
   description: string;
   cover_image_url: string | null;
   price_cents: number;
+  original_price_cents?: number | null;
   billing_cycle?: BillingCycle;
   mentorship_format?: MentorshipFormat;
   individual_mentorships_count: number;
@@ -96,6 +98,7 @@ export function AdminProductsPage() {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('mensal');
   const [mentorshipFormat, setMentorshipFormat] = useState<MentorshipFormat>('hibrida');
   const [priceBrl, setPriceBrl] = useState('497,00');
+  const [originalPriceBrl, setOriginalPriceBrl] = useState('');
   const [indCount, setIndCount] = useState(2);
   const [continuousAccess, setContinuousAccess] = useState(false);
   const [durationDays, setDurationDays] = useState('30');
@@ -202,6 +205,7 @@ export function AdminProductsPage() {
     setBillingCycle('mensal');
     setMentorshipFormat('hibrida');
     setPriceBrl('497,00');
+    setOriginalPriceBrl('');
     setIndCount(2);
     setContinuousAccess(false);
     setDurationDays('30');
@@ -224,6 +228,7 @@ export function AdminProductsPage() {
       p.mentorship_format === 'grupo' ? 'individual' : (p.mentorship_format ?? 'hibrida');
     setMentorshipFormat(resolvedFormat);
     setPriceBrl(formatCentsAsInputBrl(p.price_cents));
+    setOriginalPriceBrl(p.original_price_cents ? formatCentsAsInputBrl(p.original_price_cents) : '');
     setIndCount(resolvedFormat === 'conteudo' ? 0 : p.individual_mentorships_count);
     const hasDays = Boolean(p.access_duration_days);
     setContinuousAccess(!hasDays);
@@ -260,6 +265,9 @@ export function AdminProductsPage() {
     }
   }
 
+  const previewCents = parseBrlToCents(priceBrl);
+  const originalCents = parseBrlToCents(originalPriceBrl);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -272,6 +280,7 @@ export function AdminProductsPage() {
         description,
         coverImageUrl: coverImageUrl || null,
         priceCents: Number.isFinite(cents) ? cents : 0,
+        originalPriceCents: originalCents || null,
         billingCycle,
         mentorshipFormat,
         individualMentorshipsCount: isContentOnly ? 0 : Math.max(0, Number(indCount)),
@@ -331,7 +340,6 @@ export function AdminProductsPage() {
     }
   }
 
-  const previewCents = parseBrlToCents(priceBrl);
   const includesSessions = mentorshipFormat !== 'conteudo';
 
   return (
@@ -453,7 +461,14 @@ export function AdminProductsPage() {
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-[#665B69]">{p.description}</p>
                   <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-medium">
-                    <Badge tone="plum">{formatPriceWithCycle(p.price_cents, cycle)}</Badge>
+                    <Badge tone="plum">
+                      {p.original_price_cents ? (
+                        <s className="mr-1.5 font-normal opacity-70">
+                          {formatCurrencyBrl(p.original_price_cents)}
+                        </s>
+                      ) : null}
+                      {formatPriceWithCycle(p.price_cents, cycle)}
+                    </Badge>
                     <Badge tone="gold">{BILLING_CYCLE_LABELS[cycle]}</Badge>
                     <Badge tone="neutral">{MENTORSHIP_FORMAT_LABELS[format]}</Badge>
                     {!isContentOnly ? (
@@ -735,7 +750,24 @@ export function AdminProductsPage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Input
-              label="Valor (R$)"
+              label="Valor original (R$) — opcional"
+              inputMode="numeric"
+              placeholder="Sem promoção"
+              value={originalPriceBrl}
+              onChange={(e) => {
+                const masked = formatCurrencyMask(e.target.value);
+                setOriginalPriceBrl(parseBrlToCents(masked) ? masked : '');
+              }}
+              hint={
+                !originalCents
+                  ? 'Preencha para mostrar o preço riscado no site.'
+                  : originalCents > previewCents
+                    ? `No site: de ${formatCurrencyBrl(originalCents)} por ${formatCurrencyBrl(previewCents)}`
+                    : 'Precisa ser maior que o valor cobrado.'
+              }
+            />
+            <Input
+              label={originalCents ? 'Valor promocional (R$) — cobrado' : 'Valor (R$)'}
               inputMode="numeric"
               placeholder="0,00"
               value={priceBrl}

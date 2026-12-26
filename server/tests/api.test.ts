@@ -3126,3 +3126,45 @@ test('Mercado Pago outages, disputes and declined attempts never revoke paid acc
     await db.close();
   }
 });
+
+test('Promotional price: original price is shown publicly but only the promotional price is charged', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const save = (body: Record<string, unknown>, id = '') =>
+      fetch(`${baseUrl}/api/admin/products${id ? `/${id}` : ''}`, {
+        method: id ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+        body: JSON.stringify({ name: 'Pacote Promo', slug: 'promo', description: 'Teste', ...body }),
+      });
+    const publicPrices = async () => {
+      const res = await fetch(`${baseUrl}/api/public/products/promo`);
+      const { product } = (await res.json()) as {
+        product: { price_cents: number; original_price_cents: number | null };
+      };
+      return [product.price_cents, product.original_price_cents];
+    };
+
+    assert.equal((await save({ priceCents: 160_000, originalPriceCents: 160_000 })).status, 400);
+    const created = await save({ priceCents: 160_000, originalPriceCents: 200_000 });
+    assert.equal(created.status, 201);
+    const { id } = (await created.json()) as { id: string };
+    assert.deepEqual(await publicPrices(), [160_000, 200_000]);
+
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const checkout = await fetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: mariana.cookie },
+      body: JSON.stringify({ productId: id, paymentMethod: 'pix' }),
+    });
+    const { payment } = (await checkout.json()) as { payment: { amountCents: number } };
+    assert.equal(payment.amountCents, 160_000);
+
+    // Ending the promotion clears the struck-through price
+    assert.equal((await save({ priceCents: 200_000, originalPriceCents: null }, id)).status, 200);
+    assert.deepEqual(await publicPrices(), [200_000, null]);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

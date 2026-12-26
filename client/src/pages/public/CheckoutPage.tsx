@@ -20,6 +20,7 @@ import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
+import { PlanPrice } from '../../components/public/PlanPrice';
 import { CouponInputBox, type AppliedCouponInfo } from '../../components/checkout/CouponInputBox';
 import { TransparentCardForm } from '../../components/checkout/TransparentCardForm';
 import {
@@ -52,6 +53,7 @@ interface PublicProduct {
   description: string;
   cover_image_url: string | null;
   price_cents: number;
+  original_price_cents?: number | null;
   billing_cycle?: BillingCycle;
   mentorship_format?: MentorshipFormat;
   individual_mentorships_count: number;
@@ -741,9 +743,10 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                         : ''}
                     </p>
                   </div>
-                  <p className="shrink-0 whitespace-nowrap text-base font-extrabold text-[#3E0049] sm:text-lg">
-                    {formatPriceWithCycle(selectedProduct.price_cents, selectedProduct.billing_cycle)}
-                  </p>
+                  <PlanPrice
+                    product={selectedProduct}
+                    className="text-base font-extrabold text-[#3E0049] sm:text-lg"
+                  />
                 </div>
 
                 {directOfferExpanded && (
@@ -847,9 +850,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#665B69]">
                               Investimento
                             </span>
-                            <span className="whitespace-nowrap text-base font-bold text-[#3E0049]">
-                              {formatPriceWithCycle(prod.price_cents, prod.billing_cycle)}
-                            </span>
+                            <PlanPrice product={prod} className="text-base font-bold text-[#3E0049]" />
                           </div>
                         </button>
                       );
@@ -1102,14 +1103,16 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                           {formatCurrencyBrl(appliedCoupon.originalAmountCents)}
                         </p>
                       )}
-                      <span className="whitespace-nowrap text-sm font-extrabold text-[#3E0049] sm:text-base">
-                        {appliedCoupon
-                          ? formatCurrencyBrl(appliedCoupon.finalAmountCents)
-                          : formatPriceWithCycle(
-                              selectedProduct.price_cents,
-                              selectedProduct.billing_cycle,
-                            )}
-                      </span>
+                      {appliedCoupon ? (
+                        <span className="whitespace-nowrap text-sm font-extrabold text-[#3E0049] sm:text-base">
+                          {formatCurrencyBrl(appliedCoupon.finalAmountCents)}
+                        </span>
+                      ) : (
+                        <PlanPrice
+                          product={selectedProduct}
+                          className="text-sm font-extrabold text-[#3E0049] sm:text-base"
+                        />
+                      )}
                     </div>
                   </div>
 

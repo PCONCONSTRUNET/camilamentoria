@@ -41,26 +41,33 @@ function sanitizeCheckoutSlug(raw: string): string {
   return slugify(cleaned);
 }
 
-const productSchema = z.object({
-  name: z.string().min(2, 'Nome obrigatório.'),
-  slug: z.string().max(100).optional(),
-  description: z.string().min(2, 'Descrição obrigatória.'),
-  coverImageUrl: z.string().nullable().optional(),
-  priceCents: z.number().int().min(0),
-  billingCycle: z
-    .enum(['avulsa', 'mensal', 'trimestral', 'semestral', 'anual', 'personalizado'])
-    .default('avulsa'),
-  mentorshipFormat: z
-    .enum(['individual', 'grupo', 'hibrida', 'conteudo'])
-    .default('hibrida'),
-  individualMentorshipsCount: z.number().int().min(0).default(0),
-  groupMentorshipsAccess: z.boolean().default(false),
-  accessDurationDays: z.number().int().positive().nullable().optional(),
-  status: z.enum(['active', 'inactive', 'archived']).default('active'),
-  featured: z.boolean().default(false),
-  showOnLanding: z.boolean().default(true),
-  moduleIds: z.array(z.string()).default([]),
-});
+const productSchema = z
+  .object({
+    name: z.string().min(2, 'Nome obrigatório.'),
+    slug: z.string().max(100).optional(),
+    description: z.string().min(2, 'Descrição obrigatória.'),
+    coverImageUrl: z.string().nullable().optional(),
+    priceCents: z.number().int().min(0),
+    /** Reference price shown struck through on promotions; never charged. */
+    originalPriceCents: z.number().int().positive().nullable().optional(),
+    billingCycle: z
+      .enum(['avulsa', 'mensal', 'trimestral', 'semestral', 'anual', 'personalizado'])
+      .default('avulsa'),
+    mentorshipFormat: z
+      .enum(['individual', 'grupo', 'hibrida', 'conteudo'])
+      .default('hibrida'),
+    individualMentorshipsCount: z.number().int().min(0).default(0),
+    groupMentorshipsAccess: z.boolean().default(false),
+    accessDurationDays: z.number().int().positive().nullable().optional(),
+    status: z.enum(['active', 'inactive', 'archived']).default('active'),
+    featured: z.boolean().default(false),
+    showOnLanding: z.boolean().default(true),
+    moduleIds: z.array(z.string()).default([]),
+  })
+  .refine((p) => !p.originalPriceCents || p.originalPriceCents > p.priceCents, {
+    message: 'O valor original precisa ser maior que o valor promocional.',
+    path: ['originalPriceCents'],
+  });
 
 const categorySchema = z.object({
   name: z.string().min(2, 'Nome obrigatório.'),
@@ -239,17 +246,18 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
       await withTransaction(db, async (tx) => {
         await tx.run(
           `INSERT INTO products (
-            id, slug, name, description, cover_image_url, price_cents, currency,
+            id, slug, name, description, cover_image_url, price_cents, original_price_cents, currency,
             billing_cycle, mentorship_format,
             individual_mentorships_count, group_mentorships_access, access_duration_days,
             status, featured, show_on_landing, sort_order, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
           id,
           slug,
           parsed.data.name.trim(),
           parsed.data.description.trim(),
           parsed.data.coverImageUrl ?? null,
           parsed.data.priceCents,
+          parsed.data.originalPriceCents ?? null,
           parsed.data.billingCycle,
           parsed.data.mentorshipFormat,
           sessionsCount,
@@ -324,6 +332,7 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
         await tx.run(
           `UPDATE products
            SET slug = ?, name = ?, description = ?, cover_image_url = ?, price_cents = ?,
+               original_price_cents = ?,
                billing_cycle = ?, mentorship_format = ?,
                individual_mentorships_count = ?, group_mentorships_access = ?, access_duration_days = ?,
                status = ?, featured = ?, show_on_landing = ?, updated_at = ?
@@ -333,6 +342,7 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
           parsed.data.description.trim(),
           parsed.data.coverImageUrl ?? null,
           parsed.data.priceCents,
+          parsed.data.originalPriceCents ?? null,
           parsed.data.billingCycle,
           parsed.data.mentorshipFormat,
           sessionsCount,

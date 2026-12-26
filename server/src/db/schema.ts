@@ -152,6 +152,7 @@ CREATE TABLE IF NOT EXISTS products (
   description TEXT NOT NULL,
   cover_image_url TEXT,
   price_cents INTEGER NOT NULL CHECK(price_cents >= 0),
+  original_price_cents INTEGER,
   currency TEXT NOT NULL DEFAULT 'BRL',
   billing_cycle TEXT NOT NULL DEFAULT 'avulsa' CHECK(billing_cycle IN ('avulsa', 'mensal', 'trimestral', 'semestral', 'anual', 'personalizado')),
   mentorship_format TEXT NOT NULL DEFAULT 'hibrida' CHECK(mentorship_format IN ('individual', 'grupo', 'hibrida', 'conteudo')),
@@ -641,6 +642,9 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!productCols.includes('mentorship_format')) {
       await db.exec("ALTER TABLE products ADD COLUMN mentorship_format TEXT NOT NULL DEFAULT 'hibrida'");
     }
+    if (!productCols.includes('original_price_cents')) {
+      await db.exec('ALTER TABLE products ADD COLUMN original_price_cents INTEGER');
+    }
     if (!productCols.includes('show_on_landing')) {
       await db.exec('ALTER TABLE products ADD COLUMN show_on_landing INTEGER NOT NULL DEFAULT 1');
     }
@@ -812,6 +816,7 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS cpf TEXT DEFAULT ''");
     await db.exec("ALTER TABLE products ADD COLUMN IF NOT EXISTS billing_cycle TEXT NOT NULL DEFAULT 'avulsa'");
     await db.exec("ALTER TABLE products ADD COLUMN IF NOT EXISTS mentorship_format TEXT NOT NULL DEFAULT 'hibrida'");
+    await db.exec('ALTER TABLE products ADD COLUMN IF NOT EXISTS original_price_cents INTEGER');
     await db.exec('ALTER TABLE products ADD COLUMN IF NOT EXISTS show_on_landing INTEGER NOT NULL DEFAULT 1');
     await db.exec("ALTER TABLE mentorships ADD COLUMN IF NOT EXISTS meeting_channel TEXT NOT NULL DEFAULT 'meet'");
     await db.exec('ALTER TABLE payments ADD COLUMN IF NOT EXISTS coupon_id TEXT');
