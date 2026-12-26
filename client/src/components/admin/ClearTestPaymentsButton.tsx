@@ -3,22 +3,12 @@ import { Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
+import { downloadJson } from '../../lib/downloadJson';
 import { useToast } from '../../context/ToastContext';
 
 interface ClearablePreview {
   payments: Array<{ id: string; amount_cents: number; gateway: string; status: string }>;
   keptCount: number;
-}
-
-function downloadBackup(data: unknown): void {
-  const url = URL.createObjectURL(
-    new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-  );
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `pagamentos-apagados-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /** Deletes test/manual orders after saving a backup file. Real gateway charges are kept by the server. */
@@ -47,7 +37,7 @@ export function ClearTestPaymentsButton({ onCleared }: { onCleared: () => Promis
     if (!preview) return;
     setBusy(true);
     try {
-      downloadBackup(preview);
+      downloadJson('pagamentos-apagados', preview);
       const res = await apiFetch<{ deleted: number }>('/api/admin/finance/clear-payments', {
         method: 'POST',
         body: JSON.stringify({ paymentIds: preview.payments.map((p) => p.id) }),

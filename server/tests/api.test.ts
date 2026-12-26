@@ -3298,3 +3298,48 @@ test('Package order: one-time setup puts Novo Ciclo first, new packages go last 
     await db.close();
   }
 });
+
+test('Admin can delete a paid gateway payment, a subscription and clear notifications keeping the audit trail', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const headers = { 'Content-Type': 'application/json', Cookie: admin.cookie };
+    const call = (method: string, path: string) =>
+      fetch(`${baseUrl}/api/admin${path}`, { method, headers, body: method === 'POST' ? '{}' : undefined });
+    const enrollment = await db.get<{ id: string; user_id: string; product_id: string }>(
+      "SELECT id, user_id, product_id FROM enrollments WHERE status = 'active' LIMIT 1",
+    );
+    for (const [id, status, providerId] of [['paid', 'approved', '222'], ['live', 'pending', '333']]) {
+      await db.run(
+        `INSERT INTO payments (id, user_id, product_id, amount_cents, currency, gateway, payment_method,
+           provider_payment_id, status, notes, created_at, updated_at)
+         VALUES (?, ?, ?, 1000, 'BRL', 'mercadopago', 'pix', ?, ?, '', ?, ?)`,
+        id, enrollment!.user_id, enrollment!.product_id, providerId, status,
+        new Date().toISOString(), new Date().toISOString(),
+      );
+    }
+    assert.equal((await call('DELETE', '/finance/payments/live')).status, 409); // may still be paid
+    const removed = await call('DELETE', '/finance/payments/paid');
+    assert.equal(removed.status, 200);
+    const { backup } = (await removed.json()) as { backup: { payment: { provider_payment_id: string } } };
+    assert.equal(backup.payment.provider_payment_id, '222');
+    assert.equal((await call('DELETE', '/finance/payments/paid')).status, 404);
+
+    assert.equal((await call('DELETE', `/subscriptions/${enrollment!.id}`)).status, 200);
+    assert.equal(await db.get('SELECT id FROM enrollments WHERE id = ?', enrollment!.id), undefined);
+    assert.ok(await db.get('SELECT id FROM users WHERE id = ?', enrollment!.user_id));
+
+    const auditBefore = (await db.all('SELECT id FROM audit_logs')).length;
+    assert.ok(auditBefore > 0);
+    assert.equal((await call('POST', '/notifications/clear')).status, 200);
+    const list = (await (await call('GET', '/notifications')).json()) as {
+      notifications: unknown[];
+      unreadCount: number;
+    };
+    assert.deepEqual([list.notifications.length, list.unreadCount], [0, 0]);
+    assert.equal((await db.all('SELECT id FROM audit_logs')).length, auditBefore);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

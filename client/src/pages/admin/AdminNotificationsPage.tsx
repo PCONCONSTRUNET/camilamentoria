@@ -11,11 +11,13 @@ import {
   Sparkles,
   X,
   XCircle,
+  Trash2,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { Button } from '../../components/ui/Button';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import {
@@ -136,6 +138,8 @@ export function AdminNotificationsPage() {
   const [unreadCount, setUnreadCount] = usePageState('admin/notifications', 'unreadCount', 0);
   const [loading, setLoading] = usePageLoading('admin/notifications');
   const [markingAll, setMarkingAll] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [filterTone, setFilterTone] = useState<'all' | 'unread' | AdminNotificationRow['tone']>('all');
   const [selected, setSelected] = useState<AdminNotificationRow | null>(null);
@@ -192,6 +196,22 @@ export function AdminNotificationsPage() {
       );
     } finally {
       setMarkingId(null);
+    }
+  }
+
+  async function clearAll() {
+    setClearing(true);
+    try {
+      await apiFetch('/api/admin/notifications/clear', { method: 'POST', body: '{}' });
+      setNotifications([]);
+      setUnreadCount(0);
+      broadcastUnreadCount(0);
+      setClearOpen(false);
+      showToast('Notificações limpas.', 'success');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao limpar notificações.', 'error');
+    } finally {
+      setClearing(false);
     }
   }
 
@@ -259,6 +279,7 @@ export function AdminNotificationsPage() {
             plataforma.
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
         {unreadCount > 0 && (
           <Button
             variant="secondary"
@@ -270,7 +291,24 @@ export function AdminNotificationsPage() {
             Marcar todas como lidas
           </Button>
         )}
+        {notifications.length > 0 && (
+          <Button variant="outline" size="sm" onClick={() => setClearOpen(true)}>
+            <Trash2 className="h-4 w-4 text-[#9E2A3B]" />
+            Limpar todas
+          </Button>
+        )}
+        </div>
       </div>
+
+      <ConfirmDialog
+        open={clearOpen}
+        onClose={() => setClearOpen(false)}
+        onConfirm={clearAll}
+        loading={clearing}
+        title="Limpar notificações?"
+        message="Todas as notificações do sistema saem desta lista. O histórico continua guardado na aba Auditoria."
+        confirmLabel="Limpar todas"
+      />
 
       {/* Category Filter Strip */}
       <div className="flex flex-wrap gap-2">

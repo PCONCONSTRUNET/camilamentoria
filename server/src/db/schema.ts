@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   onboarding_seeded INTEGER NOT NULL DEFAULT 0,
   products_order_ready INTEGER NOT NULL DEFAULT 0,
   schema_version TEXT NOT NULL DEFAULT '',
+  notifications_cleared_at TEXT NOT NULL DEFAULT '',
   card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}',
   terms_of_use TEXT NOT NULL,
   privacy_policy TEXT NOT NULL,
@@ -747,6 +748,9 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     if (!settingsCols.includes('products_order_ready')) {
       await db.exec('ALTER TABLE platform_settings ADD COLUMN products_order_ready INTEGER NOT NULL DEFAULT 0');
     }
+    if (!settingsCols.includes('notifications_cleared_at')) {
+      await db.exec("ALTER TABLE platform_settings ADD COLUMN notifications_cleared_at TEXT NOT NULL DEFAULT ''");
+    }
     if (!settingsCols.includes('schema_version')) {
       await db.exec("ALTER TABLE platform_settings ADD COLUMN schema_version TEXT NOT NULL DEFAULT ''");
     }
@@ -865,6 +869,9 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     );
     await db.exec(
       'ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS products_order_ready INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.exec(
+      "ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS notifications_cleared_at TEXT NOT NULL DEFAULT ''",
     );
     await db.exec(
       "ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS schema_version TEXT NOT NULL DEFAULT ''",

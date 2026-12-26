@@ -1238,6 +1238,39 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
     }
   });
 
+  router.delete('/subscriptions/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const existing = await db.get<{ client_name: string; product_name: string }>(
+        `SELECT u.full_name AS client_name, p.name AS product_name
+         FROM enrollments e
+         JOIN users u ON u.id = e.user_id
+         JOIN products p ON p.id = e.product_id
+         WHERE e.id = ? LIMIT 1`,
+        req.params.id,
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Assinatura não encontrada.' });
+        return;
+      }
+      await db.transaction(async (tx) => {
+        await tx.run('DELETE FROM enrollments WHERE id = ?', req.params.id);
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'subscription.deleted',
+          entityType: 'enrollment',
+          entityId: req.params.id,
+          summary: `Assinatura excluída: ${existing.client_name} — ${existing.product_name}.`,
+          ipAddress: req.ip,
+        });
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.patch('/subscriptions/:id', async (req, res, next) => {
     try {
       const schema = z.object({

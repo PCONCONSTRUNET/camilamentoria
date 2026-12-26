@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import type { DbClient } from '../../db/connection.js';
+import type { DbClient, DbExecutor } from '../../db/connection.js';
 import { newId } from '../../utils/crypto.js';
 import { nowIso, SAO_PAULO_TZ } from '../../utils/timezone.js';
 import {
@@ -176,6 +176,16 @@ function isClearablePayment(p: ClearableRow): boolean {
   if (p.gateway === 'manual' || (p.provider_payment_id ?? '').startsWith('pending-')) return true;
   if (p.status === 'approved' || p.status === 'refunded') return false;
   return Date.now() - new Date(p.created_at).getTime() > 60 * 60_000;
+}
+
+/** Redemptions are removed along with their payments, so free those coupon uses. */
+async function recountCouponUses(tx: DbExecutor): Promise<void> {
+  await tx.run(
+    `UPDATE coupons SET used_count = (
+       SELECT COUNT(*) FROM coupon_redemptions cr
+       WHERE cr.coupon_id = coupons.id AND cr.status = 'redeemed'
+     )`,
+  );
 }
 
 export function createAdminFinanceRouter(getDb: () => DbClient): Router {
@@ -463,13 +473,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
           const ids = rows.slice(i, i + 500).map((r) => r.id);
           await tx.run(`DELETE FROM payments WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
         }
-        // Redemptions are removed along with their payments, so free those coupon uses
-        await tx.run(
-          `UPDATE coupons SET used_count = (
-             SELECT COUNT(*) FROM coupon_redemptions cr
-             WHERE cr.coupon_id = coupons.id AND cr.status = 'redeemed'
-           )`,
-        );
+        await recountCouponUses(tx);
         await recordAuditLog(tx, {
           actorId: req.user!.id,
           actorRole: 'admin',
@@ -484,6 +488,52 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
       });
 
       res.json({ ok: true, deleted });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/finance/payments/:id', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const id = req.params.id;
+      const payment = await db.get<ClearableRow & { amount_cents: number; client_name: string }>(
+        `SELECT p.*, u.full_name AS client_name
+         FROM payments p JOIN users u ON u.id = p.user_id
+         WHERE p.id = ? LIMIT 1`,
+        id,
+      );
+      if (!payment) {
+        res.status(404).json({ error: 'Pagamento não encontrado.' });
+        return;
+      }
+      if (payment.status === 'pending' && !isClearablePayment(payment)) {
+        res.status(409).json({
+          error: 'Esta cobrança ainda pode ser paga. Aguarde 1 hora ou cancele o pedido antes de excluir.',
+        });
+        return;
+      }
+
+      const backup = {
+        payment,
+        refundRequests: await db.all('SELECT * FROM refund_requests WHERE payment_id = ?', id),
+        couponRedemptions: await db.all('SELECT * FROM coupon_redemptions WHERE payment_id = ?', id),
+      };
+      await db.transaction(async (tx) => {
+        await tx.run('DELETE FROM payments WHERE id = ?', id);
+        await recountCouponUses(tx);
+        await recordAuditLog(tx, {
+          actorId: req.user!.id,
+          actorRole: 'admin',
+          action: 'payment.deleted',
+          entityType: 'payment',
+          entityId: id,
+          summary: `Pagamento excluído: ${payment.client_name}, R$ ${formatBrlPlain(payment.amount_cents)} (${payment.gateway}, ${payment.status}).`,
+          metadata: { providerPaymentId: payment.provider_payment_id },
+          ipAddress: req.ip,
+        });
+      });
+      res.json({ ok: true, backup });
     } catch (err) {
       next(err);
     }

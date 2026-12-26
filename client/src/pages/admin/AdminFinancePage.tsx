@@ -17,10 +17,12 @@ import {
   Search,
   TrendingUp,
   XCircle,
+  Trash2,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon';
@@ -44,6 +46,7 @@ import {
   type BillingCycle,
 } from '../../lib/api';
 import { usePageFilter, usePageState } from '../../lib/pageCache';
+import { downloadJson } from '../../lib/downloadJson';
 import { useToast } from '../../context/ToastContext';
 
 interface FinanceSummary {
@@ -165,6 +168,8 @@ export function AdminFinancePage() {
   const [detailHistory, setDetailHistory] = useState<AuditHistoryItem[]>([]);
   const [detailNotes, setDetailNotes] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [deletePaymentOpen, setDeletePaymentOpen] = useState(false);
+  const [deletingPayment, setDeletingPayment] = useState(false);
   const [receiptModal, setReceiptModal] = useState<ReceiptDocumentInput | null>(null);
 
   function openPaymentReceipt(p: PaymentRow) {
@@ -314,6 +319,26 @@ export function AdminFinancePage() {
       showToast(err instanceof ApiError ? err.message : 'Erro ao alterar status.', 'error');
     } finally {
       setUpdatingStatus(false);
+    }
+  }
+
+  async function handleDeletePayment() {
+    if (!selectedPayment) return;
+    setDeletingPayment(true);
+    try {
+      const res = await apiFetch<{ backup: unknown }>(
+        `/api/admin/finance/payments/${selectedPayment.id}`,
+        { method: 'DELETE' },
+      );
+      downloadJson('pagamento-excluido', res.backup);
+      setDeletePaymentOpen(false);
+      setSelectedPayment(null);
+      showToast('Pagamento excluído. A cópia foi baixada.', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao excluir pagamento.', 'error');
+    } finally {
+      setDeletingPayment(false);
     }
   }
 
@@ -1086,6 +1111,16 @@ export function AdminFinancePage() {
               </Button>
             </div>
 
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-[#942435]"
+              onClick={() => setDeletePaymentOpen(true)}
+            >
+              <Trash2 className="h-4 w-4" />
+              Excluir pagamento
+            </Button>
+
             {/* Audit History for this payment */}
             {detailHistory.length > 0 && (
               <div className="space-y-2 border-t border-[#EFEAE4] pt-3">
@@ -1107,6 +1142,24 @@ export function AdminFinancePage() {
           </div>
         )}
       </BottomSheet>
+
+      <ConfirmDialog
+        open={deletePaymentOpen}
+        onClose={() => setDeletePaymentOpen(false)}
+        onConfirm={handleDeletePayment}
+        loading={deletingPayment}
+        title="Excluir este pagamento?"
+        message={
+          selectedPayment
+            ? `${selectedPayment.client_name}, ${formatCurrencyBrl(selectedPayment.amount_cents)}. ` +
+              (selectedPayment.status === 'approved' && selectedPayment.gateway !== 'manual'
+                ? 'Este pagamento foi aprovado pelo gateway: excluir NÃO devolve o dinheiro, só apaga o registro daqui. '
+                : '') +
+              'Uma cópia será baixada. O acesso já liberado não muda; para remover, exclua também a assinatura.'
+            : ''
+        }
+        confirmLabel="Excluir pagamento"
+      />
 
       {/* Manual Payment Modal */}
       <BottomSheet

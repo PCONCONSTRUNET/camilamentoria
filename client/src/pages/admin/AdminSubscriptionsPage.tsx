@@ -12,10 +12,12 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Select } from '../../components/ui/Input';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
@@ -100,6 +102,24 @@ export function AdminSubscriptionsPage() {
       },
       issuedAtLabel: formatDateTimeSp(new Date().toISOString()).full,
     });
+  }
+
+  const [deleteTarget, setDeleteTarget] = useState<SubscriptionRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/admin/subscriptions/${deleteTarget.id}`, { method: 'DELETE' });
+      setDeleteTarget(null);
+      showToast('Assinatura excluída.', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao excluir assinatura.', 'error');
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function loadAll() {
@@ -445,6 +465,16 @@ export function AdminSubscriptionsPage() {
                     <ShieldAlert className="h-3.5 w-3.5" />
                     {sub.status === 'active' ? 'Revogar' : 'Reativar'}
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Excluir assinatura de ${sub.client_name}`}
+                    className="whitespace-nowrap text-xs text-[#942435]"
+                    onClick={() => setDeleteTarget(sub)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Excluir
+                  </Button>
                 </div>
               </Card>
             );
@@ -458,6 +488,20 @@ export function AdminSubscriptionsPage() {
           />
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+        loading={deleting}
+        title="Excluir assinatura?"
+        message={
+          deleteTarget
+            ? `A assinatura "${deleteTarget.product_name}" de ${deleteTarget.client_name} será excluída de vez, e ela perde o acesso a esse pacote. A conta da cliente e os pagamentos continuam no sistema.`
+            : ''
+        }
+        confirmLabel="Excluir assinatura"
+      />
 
       <ReceiptPreviewModal
         open={Boolean(receiptModal)}

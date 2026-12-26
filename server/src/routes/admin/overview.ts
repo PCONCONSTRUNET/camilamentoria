@@ -596,6 +596,9 @@ export function createAdminOverviewRouter(getDb: () => DbClient): Router {
          FROM audit_logs a
          LEFT JOIN users u ON u.id = a.actor_id
          LEFT JOIN admin_notification_reads r ON r.log_id = a.id
+         WHERE a.created_at > COALESCE(
+           (SELECT notifications_cleared_at FROM platform_settings WHERE id = 1), ''
+         )
          ORDER BY a.created_at DESC
          LIMIT ?`,
         limit,
@@ -622,6 +625,25 @@ export function createAdminOverviewRouter(getDb: () => DbClient): Router {
         unreadCount: Number(unreadRow?.c ?? 0),
         pendingRefundsCount: Number(pendingRefundRow?.c ?? 0),
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Notifications are a view of the audit log: clearing hides them here and keeps the audit trail
+  router.post('/notifications/clear', async (_req, res, next) => {
+    try {
+      const now = nowIso();
+      await getDb().transaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO admin_notification_reads (log_id, read_at)
+           SELECT a.id, ? FROM audit_logs a
+           WHERE NOT EXISTS (SELECT 1 FROM admin_notification_reads r WHERE r.log_id = a.id)`,
+          now,
+        );
+        await tx.run('UPDATE platform_settings SET notifications_cleared_at = ? WHERE id = 1', now);
+      });
+      res.json({ ok: true, unreadCount: 0 });
     } catch (err) {
       next(err);
     }
