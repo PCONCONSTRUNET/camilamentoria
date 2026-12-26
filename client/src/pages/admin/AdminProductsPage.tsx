@@ -750,7 +750,7 @@ export function AdminProductsPage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Input
-              label="Valor original (R$) — opcional"
+              label="Valor original (opcional)"
               inputMode="numeric"
               placeholder="Sem promoção"
               value={originalPriceBrl}
@@ -767,7 +767,7 @@ export function AdminProductsPage() {
               }
             />
             <Input
-              label={originalCents ? 'Valor promocional (R$) — cobrado' : 'Valor (R$)'}
+              label={originalCents ? 'Valor promocional (R$)' : 'Valor (R$)'}
               inputMode="numeric"
               placeholder="0,00"
               value={priceBrl}
