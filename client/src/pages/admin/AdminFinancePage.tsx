@@ -43,6 +43,7 @@ import {
   toSpInputDateAndTime,
   type BillingCycle,
 } from '../../lib/api';
+import { usePageFilter, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface FinanceSummary {
@@ -130,19 +131,19 @@ const METHOD_LABELS: Record<string, string> = {
 
 export function AdminFinancePage() {
   const { showToast } = useToast();
-  const [summary, setSummary] = useState<FinanceSummary | null>(null);
-  const [payments, setPayments] = useState<PaymentRow[]>([]);
-  const [clients, setClients] = useState<Array<{ id: string; full_name: string }>>([]);
-  const [products, setProducts] = useState<
+  const [summary, setSummary] = usePageState<FinanceSummary | null>('admin/finance', 'summary', null);
+  const [payments, setPayments] = usePageState<PaymentRow[]>('admin/finance', 'payments', []);
+  const [clients, setClients] = usePageState<Array<{ id: string; full_name: string }>>('admin/finance', 'clients', []);
+  const [products, setProducts] = usePageState<
     Array<{ id: string; name: string; price_cents: number }>
-  >([]);
+  >('admin/finance', 'products', []);
 
-  const [statusFilter, setStatusFilter] = useState('');
-  const [gatewayFilter, setGatewayFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [showCustomDates, setShowCustomDates] = useState(false);
+  const [statusFilter, setStatusFilter] = usePageFilter('admin/finance', 'statusFilter', '');
+  const [gatewayFilter, setGatewayFilter] = usePageFilter('admin/finance', 'gatewayFilter', '');
+  const [search, setSearch] = usePageFilter('admin/finance', 'search', '');
+  const [from, setFrom] = usePageFilter('admin/finance', 'from', '');
+  const [to, setTo] = usePageFilter('admin/finance', 'to', '');
+  const [showCustomDates, setShowCustomDates] = usePageFilter('admin/finance', 'showCustomDates', false);
   const [financeTab, setFinanceTab] = useState<'overview' | 'links'>('overview');
   const [linkCreateSignal, setLinkCreateSignal] = useState(0);
   const paymentsPage = useVisiblePagination(

@@ -34,6 +34,7 @@ import {
 import { PwaInstallBanner } from '../../components/brand/PwaInstallBanner';
 import { useConfig } from '../../context/ConfigContext';
 import { apiFetch, formatCountdown, formatDateTimeSp } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 
 interface HomeData {
   firstName: string;
@@ -83,14 +84,14 @@ interface HomeData {
 export function MemberHomePage() {
   const { config } = useConfig();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [data, setData] = useState<HomeData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = usePageState<HomeData | null>('member/home', 'data', null);
+  const [loading, setLoading] = usePageLoading('member/home');
   const [nowMs, setNowMs] = useState(Date.now());
   const [evalModalOpen, setEvalModalOpen] = useState(false);
-  const [diagnostic, setDiagnostic] = useState<MemberDiagnosticData | null>(null);
-  const [diagnosticLoaded, setDiagnosticLoaded] = useState(false);
+  const [diagnostic, setDiagnostic] = usePageState<MemberDiagnosticData | null>('member/home', 'diagnostic', null);
+  const [diagnosticLoaded, setDiagnosticLoaded] = usePageState('member/home', 'diagnosticLoaded', false);
   const [diagnosticOpen, setDiagnosticOpen] = useState(false);
-  const [openActionItemsCount, setOpenActionItemsCount] = useState(0);
+  const [openActionItemsCount, setOpenActionItemsCount] = usePageState('member/home', 'openActionItemsCount', 0);
 
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');
   const scheduleWaHref = cleanWhatsApp

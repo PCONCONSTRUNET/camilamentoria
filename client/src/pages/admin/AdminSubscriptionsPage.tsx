@@ -31,6 +31,7 @@ import {
   formatPhoneBrMask,
   type BillingCycle,
 } from '../../lib/api';
+import { usePageFilter, usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface SubscriptionRow {
@@ -57,11 +58,11 @@ interface SubscriptionRow {
 
 export function AdminSubscriptionsPage() {
   const { showToast } = useToast();
-  const [subscriptions, setSubscriptions] = useState<SubscriptionRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [cycleFilter, setCycleFilter] = useState<string>('all');
-  const [search, setSearch] = useState('');
+  const [subscriptions, setSubscriptions] = usePageState<SubscriptionRow[]>('admin/subscriptions', 'subscriptions', []);
+  const [loading, setLoading] = usePageLoading('admin/subscriptions');
+  const [statusFilter, setStatusFilter] = usePageFilter<string>('admin/subscriptions', 'statusFilter', 'all');
+  const [cycleFilter, setCycleFilter] = usePageFilter<string>('admin/subscriptions', 'cycleFilter', 'all');
+  const [search, setSearch] = usePageFilter('admin/subscriptions', 'search', '');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [receiptModal, setReceiptModal] = useState<ReceiptDocumentInput | null>(null);
   const subsPage = useVisiblePagination(subscriptions, `${statusFilter}|${cycleFilter}|${search}`);

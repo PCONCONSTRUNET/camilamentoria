@@ -41,6 +41,7 @@ import {
   type BillingCycle,
   type MentorCertificate,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface CertificateRow {
@@ -92,14 +93,14 @@ function getTodayYmd(): string {
 export function AdminCertificatesPage() {
   const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<'students' | 'mentor'>('students');
-  const [certificates, setCertificates] = useState<CertificateRow[]>([]);
-  const [clients, setClients] = useState<ClientProgressRow[]>([]);
-  const [requiredSessions, setRequiredSessions] = useState(6);
-  const [loading, setLoading] = useState(true);
+  const [certificates, setCertificates] = usePageState<CertificateRow[]>('admin/certificates', 'certificates', []);
+  const [clients, setClients] = usePageState<ClientProgressRow[]>('admin/certificates', 'clients', []);
+  const [requiredSessions, setRequiredSessions] = usePageState('admin/certificates', 'requiredSessions', 6);
+  const [loading, setLoading] = usePageLoading('admin/certificates');
   const [pageSearch, setPageSearch] = useState('');
 
   // Mentor Showcase Certificates state
-  const [mentorCerts, setMentorCerts] = useState<MentorCertificate[]>([]);
+  const [mentorCerts, setMentorCerts] = usePageState<MentorCertificate[]>('admin/certificates', 'mentorCerts', []);
   const [openMentorModal, setOpenMentorModal] = useState(false);
   const [editingMentorCert, setEditingMentorCert] = useState<MentorCertificate | null>(null);
   const [mcTitle, setMcTitle] = useState('');

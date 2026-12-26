@@ -18,6 +18,7 @@ import { Input, Select, Textarea } from '../../components/ui/Input';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { apiFetch, ApiError } from '../../lib/api';
+import { usePageState } from '../../lib/pageCache';
 import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
 
@@ -87,10 +88,10 @@ function formatStorageBytes(bytes: number): string {
 
 export function AdminContentsPage() {
   const { showToast } = useToast();
-  const [modules, setModules] = useState<ModuleRow[]>([]);
-  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
-  const [products, setProducts] = useState<Array<{ id: string; name: string }>>([]);
-  const [storageUsage, setStorageUsage] = useState<StorageUsageSummary | null>(null);
+  const [modules, setModules] = usePageState<ModuleRow[]>('admin/contents', 'modules', []);
+  const [categories, setCategories] = usePageState<Array<{ id: string; name: string }>>('admin/contents', 'categories', []);
+  const [products, setProducts] = usePageState<Array<{ id: string; name: string }>>('admin/contents', 'products', []);
+  const [storageUsage, setStorageUsage] = usePageState<StorageUsageSummary | null>('admin/contents', 'storageUsage', null);
   const [newCatName, setNewCatName] = useState('');
 
   // Module modal

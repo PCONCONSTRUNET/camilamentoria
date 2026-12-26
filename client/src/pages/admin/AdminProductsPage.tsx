@@ -35,6 +35,7 @@ import {
   type BillingCycle,
   type MentorshipFormat,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
 
@@ -82,9 +83,9 @@ export function AdminProductsPage() {
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const adminTab: 'pacotes' | 'cupons' = searchParams.get('aba') === 'cupons' ? 'cupons' : 'pacotes';
-  const [products, setProducts] = useState<ProductRow[]>([]);
-  const [modules, setModules] = useState<Array<{ id: string; title: string }>>([]);
-  const [loading, setLoading] = useState(true);
+  const [products, setProducts] = usePageState<ProductRow[]>('admin/products', 'products', []);
+  const [modules, setModules] = usePageState<Array<{ id: string; title: string }>>('admin/products', 'modules', []);
+  const [loading, setLoading] = usePageLoading('admin/products');
   const [statusFilter, setStatusFilter] = useState<'visible' | 'active' | 'archived' | 'all'>('visible');
 
   // Create / Edit modal state

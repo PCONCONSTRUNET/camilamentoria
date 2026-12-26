@@ -25,6 +25,7 @@ import { BottomSheet } from '../../components/ui/BottomSheet';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import {
   calculateCardInstallmentTable,
   DEFAULT_CARD_FEE_CONFIG,
@@ -68,19 +69,17 @@ export function AdminGatewaysPage() {
   const { showToast } = useToast();
   const { refreshConfig } = useConfig();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [loading, setLoading] = useState(true);
-  const [activeGateway, setActiveGateway] = useState<'none' | 'mercadopago' | 'efi' | 'stripe'>(
-    'mercadopago',
+  const [loading, setLoading] = usePageLoading('admin/gateways');
+  const [activeGateway, setActiveGateway] = usePageState<'none' | 'mercadopago' | 'efi' | 'stripe'>('admin/gateways', 'activeGateway', 'mercadopago',
   );
-  const [productionWebhookUrl, setProductionWebhookUrl] = useState(
-    'https://www.camilamentoriaelo.site/api/webhooks/mercadopago',
+  const [productionWebhookUrl, setProductionWebhookUrl] = usePageState('admin/gateways', 'productionWebhookUrl', 'https://www.camilamentoriaelo.site/api/webhooks/mercadopago',
   );
-  const [mpGateway, setMpGateway] = useState<GatewayItem | null>(null);
+  const [mpGateway, setMpGateway] = usePageState<GatewayItem | null>('admin/gateways', 'mpGateway', null);
 
   // Card fee pass-through settings (official Mercado Pago rates locked)
-  const [cardFeeEnabled, setCardFeeEnabled] = useState(true);
-  const [cardMaxInstallments, setCardMaxInstallments] = useState(6);
-  const [interestFreeInstallments, setInterestFreeInstallments] = useState(0);
+  const [cardFeeEnabled, setCardFeeEnabled] = usePageState('admin/gateways', 'cardFeeEnabled', true);
+  const [cardMaxInstallments, setCardMaxInstallments] = usePageState('admin/gateways', 'cardMaxInstallments', 6);
+  const [interestFreeInstallments, setInterestFreeInstallments] = usePageState('admin/gateways', 'interestFreeInstallments', 0);
   const [savingCardFees, setSavingCardFees] = useState(false);
 
   // Modal state for Mercado Pago config
@@ -88,8 +87,8 @@ export function AdminGatewaysPage() {
   const [mpToken, setMpToken] = useState('');
   const [mpPublicKey, setMpPublicKey] = useState('');
   const [mpWebhookSecret, setMpWebhookSecret] = useState('');
-  const [mpEnabled, setMpEnabled] = useState(true);
-  const [mpSandbox, setMpSandbox] = useState(false);
+  const [mpEnabled, setMpEnabled] = usePageState('admin/gateways', 'mpEnabled', true);
+  const [mpSandbox, setMpSandbox] = usePageState('admin/gateways', 'mpSandbox', false);
   const [makeActive, setMakeActive] = useState(true);
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);

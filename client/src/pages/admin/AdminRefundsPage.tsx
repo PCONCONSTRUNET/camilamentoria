@@ -20,6 +20,7 @@ import {
   formatCurrencyBrl,
   formatDateTimeSp,
 } from '../../lib/api';
+import { usePageFilter, usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface RefundRequestRow {
@@ -56,10 +57,10 @@ const STATUS_BADGE: Record<
 
 export function AdminRefundsPage() {
   const { showToast } = useToast();
-  const [requests, setRequests] = useState<RefundRequestRow[]>([]);
-  const [counts, setCounts] = useState({ pending: 0, approved: 0, rejected: 0 });
-  const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
-  const [loading, setLoading] = useState(true);
+  const [requests, setRequests] = usePageState<RefundRequestRow[]>('admin/refunds', 'requests', []);
+  const [counts, setCounts] = usePageState('admin/refunds', 'counts', { pending: 0, approved: 0, rejected: 0 });
+  const [filter, setFilter] = usePageFilter<'all' | 'pending' | 'approved' | 'rejected'>('admin/refunds', 'filter', 'all');
+  const [loading, setLoading] = usePageLoading('admin/refunds');
   const refundsPage = useVisiblePagination(requests, filter);
 
   const [selected, setSelected] = useState<RefundRequestRow | null>(null);

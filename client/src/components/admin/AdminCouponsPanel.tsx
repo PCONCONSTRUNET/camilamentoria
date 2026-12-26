@@ -27,6 +27,7 @@ import {
   parseBrlToCents,
   toSpInputDateAndTime,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 type CouponDiscountType = 'percent' | 'fixed' | 'percent_and_fixed';
@@ -63,8 +64,8 @@ function formatCouponDiscountLabel(c: CouponItem): string {
 
 export function AdminCouponsPanel() {
   const { showToast } = useToast();
-  const [coupons, setCoupons] = useState<CouponItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [coupons, setCoupons] = usePageState<CouponItem[]>('admin/coupons', 'coupons', []);
+  const [loading, setLoading] = usePageLoading('admin/coupons');
   const [confirmDeleteCoupon, setConfirmDeleteCoupon] = useState<CouponItem | null>(null);
 
   const [open, setOpen] = useState(false);

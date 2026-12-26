@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
+import { clearPageCache } from '../lib/pageCache';
 
 export interface AuthUser {
   id: string;
@@ -59,6 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: 'POST',
       body: JSON.stringify({ email, password, portal }),
     });
+    clearPageCache();
     if (data.user.role === 'admin') {
       setAdminUser(data.user);
     } else {
@@ -81,6 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ portal: scope }),
       });
     } finally {
+      clearPageCache();
       if (scope === 'admin') {
         setAdminUser(null);
       } else {

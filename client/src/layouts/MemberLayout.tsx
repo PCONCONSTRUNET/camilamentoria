@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import {
@@ -204,7 +204,9 @@ export function MemberLayout() {
         </FloatingNavbar>
 
         <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-5 bottom-nav-spacer md:px-8 md:py-8 md:pb-10">
-          <Outlet />
+          <Suspense fallback={<PageSkeleton variant="list" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 

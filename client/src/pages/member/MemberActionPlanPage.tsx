@@ -20,6 +20,7 @@ import { Button } from '../../components/ui/Button';
 import { Textarea } from '../../components/ui/Input';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { uploadFileSmart } from '../../lib/r2Upload';
 import { useToast } from '../../context/ToastContext';
 
@@ -55,22 +56,30 @@ const STATUS_META: Record<
 
 export function MemberActionPlanPage() {
   const { showToast } = useToast();
-  const [items, setItems] = useState<ActionPlanItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = usePageState<ActionPlanItem[]>('member/action-plan', 'items', []);
+  const [loading, setLoading] = usePageLoading('member/action-plan');
   const [filter, setFilter] = useState<'all' | 'member' | 'mentor' | 'case_study'>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
+  const [draftTexts, setDraftTexts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(items.map((it) => [it.id, it.submission_text ?? ''])),
+  );
   const [savingId, setSavingId] = useState<string | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
 
   async function loadItems() {
     const res = await apiFetch<{ items: ActionPlanItem[] }>('/api/member/action-plan');
     setItems(res.items);
-    const map: Record<string, string> = {};
-    for (const item of res.items) {
-      map[item.id] = item.submission_text ?? '';
-    }
-    setDraftTexts(map);
+    // Keep answers being typed while the background refresh was running
+    const shown = new Map(items.map((it) => [it.id, it.submission_text ?? '']));
+    setDraftTexts((drafts) =>
+      Object.fromEntries(
+        res.items.map((it) => {
+          const draft = drafts[it.id];
+          const edited = draft !== undefined && draft !== shown.get(it.id);
+          return [it.id, edited ? draft : (it.submission_text ?? '')];
+        }),
+      ),
+    );
   }
 
   useEffect(() => {

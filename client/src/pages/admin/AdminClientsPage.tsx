@@ -34,6 +34,7 @@ import {
   formatDateTimeSp,
   formatPhoneBrMask,
 } from '../../lib/api';
+import { usePageFilter, usePageLoading, usePageState } from '../../lib/pageCache';
 import { formatCpfBrMask } from '../../components/admin/ClientSearchPicker';
 import {
   generateManualAccessPassword,
@@ -155,18 +156,18 @@ function getClientStatusReason(c: ClientRow): string {
 
 export function AdminClientsPage() {
   const { showToast } = useToast();
-  const [clients, setClients] = useState<ClientRow[]>([]);
-  const [summary, setSummary] = useState<ClientSummary>({
+  const [clients, setClients] = usePageState<ClientRow[]>('admin/clients', 'clients', []);
+  const [summary, setSummary] = usePageState<ClientSummary>('admin/clients', 'summary', {
     total: 0,
     active: 0,
     pending: 0,
     suspended: 0,
     canceled: 0,
   });
-  const [products, setProducts] = useState<ProductOption[]>([]);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [products, setProducts] = usePageState<ProductOption[]>('admin/clients', 'products', []);
+  const [search, setSearch] = usePageFilter('admin/clients', 'search', '');
+  const [statusFilter, setStatusFilter] = usePageFilter('admin/clients', 'statusFilter', '');
+  const [loading, setLoading] = usePageLoading('admin/clients');
   const [hasLoaded, setHasLoaded] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const clientsPage = useVisiblePagination(clients, `${search}|${statusFilter}`);

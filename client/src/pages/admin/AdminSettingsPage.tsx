@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -33,6 +33,7 @@ import { PushDeviceControl } from '../../components/ui/PushDeviceControl';
 import { GoogleMeetIcon } from '../../components/ui/BrandChannelIcon';
 import { IntroVideoPlayer } from '../../components/ui/IntroVideoPlayer';
 import { apiFetch, ApiError, formatDateTimeSp, type TestimonialItem } from '../../lib/api';
+import { readPageValue, writePageValue } from '../../lib/pageCache';
 import { uploadFileSmart } from '../../lib/r2Upload';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -166,8 +167,8 @@ export function AdminSettingsPage() {
     }
   }
 
-  async function loadAll() {
-    const [sRes, bRes, tRes] = await Promise.all([
+  async function fetchAll() {
+    return Promise.all([
       apiFetch<{
         settings: Record<string, unknown>;
         integrations: {
@@ -178,7 +179,16 @@ export function AdminSettingsPage() {
       apiFetch<{ backups: typeof backups }>('/api/admin/system/backups'),
       apiFetch<{ testimonials: TestimonialItem[] }>('/api/admin/testimonials'),
     ]);
+  }
+  type LoadedSettings = Awaited<ReturnType<typeof fetchAll>>;
 
+  async function loadAll() {
+    const loaded = await fetchAll();
+    writePageValue('admin/settings', 'loaded', loaded);
+    applyLoaded(loaded);
+  }
+
+  function applyLoaded([sRes, bRes, tRes]: LoadedSettings) {
     const s = sRes.settings;
     setPlatformName(String(s.platformName ?? ''));
     setPlatformTagline(String(s.platformTagline ?? ''));
@@ -212,6 +222,11 @@ export function AdminSettingsPage() {
     setBackups(bRes.backups);
     setTestimonials(tRes.testimonials);
   }
+
+  useLayoutEffect(() => {
+    const cached = readPageValue<LoadedSettings>('admin/settings', 'loaded');
+    if (cached) applyLoaded(cached);
+  }, []);
 
   useEffect(() => {
     void loadAll();

@@ -7,6 +7,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { LoadMoreFooter, useVisiblePagination } from '../../components/ui/LoadMoreFooter';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface NotificationItem {
@@ -22,8 +23,8 @@ interface NotificationItem {
 export function MemberNotificationsPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const [items, setItems] = useState<NotificationItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = usePageState<NotificationItem[]>('member/notifications', 'items', []);
+  const [loading, setLoading] = usePageLoading('member/notifications');
   const [markingAll, setMarkingAll] = useState(false);
   const notifsPage = useVisiblePagination(items);
 

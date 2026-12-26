@@ -6,11 +6,30 @@ import { ToastProvider } from './context/ToastContext';
 import { CookieConsentBanner } from './components/brand/CookieConsentBanner';
 import { LandingPage } from './pages/public/LandingPage';
 
+const areaLoaders: Record<'admin' | 'member', Array<() => Promise<unknown>>> = {
+  admin: [],
+  member: [],
+};
+
 function lazyNamed<P = Record<string, unknown>>(
   loader: () => Promise<Record<string, React.ComponentType<P>>>,
   exportName: string,
 ) {
+  if (/^(Admin|Member)\w+Page$/.test(exportName) && !exportName.endsWith('LoginPage')) {
+    areaLoaders[exportName.startsWith('Admin') ? 'admin' : 'member'].push(loader);
+  }
   return lazy(() => loader().then((mod) => ({ default: mod[exportName] })));
+}
+
+/** Once inside an area, downloads the code of its other pages while the browser is idle. */
+function usePrefetchArea(area: 'admin' | 'member', enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setTimeout(() => {
+      for (const load of areaLoaders[area]) void load().catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [area, enabled]);
 }
 
 // Public / Auth split chunks
@@ -80,6 +99,7 @@ function FullScreenLoader() {
 
 function RequireMemberRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
+  usePrefetchArea('member', user?.role === 'member');
   if (loading) return <FullScreenLoader />;
   if (!user || user.role !== 'member') return <Navigate to="/app/entrar" replace />;
   if (user.status !== 'active') return <Navigate to="/app/entrar" replace />;
@@ -117,6 +137,7 @@ function PwaHeadSync() {
 
 function RequireAdminRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
+  usePrefetchArea('admin', user?.role === 'admin');
   if (loading) return <FullScreenLoader />;
   if (!user || user.role !== 'admin') return <Navigate to="/studio-elo-7k9m/entrar" replace />;
   return <>{children}</>;

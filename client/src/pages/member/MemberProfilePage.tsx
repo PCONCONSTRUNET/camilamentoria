@@ -58,6 +58,7 @@ import {
   formatPhoneBrMask,
   type BillingCycle,
 } from '../../lib/api';
+import { usePageState } from '../../lib/pageCache';
 import { uploadFileSmart } from '../../lib/r2Upload';
 import { useAuth } from '../../context/AuthContext';
 import { useConfig } from '../../context/ConfigContext';
@@ -213,9 +214,9 @@ export function MemberProfilePage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [section, setSection] = useState<ProfileSection>('hub');
-  const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [profile, setProfile] = usePageState<ProfileData | null>('member/profile', 'profile', null);
+  const [fullName, setFullName] = useState(profile?.user.fullName ?? '');
+  const [phone, setPhone] = useState(formatPhoneBrMask(profile?.user.phone ?? ''));
   const [savingProfile, setSavingProfile] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -232,7 +233,7 @@ export function MemberProfilePage() {
   // Monthly renewal checkout modal
   const [renewTarget, setRenewTarget] = useState<RenewableSubscriptionInfo | null>(null);
   const [evalModalOpen, setEvalModalOpen] = useState(false);
-  const [diagnostic, setDiagnostic] = useState<MemberDiagnosticData | null>(null);
+  const [diagnostic, setDiagnostic] = usePageState<MemberDiagnosticData | null>('member/profile', 'diagnostic', null);
   const [diagnosticOpen, setDiagnosticOpen] = useState(false);
 
   async function loadProfile() {
@@ -243,8 +244,11 @@ export function MemberProfilePage() {
       })),
     ]);
     setProfile(res);
-    setFullName(res.user.fullName);
-    setPhone(formatPhoneBrMask(res.user.phone ?? ''));
+    // Only refresh fields the member has not edited since the data on screen was loaded
+    const shown = profile?.user;
+    const maskedPhone = formatPhoneBrMask(res.user.phone ?? '');
+    setFullName((v) => (!shown || v === shown.fullName ? res.user.fullName : v));
+    setPhone((v) => (!shown || v === formatPhoneBrMask(shown.phone ?? '') ? maskedPhone : v));
     setDiagnostic(diagRes.diagnostic);
   }
 

@@ -12,6 +12,7 @@ import {
 } from '../../components/member/SessionsSummaryCard';
 import { useConfig } from '../../context/ConfigContext';
 import { apiFetch, formatCountdown } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 
 interface IndividualMentorship {
   id: string;
@@ -32,10 +33,10 @@ interface IndividualMentorship {
 
 export function MemberMentorshipsPage() {
   const { config } = useConfig();
-  const [individual, setIndividual] = useState<IndividualMentorship[]>([]);
-  const [sessionsSummary, setSessionsSummary] = useState<SessionsSummaryData | null>(null);
-  const [leadMinutes, setLeadMinutes] = useState(15);
-  const [loading, setLoading] = useState(true);
+  const [individual, setIndividual] = usePageState<IndividualMentorship[]>('member/mentorships', 'individual', []);
+  const [sessionsSummary, setSessionsSummary] = usePageState<SessionsSummaryData | null>('member/mentorships', 'sessionsSummary', null);
+  const [leadMinutes, setLeadMinutes] = usePageState('member/mentorships', 'leadMinutes', 15);
+  const [loading, setLoading] = usePageLoading('member/mentorships');
   const [nowMs, setNowMs] = useState(Date.now());
 
   const cleanWhatsApp = (config?.contact.whatsappNumber ?? '').replace(/\D/g, '');

@@ -20,6 +20,7 @@ import { Badge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { apiFetch } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 
 interface LessonItem {
   id: string;
@@ -68,10 +69,12 @@ const TYPE_META: Record<LessonItem['contentType'], { label: string; icon: React.
 export function MemberContentsPage() {
   const [searchParams] = useSearchParams();
   const initialModule = searchParams.get('modulo');
-  const [modules, setModules] = useState<ModuleItem[]>([]);
-  const [summary, setSummary] = useState({ totalLessons: 0, completedLessons: 0, overallProgressPercent: 0 });
-  const [expandedId, setExpandedId] = useState<string | null>(initialModule);
-  const [loading, setLoading] = useState(true);
+  const [modules, setModules] = usePageState<ModuleItem[]>('member/contents', 'modules', []);
+  const [summary, setSummary] = usePageState('member/contents', 'summary', { totalLessons: 0, completedLessons: 0, overallProgressPercent: 0 });
+  const [expandedId, setExpandedId] = useState<string | null>(
+    initialModule ?? modules[0]?.id ?? null,
+  );
+  const [loading, setLoading] = usePageLoading('member/contents');
 
   useEffect(() => {
     apiFetch<{ modules: ModuleItem[]; summary: typeof summary }>('/api/member/contents')
@@ -79,7 +82,7 @@ export function MemberContentsPage() {
         setModules(res.modules);
         setSummary(res.summary);
         if (!initialModule && res.modules[0]) {
-          setExpandedId(res.modules[0].id);
+          setExpandedId((cur) => cur ?? res.modules[0].id);
         }
       })
       .finally(() => setLoading(false));

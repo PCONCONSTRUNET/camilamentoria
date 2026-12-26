@@ -25,6 +25,7 @@ import {
   formatAuditActionPtBr,
   formatDateTimeSp,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useBodyScrollLock } from '../../lib/scrollLock';
 import { useToast } from '../../context/ToastContext';
 
@@ -131,9 +132,9 @@ function broadcastUnreadCount(unreadCount: number) {
 
 export function AdminNotificationsPage() {
   const { showToast } = useToast();
-  const [notifications, setNotifications] = useState<AdminNotificationRow[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [notifications, setNotifications] = usePageState<AdminNotificationRow[]>('admin/notifications', 'notifications', []);
+  const [unreadCount, setUnreadCount] = usePageState('admin/notifications', 'unreadCount', 0);
+  const [loading, setLoading] = usePageLoading('admin/notifications');
   const [markingAll, setMarkingAll] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [filterTone, setFilterTone] = useState<'all' | 'unread' | AdminNotificationRow['tone']>('all');

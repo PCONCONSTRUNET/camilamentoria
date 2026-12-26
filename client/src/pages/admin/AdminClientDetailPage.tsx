@@ -48,6 +48,7 @@ import { AdminClientActionPlanPanel } from '../../components/admin/AdminClientAc
 import type { MemberDiagnosticData } from '../../components/member/MemberDiagnosticModal';
 import type { ActionPlanItem } from '../../pages/member/MemberActionPlanPage';
 import { apiFetch, ApiError, formatCurrencyBrl, formatDateTimeSp } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface ClientDetailData {
@@ -159,17 +160,19 @@ export function AdminClientDetailPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
 
-  const [data, setData] = useState<ClientDetailData | null>(null);
-  const [products, setProducts] = useState<Array<{ id: string; name: string }>>([]);
-  const [modules, setModules] = useState<CatalogModuleOption[]>([]);
-  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = usePageState<ClientDetailData | null>(`admin/client/${id}`, 'data', null);
+  const [products, setProducts] = usePageState<Array<{ id: string; name: string }>>(`admin/client/${id}`, 'products', []);
+  const [modules, setModules] = usePageState<CatalogModuleOption[]>(`admin/client/${id}`, 'modules', []);
+  const [categories, setCategories] = usePageState<Array<{ id: string; name: string }>>(`admin/client/${id}`, 'categories', []);
+  const [loading, setLoading] = usePageLoading(`admin/client/${id}`);
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
 
-  const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [status, setStatus] = useState<'active' | 'pending' | 'suspended' | 'canceled'>('active');
-  const [adminNotes, setAdminNotes] = useState('');
+  const [fullName, setFullName] = useState(data?.client.full_name ?? '');
+  const [phone, setPhone] = useState(data?.client.phone ?? '');
+  const [status, setStatus] = useState<'active' | 'pending' | 'suspended' | 'canceled'>(
+    data?.client.status ?? 'active',
+  );
+  const [adminNotes, setAdminNotes] = useState(data?.client.admin_notes ?? '');
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -207,10 +210,13 @@ export function AdminClientDetailPage() {
         apiFetch<{ categories: Array<{ id: string; name: string }> }>('/api/admin/categories'),
       ]);
       setData(detail);
-      setFullName(detail.client.full_name);
-      setPhone(detail.client.phone ?? '');
-      setStatus(detail.client.status);
-      setAdminNotes(detail.client.admin_notes ?? '');
+      // Only refresh fields the admin has not edited since the data on screen was loaded
+      const shown = data?.client;
+      const c = detail.client;
+      setFullName((v) => (!shown || v === shown.full_name ? c.full_name : v));
+      setPhone((v) => (!shown || v === (shown.phone ?? '') ? (c.phone ?? '') : v));
+      setStatus((v) => (!shown || v === shown.status ? c.status : v));
+      setAdminNotes((v) => (!shown || v === (shown.admin_notes ?? '') ? (c.admin_notes ?? '') : v));
       setProducts(prods.products);
       setModules(cont.modules);
       setCategories(cats.categories);

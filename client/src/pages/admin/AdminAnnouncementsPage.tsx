@@ -11,6 +11,7 @@ import {
   type SearchableClient,
 } from '../../components/admin/ClientSearchPicker';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface AnnouncementRow {
@@ -31,11 +32,11 @@ type PushDestination = '/app' | '/app/conteudos' | '/app/mentorias' | '/app/perf
 
 export function AdminAnnouncementsPage() {
   const { showToast } = useToast();
-  const [list, setList] = useState<AnnouncementRow[]>([]);
-  const [products, setProducts] = useState<ProductOption[]>([]);
-  const [clients, setClients] = useState<SearchableClient[]>([]);
-  const [oneSignalConfigured, setOneSignalConfigured] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [list, setList] = usePageState<AnnouncementRow[]>('admin/announcements', 'list', []);
+  const [products, setProducts] = usePageState<ProductOption[]>('admin/announcements', 'products', []);
+  const [clients, setClients] = usePageState<SearchableClient[]>('admin/announcements', 'clients', []);
+  const [oneSignalConfigured, setOneSignalConfigured] = usePageState('admin/announcements', 'oneSignalConfigured', false);
+  const [loading, setLoading] = usePageLoading('admin/announcements');
 
   const [audience, setAudience] = useState<AudienceType>('all');
   const [productId, setProductId] = useState('');

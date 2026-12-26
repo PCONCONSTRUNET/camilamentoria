@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowUpDown,
@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { GoogleMeetIcon } from '../components/ui/BrandChannelIcon';
 import { BrandLogo } from '../components/brand/BrandLogo';
+import { PageSkeleton } from '../components/ui/PageSkeleton';
 import { useAuth } from '../context/AuthContext';
 import { BottomSheet } from '../components/ui/BottomSheet';
 import { PushOptInPrompt } from '../components/ui/PushOptInPrompt';
@@ -458,7 +459,9 @@ export function AdminLayout() {
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 bottom-nav-spacer lg:px-8 lg:py-7 lg:pb-10">
-          <Outlet />
+          <Suspense fallback={<PageSkeleton variant="list" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 

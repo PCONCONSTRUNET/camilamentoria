@@ -36,6 +36,7 @@ import {
   toSpInputDateAndTime,
   type BillingCycle,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 interface MentorshipRow {
@@ -116,13 +117,13 @@ function formatDayHeadingSp(ymd: string, todayYmd: string): string {
 
 export function AdminMentorshipsPage() {
   const { showToast } = useToast();
-  const [list, setList] = useState<MentorshipRow[]>([]);
-  const [activeEnrollments, setActiveEnrollments] = useState<ActiveEnrollmentInfo[]>([]);
-  const [systemTitles, setSystemTitles] = useState<string[]>([]);
-  const [clients, setClients] = useState<
+  const [list, setList] = usePageState<MentorshipRow[]>('admin/mentorships', 'list', []);
+  const [activeEnrollments, setActiveEnrollments] = usePageState<ActiveEnrollmentInfo[]>('admin/mentorships', 'activeEnrollments', []);
+  const [systemTitles, setSystemTitles] = usePageState<string[]>('admin/mentorships', 'systemTitles', []);
+  const [clients, setClients] = usePageState<
     Array<{ id: string; full_name: string; email?: string; phone?: string; cpf?: string }>
-  >([]);
-  const [loading, setLoading] = useState(true);
+  >('admin/mentorships', 'clients', []);
+  const [loading, setLoading] = usePageLoading('admin/mentorships');
 
   // Calendar & Filters
   const todaySp = useMemo(() => getTodaySpYmd(), []);

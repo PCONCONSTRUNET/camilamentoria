@@ -25,12 +25,13 @@ import {
   formatAuditActionPtBr,
   formatDateTimeSp,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 export function AdminAuditLogsPage() {
   const { showToast } = useToast();
-  const [logs, setLogs] = useState<AuditLogRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [logs, setLogs] = usePageState<AuditLogRecord[]>('admin/audit', 'logs', []);
+  const [loading, setLoading] = usePageLoading('admin/audit');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<AuditLogRecord | null>(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);

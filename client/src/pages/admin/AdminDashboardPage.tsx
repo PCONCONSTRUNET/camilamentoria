@@ -21,6 +21,7 @@ import {
   formatDateTimeSp,
   type BillingCycle,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 
 interface DashboardData {
   metrics: {
@@ -93,8 +94,8 @@ interface DashboardData {
 const DONUT_COLORS = ['#3E0049', '#C98C0E', '#1C6445', '#7C3AED', '#B45309'];
 
 export function AdminDashboardPage() {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = usePageState<DashboardData | null>('admin/dashboard', 'data', null);
+  const [loading, setLoading] = usePageLoading('admin/dashboard');
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
   const [chartMode, setChartMode] = useState<'combo' | 'area'>('combo');
 

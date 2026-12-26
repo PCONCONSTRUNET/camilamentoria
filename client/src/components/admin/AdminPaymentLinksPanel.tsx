@@ -27,6 +27,7 @@ import {
   formatDateTimeSp,
   parseBrlToCents,
 } from '../../lib/api';
+import { usePageLoading, usePageState } from '../../lib/pageCache';
 import { useToast } from '../../context/ToastContext';
 
 export interface PaymentLinkRow {
@@ -59,8 +60,8 @@ export function AdminPaymentLinksPanel({
   onLinksChanged,
 }: AdminPaymentLinksPanelProps) {
   const { showToast } = useToast();
-  const [links, setLinks] = useState<PaymentLinkRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [links, setLinks] = usePageState<PaymentLinkRow[]>('admin/payment-links', 'links', []);
+  const [loading, setLoading] = usePageLoading('admin/payment-links');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState('');
