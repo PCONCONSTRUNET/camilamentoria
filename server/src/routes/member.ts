@@ -15,9 +15,20 @@ import { createNotification, notifyAdminsPush, runSubscriptionExpirySweep } from
 import { formatDateTimeBr, nowIso } from '../utils/timezone.js';
 import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
 import { uploadExerciseAttachment, uploadPublicImage, parseTestimonialPhotos } from '../utils/uploads.js';
+import { youtubeThumbnailUrl } from '../utils/videoThumbnail.js';
 import { createPresignedUpload, isR2StorageRef } from '../services/storage/R2StorageService.js';
 
 const REFUND_WINDOW_DAYS = 7;
+
+/** The welcome lesson plays the platform intro video when it has no video of its own. */
+function usesIntroVideo(lessonTitle: string, moduleTitle: string): boolean {
+  const lesson = lessonTitle.toLowerCase();
+  return (
+    lesson.includes('boas-vindas') ||
+    lesson.includes('apresenta') ||
+    moduleTitle.toLowerCase().includes('apresenta')
+  );
+}
 
 const progressSchema = z.object({
   completed: z.boolean().optional(),
@@ -247,7 +258,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
     );
     const progressMap = new Map(progressRows.map((p) => [p.lesson_id, p]));
 
-    const [allLessons, allModuleAttachments] = await Promise.all([
+    const [allLessons, allModuleAttachments, settings] = await Promise.all([
       db.all<{
         id: string;
         module_id: string;
@@ -256,9 +267,12 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         content_type: string;
         duration_seconds: number;
         cover_image_url: string | null;
+        media_url: string | null;
+        storage_filename: string | null;
         sort_order: number;
       }>(
-        `SELECT id, module_id, title, summary, content_type, duration_seconds, cover_image_url, sort_order
+        `SELECT id, module_id, title, summary, content_type, duration_seconds, cover_image_url,
+                media_url, storage_filename, sort_order
          FROM lessons
          ORDER BY sort_order ASC, created_at ASC`,
       ),
@@ -275,6 +289,9 @@ export function createMemberRouter(getDb: () => DbClient): Router {
          WHERE lesson_id IS NULL
          ORDER BY created_at ASC`,
       ),
+      db.get<{ intro_video_url?: string | null }>(
+        'SELECT intro_video_url FROM platform_settings WHERE id = 1',
+      ),
     ]);
 
     const result = [];
@@ -284,6 +301,10 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         .filter((l) => l.module_id === mod.id && accessibleLessonIds.has(l.id))
         .map((l) => {
           const prog = progressMap.get(l.id);
+          const videoUrl =
+            l.content_type !== 'video' || l.storage_filename
+              ? null
+              : l.media_url || (usesIntroVideo(l.title, mod.title) ? settings?.intro_video_url : null);
           return {
             id: l.id,
             title: l.title,
@@ -291,6 +312,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
             contentType: l.content_type,
             durationSeconds: l.duration_seconds,
             coverImageUrl: l.cover_image_url,
+            thumbnailUrl: l.cover_image_url || youtubeThumbnailUrl(videoUrl),
             isGift: isModGift || giftLessonIds.has(l.id),
             completed: prog?.completed === 1,
             lastPositionSeconds: prog?.last_position_seconds ?? 0,
@@ -573,13 +595,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         : (lesson.media_url as string) || null;
 
       if (!secureMediaUrl && lesson.content_type === 'video') {
-        const lowerTitle = String(lesson.title ?? '').toLowerCase();
-        const lowerModule = String(lesson.module_title ?? '').toLowerCase();
-        if (
-          lowerTitle.includes('boas-vindas') ||
-          lowerTitle.includes('apresenta') ||
-          lowerModule.includes('apresenta')
-        ) {
+        if (usesIntroVideo(String(lesson.title ?? ''), String(lesson.module_title ?? ''))) {
           const settings = await db.get<{ intro_video_url?: string | null }>(
             'SELECT intro_video_url FROM platform_settings WHERE id = 1',
           );

@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Paperclip,
   PenLine,
+  Play,
   PlayCircle,
   Lock,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ interface LessonItem {
   summary: string;
   contentType: 'video' | 'text' | 'pdf' | 'audio' | 'material' | 'link' | 'exercise';
   durationSeconds: number;
+  thumbnailUrl?: string | null;
   isGift?: boolean;
   completed: boolean;
   lastPositionSeconds: number;
@@ -67,6 +69,32 @@ const TYPE_META: Record<LessonItem['contentType'], { label: string; icon: React.
   link: { label: 'Link externo', icon: ExternalLink },
   exercise: { label: 'Exercício', icon: PenLine },
 };
+
+/** Video preview with a play button, so a video lesson is recognizable at a glance. */
+function VideoThumbnail({ lesson }: { lesson: LessonItem }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="relative flex aspect-video w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#3E0049] sm:w-40">
+      {lesson.thumbnailUrl && !failed && (
+        <img
+          src={lesson.thumbnailUrl}
+          alt=""
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+      <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-[#3E0049] shadow-md">
+        <Play className="ml-0.5 h-4 w-4 fill-current" />
+      </span>
+      {lesson.completed && (
+        <span className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-[#ECF7F1] text-[#1C6445]">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+        </span>
+      )}
+    </span>
+  );
+}
 
 /** Announced module: shows what is coming, with nothing to open yet. */
 function ComingSoonModuleCard({ module: mod }: { module: ModuleItem }) {
@@ -275,22 +303,26 @@ export function MemberContentsPage() {
                           className="flex min-h-[62px] items-center justify-between gap-3 rounded-xl border border-[#D4C4D8] bg-white px-3.5 py-3 shadow-xs transition hover:border-[#3E0049]/40 hover:bg-[#FAF6FB]"
                         >
                           <div className="flex min-w-0 items-center gap-3">
-                            <span
-                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                                lesson.completed
-                                  ? 'border border-[#C6E6D4] bg-[#ECF7F1] text-[#1C6445]'
-                                  : 'border border-[#DFD2E3] bg-[#FAF6FB] text-[#3E0049]'
-                              }`}
-                            >
-                              {lesson.completed ? (
-                                <CheckCircle2 className="h-4 w-4" />
-                              ) : (
-                                <Icon className="h-4 w-4" />
-                              )}
-                            </span>
+                            {lesson.contentType === 'video' ? (
+                              <VideoThumbnail lesson={lesson} />
+                            ) : (
+                              <span
+                                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                                  lesson.completed
+                                    ? 'border border-[#C6E6D4] bg-[#ECF7F1] text-[#1C6445]'
+                                    : 'border border-[#DFD2E3] bg-[#FAF6FB] text-[#3E0049]'
+                                }`}
+                              >
+                                {lesson.completed ? (
+                                  <CheckCircle2 className="h-4 w-4" />
+                                ) : (
+                                  <Icon className="h-4 w-4" />
+                                )}
+                              </span>
+                            )}
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="line-clamp-2 text-[14px] font-semibold leading-snug text-[#1F1722]">
+                                <p className="line-clamp-3 text-[14px] font-semibold leading-snug text-[#1F1722]">
                                   {lesson.title}
                                 </p>
                                 {lesson.isGift && (

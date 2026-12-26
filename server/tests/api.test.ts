@@ -22,6 +22,7 @@ import {
   DEFAULT_CARD_FEE_CONFIG,
 } from '../src/services/payments/CardFeeService.js';
 import { env } from '../src/config/env.js';
+import { youtubeThumbnailUrl } from '../src/utils/videoThumbnail.js';
 
 async function startTestServer() {
   const db = await createDatabase(':memory:');
@@ -3706,5 +3707,43 @@ test('Debit card: single payment with bank confirmation, released when the confi
     env.mercadoPagoAccessToken = prevToken;
     server.close();
     await db.close();
+  }
+});
+
+test('Video lessons expose a preview image in the member contents list', async () => {
+  assert.equal(youtubeThumbnailUrl('https://vimeo.com/123456'), null);
+  assert.equal(youtubeThumbnailUrl(''), null);
+  for (const link of [
+    'https://youtu.be/abcDEF12345?si=x',
+    'https://www.youtube.com/watch?v=abcDEF12345',
+    'youtube.com/shorts/abcDEF12345',
+  ]) {
+    assert.equal(youtubeThumbnailUrl(link), 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg');
+  }
+
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const { cookie } = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const welcomeThumbnail = async () => {
+      const res = await fetch(`${baseUrl}/api/member/contents`, { headers: { Cookie: cookie } });
+      const data = (await res.json()) as {
+        modules: Array<{ lessons: Array<{ contentType: string; thumbnailUrl: string | null }> }>;
+      };
+      return data.modules.flatMap((m) => m.lessons).find((l) => l.contentType === 'video')!.thumbnailUrl;
+    };
+
+    // Without a video of its own, the welcome lesson previews the platform intro video
+    await db.run("UPDATE lessons SET media_url = '', cover_image_url = NULL WHERE content_type = 'video'");
+    await db.run("UPDATE platform_settings SET intro_video_url = 'https://youtu.be/introVid001' WHERE id = 1");
+    assert.equal(await welcomeThumbnail(), 'https://i.ytimg.com/vi/introVid001/hqdefault.jpg');
+
+    await db.run("UPDATE lessons SET media_url = 'https://youtu.be/ownVideo001' WHERE content_type = 'video'");
+    assert.equal(await welcomeThumbnail(), 'https://i.ytimg.com/vi/ownVideo001/hqdefault.jpg');
+
+    // A cover chosen in the admin wins
+    await db.run("UPDATE lessons SET cover_image_url = '/capa.jpg' WHERE content_type = 'video'");
+    assert.equal(await welcomeThumbnail(), '/capa.jpg');
+  } finally {
+    server.close();
   }
 });
