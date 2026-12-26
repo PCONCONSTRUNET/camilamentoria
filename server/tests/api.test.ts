@@ -3827,6 +3827,7 @@ test('Approved purchase e-mails the buyer once through Resend, and mail failures
       assert.ok(sent[0].body.text.includes(part), part);
     }
     assert.ok(!sent[0].body.text.includes('/redefinir-senha'));
+    assert.ok(sent[0].body.html.includes('/brand/logo-email.png'));
 
     // Bought through a payment link: the buyer never chose a password, so the e-mail lets them create one
     await addPayment('mailpay2-x', 'link-1');
@@ -3867,6 +3868,7 @@ test('Approved purchase e-mails the buyer once through Resend, and mail failures
     customerName: '<b>Ana</b>', customerEmail: 'ana@exemplo.com', productName: 'A & B', amountCents: 100,
     paymentMethod: 'pix', installments: 1, paidAt: new Date().toISOString(), orderCode: 'X',
     accessUrl: null, accessExpiresAt: null, setPasswordUrl: null, whatsappUrl: null,
+    logoUrl: 'https://exemplo.com/brand/logo-email.png',
   });
   assert.ok(!html.includes('<b>Ana') && html.includes('A &amp; B'));
 });

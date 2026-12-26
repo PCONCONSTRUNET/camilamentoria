@@ -23,6 +23,7 @@ export interface PurchaseEmailData {
   /** For buyers who paid through a link and never chose a password. */
   setPasswordUrl: string | null;
   whatsappUrl: string | null;
+  logoUrl: string;
 }
 
 function escapeHtml(value: string): string {
@@ -111,7 +112,9 @@ export function buildPurchaseEmail(data: PurchaseEmailData): {
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pagamento aprovado</title></head>
 <body style="margin:0;padding:24px 12px;background:#FAF8F5;font-family:Arial,Helvetica,sans-serif;color:#1F1722">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #DFD2E3;border-radius:16px;overflow:hidden">
-    <div style="padding:20px 24px;background:#3E0049;color:#ffffff;font-family:Georgia,serif;font-size:22px">Mentoria ELO</div>
+    <div style="padding:24px;background:#ffffff;border-top:6px solid #3E0049;border-bottom:1px solid #EFEAE4;text-align:center">
+      <img src="${escapeHtml(data.logoUrl)}" width="220" height="73" alt="Mentoria ELO" style="display:inline-block;width:220px;height:auto;border:0;color:#3E0049;font-family:Georgia,serif;font-size:24px">
+    </div>
     <div style="padding:24px">
       <h1 style="margin:0;font-family:Georgia,serif;font-size:26px;line-height:1.3;color:#3E0049">Pagamento aprovado</h1>
       <p style="margin:12px 0 20px;font-size:16px;line-height:1.6;color:#433946">${escapeHtml(greeting)} ${escapeHtml(intro)}</p>
@@ -206,6 +209,7 @@ export async function sendPurchaseApprovedEmail(db: DbClient, paymentId: string)
       accessUrl: hasAccess ? `${appUrl}/membros/login` : null,
       accessExpiresAt: row.expires_at,
       setPasswordUrl,
+      logoUrl: `${appUrl}/brand/logo-email.png`,
       whatsappUrl: whatsappDigits ? `https://wa.me/${whatsappDigits}` : null,
     });
 
