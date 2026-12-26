@@ -3,6 +3,7 @@ import { env } from '../../config/env.js';
 import { decryptSecret, encryptSecret, newId } from '../../utils/crypto.js';
 import { addDaysIso, nowIso } from '../../utils/timezone.js';
 import { recordAuditLog } from '../audit.js';
+import { sendPurchaseApprovedEmail } from '../email/purchaseEmail.js';
 import { createNotification, notifyAdminsPush } from '../notifications/NotificationService.js';
 import {
   markCouponRedeemedForPayment,
@@ -434,6 +435,8 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
       body: `Pagamento confirmado (${input.provider ?? 'gateway'}). Acesse o financeiro para ver detalhes.`,
       url: '/studio-elo-7k9m/financeiro',
     }).catch(() => {});
+    // Awaited because the serverless function may be frozen as soon as the response is sent
+    if (result.paymentId) await sendPurchaseApprovedEmail(input.db, result.paymentId);
   }
 
   return result;

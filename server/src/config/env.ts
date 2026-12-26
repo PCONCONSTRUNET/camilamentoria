@@ -77,6 +77,10 @@ export const env = {
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? '',
   vapidSubject: process.env.VAPID_SUBJECT ?? 'mailto:contato@camilaintegrativa.com.br',
 
+  // Resend (transactional e-mail). Takes precedence over SMTP when set.
+  resendApiKey: (process.env.RESEND_API_KEY ?? '').trim(),
+  resendFrom: process.env.RESEND_FROM?.trim() || 'Mentoria ELO <contato@camilamentoriaelo.site>',
+
   smtpHost: process.env.SMTP_HOST ?? '',
   smtpPort: Number(process.env.SMTP_PORT ?? 587),
   smtpUser: process.env.SMTP_USER ?? '',

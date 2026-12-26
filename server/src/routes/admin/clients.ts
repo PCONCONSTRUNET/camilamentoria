@@ -269,7 +269,7 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       const loginUrl = `${env.appUrl.replace(/\/+$/, '')}/membros/login`;
 
       if (parsed.data.sendWelcomeEmail && parsed.data.status === 'active') {
-        void sendEmail({
+        await sendEmail({
           to: email,
           subject: 'Seu acesso à Área de Membros — Mentoria ELO',
           text: [
@@ -634,7 +634,7 @@ export function createAdminClientsRouter(getDb: () => DbClient): Router {
       const loginUrl = `${env.appUrl.replace(/\/+$/, '')}/membros/login`;
 
       if (parsed.data.sendEmailNotification && nextStatus === 'active') {
-        void sendEmail({
+        await sendEmail({
           to: existing.email,
           subject: 'Nova senha de acesso — Mentoria ELO',
           text: [

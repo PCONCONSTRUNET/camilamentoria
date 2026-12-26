@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { DbClient } from '../../db/connection.js';
+import { isEmailConfigured } from '../../services/email/mailer.js';
 import { env } from '../../config/env.js';
 import { nowIso } from '../../utils/timezone.js';
 import { GoogleCalendarMeetProvider } from '../../services/conference/GoogleCalendarMeetProvider.js';
@@ -108,7 +109,7 @@ export function createAdminSettingsRouter(getDb: () => DbClient): Router {
           livekitReady: LiveKitPlaceholderProvider.isConfigured(),
           vapidConfigured: Boolean(env.vapidPublicKey && env.vapidPrivateKey),
           oneSignalConfigured: Boolean(env.oneSignalAppId && env.oneSignalRestApiKey),
-          smtpConfigured: Boolean(env.smtpHost && env.smtpUser),
+          smtpConfigured: isEmailConfigured(),
         },
       });
     } catch (err) {

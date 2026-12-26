@@ -331,7 +331,7 @@ export async function runSubscriptionExpirySweep(
       nowStr,
     );
 
-    void sendEmail({
+    await sendEmail({
       to: en.email,
       subject: `${title} — Mentoria ELO`,
       text: `${body}\n\nLink direto para renovação:\n${renewUrl}`,

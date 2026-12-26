@@ -22,6 +22,8 @@ import {
   DEFAULT_CARD_FEE_CONFIG,
 } from '../src/services/payments/CardFeeService.js';
 import { env } from '../src/config/env.js';
+import { buildPurchaseEmail } from '../src/services/email/purchaseEmail.js';
+import { applyPaymentStatusTransition } from '../src/services/payments/PaymentService.js';
 import { youtubeThumbnailUrl } from '../src/utils/videoThumbnail.js';
 
 async function startTestServer() {
@@ -3784,4 +3786,87 @@ test('Reordering lessons in the admin changes the order members see', async () =
   } finally {
     server.close();
   }
+});
+
+test('Approved purchase e-mails the buyer once through Resend, and mail failures keep the sale', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const realFetch = globalThis.fetch;
+  const previousKey = env.resendApiKey;
+  const sent: Array<{ body: Record<string, any>; headers: Record<string, string> }> = [];
+  let resendStatus = 200;
+  env.resendApiKey = 're_test';
+  globalThis.fetch = (async (url: any, init?: any) => {
+    if (!String(url).startsWith('https://api.resend.com/')) return realFetch(url, init);
+    sent.push({ body: JSON.parse(init.body), headers: init.headers });
+    return new Response('{}', { status: resendStatus });
+  }) as typeof fetch;
+
+  try {
+    const user = (await db.get<{ id: string }>("SELECT id FROM users WHERE email = 'beatriz@exemplo.com'"))!;
+    const product = (await db.get<{ id: string; name: string }>(
+      "SELECT id, name FROM products WHERE id != 'custom-link-avulso' LIMIT 1",
+    ))!;
+    const addPayment = async (id: string, linkId: string | null, productId = product.id) => {
+      const now = new Date().toISOString();
+      await db.run(
+        `INSERT INTO payments (id, user_id, product_id, amount_cents, gateway, payment_method, status, installments, payment_link_id, created_at, updated_at)
+         VALUES (?, ?, ?, 49790, 'mercadopago', 'credit_card', 'pending', 3, ?, ?, ?)`,
+        id, user.id, productId, linkId, now, now,
+      );
+    };
+    const approve = (paymentId: string) =>
+      applyPaymentStatusTransition({ db, paymentId, targetStatus: 'approved' });
+
+    await addPayment('mailpay1-x', null);
+    await approve('mailpay1-x');
+    await approve('mailpay1-x');
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].body.to, ['beatriz@exemplo.com']);
+    assert.equal(sent[0].headers['Idempotency-Key'], 'purchase-approved-mailpay1-x');
+    for (const part of [product.name, 'R$ 497,90', 'Cartão em 3x', '/membros/login', 'https://wa.me/']) {
+      assert.ok(sent[0].body.text.includes(part), part);
+    }
+    assert.ok(!sent[0].body.text.includes('/redefinir-senha'));
+
+    // Bought through a payment link: the buyer never chose a password, so the e-mail lets them create one
+    await addPayment('mailpay2-x', 'link-1');
+    await approve('mailpay2-x');
+    const token = /redefinir-senha\?token=([\w-]+)/.exec(sent[1].body.text)![1];
+    const reset = await fetch(`${baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, password: 'NovaSenha@2026' }),
+    });
+    assert.equal(reset.status, 200);
+    assert.equal((await loginAs(baseUrl, 'beatriz@exemplo.com', 'NovaSenha@2026', 'member')).res.status, 200);
+
+    // Standalone charge: payment confirmation only
+    await addPayment('mailpay3-x', 'link-1', 'custom-link-avulso');
+    await approve('mailpay3-x');
+    assert.ok(!sent[2].body.text.includes('/membros/login'));
+
+    // Resend down: retried once, sale still approved, failure visible in the audit log
+    resendStatus = 500;
+    await addPayment('mailpay4-x', null);
+    assert.equal((await approve('mailpay4-x')).ok, true);
+    assert.equal(sent.length, 5);
+    assert.equal(
+      (await db.get<{ status: string }>("SELECT status FROM payments WHERE id = 'mailpay4-x'"))!.status,
+      'approved',
+    );
+    assert.ok(
+      await db.get("SELECT id FROM audit_logs WHERE action = 'email.purchase_approved_failed' AND entity_id = 'mailpay4-x'"),
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+    env.resendApiKey = previousKey;
+    server.close();
+  }
+
+  const { html } = buildPurchaseEmail({
+    customerName: '<b>Ana</b>', customerEmail: 'ana@exemplo.com', productName: 'A & B', amountCents: 100,
+    paymentMethod: 'pix', installments: 1, paidAt: new Date().toISOString(), orderCode: 'X',
+    accessUrl: null, accessExpiresAt: null, setPasswordUrl: null, whatsappUrl: null,
+  });
+  assert.ok(!html.includes('<b>Ana') && html.includes('A &amp; B'));
 });
