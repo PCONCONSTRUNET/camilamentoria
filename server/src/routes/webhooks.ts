@@ -115,17 +115,47 @@ export function createWebhooksRouter(getDb: () => DbClient): Router {
       if (isMercadoPagoPaymentNotice) {
         await ensureFreshMercadoPagoToken(db).catch(() => null);
       }
-      if (isMercadoPagoPaymentNotice && env.mercadoPagoAccessToken) {
-        const mpAdapter = adapter as MercadoPagoAdapter;
-        const details = await mpAdapter
-          .fetchPaymentDetails(verification.providerPaymentId)
-          .catch(() => null);
-        if (details) {
-          resolvedTargetStatus = details.status;
-          resolvedProviderPaymentId = details.providerPaymentId;
-          if (details.externalReference) {
-            resolvedPaymentId = details.externalReference;
+      if (isMercadoPagoPaymentNotice) {
+        // The notice carries no status. Without the real one, answer 503 so Mercado Pago resends it
+        // instead of acknowledging (and losing) an approval or guessing "pending".
+        const retryLater = () =>
+          res.status(503).json({ error: 'Status do pagamento indisponível no momento. Reenvie o aviso.' });
+
+        if (!env.mercadoPagoAccessToken) {
+          retryLater();
+          return;
+        }
+        let details;
+        try {
+          details = await (adapter as MercadoPagoAdapter).fetchPaymentDetails(
+            verification.providerPaymentId,
+          );
+        } catch (err) {
+          console.error('[MP WEBHOOK] Falha ao consultar pagamento', err);
+          retryLater();
+          return;
+        }
+        if (!details) {
+          const known = await db.get(
+            'SELECT id FROM payments WHERE provider_payment_id = ? LIMIT 1',
+            verification.providerPaymentId,
+          );
+          if (known) {
+            retryLater();
+            return;
           }
+          res.status(200).json({
+            received: true,
+            matchedPayment: false,
+            deduplicated: false,
+            enrollmentCreated: false,
+          });
+          return;
+        }
+        resolvedTargetStatus = details.status;
+        resolvedProviderPaymentId = details.providerPaymentId;
+        if (details.externalReference) {
+          resolvedPaymentId = details.externalReference;
         }
       }
 

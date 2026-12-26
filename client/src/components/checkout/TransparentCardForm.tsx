@@ -39,6 +39,7 @@ declare global {
 interface TransparentCardFormProps {
   publicKey: string;
   paymentId: string;
+  checkoutToken?: string;
   amountCents: number;
   baseAmountCents?: number;
   initialInstallments?: number;
@@ -69,6 +70,7 @@ function formatExpiryInput(val: string): string {
 export function TransparentCardForm({
   publicKey,
   paymentId,
+  checkoutToken,
   amountCents,
   baseAmountCents,
   initialInstallments = 1,
@@ -187,6 +189,7 @@ export function TransparentCardForm({
         accessUnlocked: boolean;
       }>('/api/checkout/mercadopago-card', {
         method: 'POST',
+        headers: checkoutToken ? { 'x-checkout-token': checkoutToken } : undefined,
         body: JSON.stringify({
           paymentId,
           token: tokenRes.id,

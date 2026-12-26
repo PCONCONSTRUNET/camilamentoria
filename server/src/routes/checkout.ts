@@ -2,8 +2,20 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { DbClient } from '../db/connection.js';
 import { env } from '../config/env.js';
-import { createRateLimiter, createSession, setSessionCookie } from '../middleware/auth.js';
-import { hashPassword, newId, verifyPassword } from '../utils/crypto.js';
+import {
+  createRateLimiter,
+  createSession,
+  MEMBER_SESSION_COOKIE_NAME,
+  setSessionCookie,
+} from '../middleware/auth.js';
+import {
+  createCheckoutToken,
+  hashPassword,
+  isValidCheckoutToken,
+  newId,
+  sha256Hex,
+  verifyPassword,
+} from '../utils/crypto.js';
 import { nowIso } from '../utils/timezone.js';
 import {
   applyPaymentStatusTransition,
@@ -523,12 +535,14 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
 
   router.post('/mercadopago-card', checkoutLimiter, async (req, res, next) => {
     try {
-      if (!req.user) {
+      const parsed = transparentCardSchema.safeParse(req.body);
+      const hasOrderToken =
+        parsed.success &&
+        isValidCheckoutToken(parsed.data.paymentId, req.headers['x-checkout-token']);
+      if (!req.user && !hasOrderToken) {
         res.status(401).json({ error: 'Sessão de checkout expirada. Recarregue a página.' });
         return;
       }
-
-      const parsed = transparentCardSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados do cartão inválidos.' });
         return;
@@ -553,10 +567,11 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
            FROM payments p
            JOIN products pr ON pr.id = p.product_id
            JOIN users u ON u.id = p.user_id
-           WHERE p.id = ? AND p.user_id = ?
+           WHERE p.id = ? AND (p.user_id = ? OR ? = 1)
            LIMIT 1`,
           parsed.data.paymentId,
-          req.user.id,
+          req.user?.id ?? '',
+          hasOrderToken ? 1 : 0,
         ),
         db.get<{
           card_fee_passthrough_enabled: number;
@@ -638,7 +653,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           eventType: 'mercadopago.transparent_card',
           rawPayload: JSON.stringify(result),
           targetStatus: result.status,
-          actorId: req.user.id,
+          actorId: payment.user_id,
           actorRole: 'member',
           ipAddress: req.ip,
         });
@@ -662,7 +677,11 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
 
   router.get('/status/:paymentId', async (req, res, next) => {
     try {
-      if (!req.user) {
+      const hasOrderToken = isValidCheckoutToken(
+        req.params.paymentId,
+        req.headers['x-checkout-token'],
+      );
+      if (!req.user && !hasOrderToken) {
         res.status(401).json({ error: 'Autenticação necessária para consultar o pagamento.' });
         return;
       }
@@ -680,11 +699,11 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
            FROM payments p
            JOIN products pr ON pr.id = p.product_id
            LEFT JOIN enrollments e ON e.payment_id = p.id AND e.status = 'active'
-           WHERE p.id = ? AND (p.user_id = ? OR ? = 'admin')
+           WHERE p.id = ? AND (p.user_id = ? OR ? = 1)
            LIMIT 1`,
           req.params.paymentId,
-          req.user!.id,
-          req.user!.role,
+          req.user?.id ?? '',
+          hasOrderToken || req.user?.role === 'admin' ? 1 : 0,
         );
 
       let row = await loadStatusRow();
@@ -795,6 +814,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
 
       let userId = '';
       let customerEmail = rawEmail;
+      let isNewAccount = false;
 
       const existingByEmail = rawEmail
         ? await db.get<{ id: string; role: string; cpf: string }>(
@@ -822,6 +842,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           customerEmail = rawEmail || existingByCpf.email;
         } else {
           userId = newId();
+          isNewAccount = true;
           customerEmail =
             rawEmail || `pagador+${cleanCpf.slice(-4)}.${userId.slice(0, 6)}@mentoriaelo.com.br`;
           const randomPasswordHash = await hashPassword(newId() + newId());
@@ -842,8 +863,26 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         }
       }
 
-      const session = await createSession(db, userId, req);
-      setSessionCookie(res, session.rawToken, session.expiresAt, 'member');
+      if (isNewAccount) {
+        const session = await createSession(db, userId, req);
+        setSessionCookie(res, session.rawToken, session.expiresAt, 'member');
+      } else {
+        // Typing someone's e-mail/CPF proves nothing: never open a session for an existing account.
+        // Unpaid accounts may have been pre-created by a third party through a public link, so drop
+        // their other sessions before this purchase activates them (the payer's own is kept).
+        const cookies = req.cookies as Record<string, string | undefined> | undefined;
+        await db.run(
+          `UPDATE sessions SET revoked_at = ?
+           WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ?
+             AND EXISTS (
+               SELECT 1 FROM users u
+               WHERE u.id = sessions.user_id AND u.status IN ('pending', 'canceled')
+             )`,
+          now,
+          userId,
+          sha256Hex(cookies?.[MEMBER_SESSION_COOKIE_NAME] ?? ''),
+        );
+      }
 
       const selectedGateway = (settings && settings.active_payment_gateway !== 'none'
         ? settings.active_payment_gateway
@@ -1073,6 +1112,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         res.status(201).json({
           payment: {
             id: paymentId,
+            checkoutToken: createCheckoutToken(paymentId),
             providerPaymentId: gatewayResult.providerPaymentId,
             status: gatewayResult.status,
             gateway: selectedGateway,
@@ -1099,6 +1139,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       res.status(201).json({
         payment: {
           id: paymentId,
+          checkoutToken: createCheckoutToken(paymentId),
           providerPaymentId,
           status: 'pending',
           gateway: selectedGateway,

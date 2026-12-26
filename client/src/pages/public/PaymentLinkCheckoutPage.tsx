@@ -68,6 +68,7 @@ export function PaymentLinkCheckoutPage() {
 
   const [paymentOrder, setPaymentOrder] = useState<{
     id: string;
+    checkoutToken?: string;
     status: string;
     gateway: string;
     paymentMethod: string;
@@ -125,7 +126,9 @@ export function PaymentLinkCheckoutPage() {
         const res = await apiFetch<{
           payment: { status: string };
           accessUnlocked: boolean;
-        }>(`/api/checkout/status/${paymentOrder.id}`);
+        }>(`/api/checkout/status/${paymentOrder.id}`, {
+          headers: { 'x-checkout-token': paymentOrder.checkoutToken ?? '' },
+        });
         if (res.accessUnlocked || res.payment.status !== paymentOrder.status) {
           setPaymentOrder((prev) =>
             prev
@@ -196,6 +199,7 @@ export function PaymentLinkCheckoutPage() {
     try {
       const res = await apiFetch<{ payment: { status: string }; accessUnlocked: boolean }>(
         `/api/checkout/status/${paymentOrder.id}`,
+        { headers: { 'x-checkout-token': paymentOrder.checkoutToken ?? '' } },
       );
       setPaymentOrder((prev) =>
         prev
@@ -546,6 +550,7 @@ export function PaymentLinkCheckoutPage() {
           <TransparentCardForm
             publicKey={config.mercadoPagoPublicKey}
             paymentId={paymentOrder.id}
+            checkoutToken={paymentOrder.checkoutToken}
             amountCents={paymentOrder.amountCents}
             baseAmountCents={paymentOrder.baseAmountCents}
             initialInstallments={paymentOrder.installments ?? cardInstallments}

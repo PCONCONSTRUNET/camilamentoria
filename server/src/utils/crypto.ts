@@ -82,6 +82,15 @@ export function safeCompareHex(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+/** Order-scoped credential: allows paying/polling ONE payment without opening a member session. */
+export function createCheckoutToken(paymentId: string): string {
+  return crypto.createHmac('sha256', env.sessionSecret).update(`checkout:${paymentId}`).digest('hex');
+}
+
+export function isValidCheckoutToken(paymentId: string, token: unknown): boolean {
+  return typeof token === 'string' && safeCompareHex(token, createCheckoutToken(paymentId));
+}
+
 export function newId(): string {
   return crypto.randomUUID();
 }

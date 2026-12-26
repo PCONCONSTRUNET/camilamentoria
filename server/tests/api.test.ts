@@ -2901,3 +2901,172 @@ test('Combined percent+fixed coupons, expiry, payment-link coupon discount, conc
     await db.close();
   }
 });
+
+test('Payment link never opens a session for an existing account, but the payer can still follow the order', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const linkRes = await fetch(`${baseUrl}/api/admin/finance/payment-links`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: JSON.stringify({ title: 'Link Seguro', amountCents: 10_000 }),
+    });
+    const { paymentLink } = (await linkRes.json()) as { paymentLink: { slug: string } };
+    const initiate = async (customer: Record<string, string>, cookie = '') => {
+      const res = await fetch(`${baseUrl}/api/checkout/payment-links/${paymentLink.slug}/initiate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ paymentMethod: 'pix', customer }),
+      });
+      assert.equal(res.status, 201);
+      const { payment } = (await res.json()) as { payment: { id: string; checkoutToken: string } };
+      return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0], payment };
+    };
+
+    await db.run("UPDATE users SET cpf = '11144477735' WHERE email = 'mariana@exemplo.com'");
+    const byEmail = await initiate({
+      fullName: 'Outra Pessoa',
+      cpf: '52998224725',
+      email: 'mariana@exemplo.com',
+    });
+    const byCpf = await initiate({ fullName: 'Outra Pessoa', cpf: '11144477735' });
+    assert.equal(byEmail.cookie, '');
+    assert.equal(byCpf.cookie, '');
+
+    const status = (id: string, token: string) =>
+      fetch(`${baseUrl}/api/checkout/status/${id}`, { headers: { 'x-checkout-token': token } });
+    const card = (id: string, token: string) =>
+      fetch(`${baseUrl}/api/checkout/mercadopago-card`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-checkout-token': token },
+        body: JSON.stringify({ paymentId: id, token: 'card-token-1', paymentMethodId: 'visa' }),
+      });
+    assert.equal((await status(byEmail.payment.id, byEmail.payment.checkoutToken)).status, 200);
+    assert.equal((await status(byEmail.payment.id, byCpf.payment.checkoutToken)).status, 401);
+    assert.equal((await status(byEmail.payment.id, '')).status, 401);
+    assert.equal((await card(byEmail.payment.id, byCpf.payment.checkoutToken)).status, 401);
+    await db.run("UPDATE payments SET status = 'approved' WHERE id = ?", byEmail.payment.id);
+    assert.equal((await card(byEmail.payment.id, byEmail.payment.checkoutToken)).status, 200);
+
+    // Brand-new payer gets a session; a stranger's pre-created session dies when the real payer returns
+    const newcomer = { fullName: 'Pessoa Nova', cpf: '39053344705', email: 'nova@exemplo.com' };
+    const first = await initiate(newcomer);
+    assert.ok(first.cookie.includes('cim_member_session='));
+    const ownStatus = () =>
+      fetch(`${baseUrl}/api/checkout/status/${first.payment.id}`, { headers: { Cookie: first.cookie } });
+    await initiate(newcomer, first.cookie);
+    assert.equal((await ownStatus()).status, 200);
+    await initiate(newcomer);
+    assert.equal((await ownStatus()).status, 401);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Mercado Pago outages, disputes and declined attempts never revoke paid access nor lose an approval', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevToken = env.mercadoPagoAccessToken;
+  const prevSecret = env.mercadoPagoWebhookSecret;
+  const prevFetch = globalThis.fetch;
+  env.mercadoPagoAccessToken = 'TEST-token';
+  env.mercadoPagoWebhookSecret = 'mp-resilience-secret';
+  let paymentId = '';
+  let httpStatus = 200;
+  let mpStatus = 'approved';
+
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const urlStr = String(url);
+    if (!urlStr.startsWith('https://api.mercadopago.com/')) return prevFetch(url, init);
+    if (init?.method === 'POST') return Response.json({ id: 5001, status: 'pending' });
+    if (httpStatus !== 200) return new Response('{}', { status: httpStatus });
+    return Response.json({
+      id: Number(urlStr.split('/').pop()),
+      status: mpStatus,
+      external_reference: paymentId,
+    });
+  }) as typeof fetch;
+
+  let seq = 0;
+  const notify = async (mpId = '5001', eventId = `evt-${(seq += 1)}`) => {
+    const v1 = crypto
+      .createHmac('sha256', env.mercadoPagoWebhookSecret)
+      .update(`id:${mpId};request-id:r;ts:1;`)
+      .digest('hex');
+    const res = await prevFetch(`${baseUrl}/api/webhooks/mercadopago?data.id=${mpId}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-signature': `ts=1,v1=${v1}`,
+        'x-request-id': 'r',
+      },
+      body: JSON.stringify({ id: eventId, type: 'payment', data: { id: mpId } }),
+    });
+    return res.status;
+  };
+  const state = async () => {
+    const pay = await db.get<{ status: string }>('SELECT status FROM payments WHERE id = ?', paymentId);
+    const enr = await db.all<{ status: string }>(
+      'SELECT status FROM enrollments WHERE payment_id = ?',
+      paymentId,
+    );
+    return [pay?.status, ...enr.map((e) => e.status)].join('/');
+  };
+
+  try {
+    const product = await db.get<{ id: string }>("SELECT id FROM products WHERE status = 'active' LIMIT 1");
+    const res = await prevFetch(`${baseUrl}/api/checkout/initiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        productId: product!.id,
+        paymentMethod: 'pix',
+        gateway: 'mercadopago',
+        customer: {
+          fullName: 'Aluna Pagante',
+          email: 'pagante@exemplo.com',
+          cpf: '52998224725',
+          phone: '11999999999',
+          password: 'SenhaSegura!99',
+          lgpdConsent: true,
+        },
+      }),
+    });
+    paymentId = ((await res.json()) as { payment: { id: string } }).payment.id;
+
+    // Outage on the first notice: asks for a resend, and the resend unlocks access
+    httpStatus = 500;
+    assert.equal(await notify('5001', 'first'), 503);
+    assert.equal(await state(), 'pending');
+    httpStatus = 404;
+    assert.equal(await notify('5001', 'first'), 503);
+    assert.equal(await notify('777'), 200); // unknown payment (e.g. dashboard test) is acknowledged
+    httpStatus = 200;
+    assert.equal(await notify('5001', 'first'), 200);
+    assert.equal(await state(), 'approved/active');
+
+    // Outage, dispute under review and another declined attempt keep paid access
+    httpStatus = 500;
+    assert.equal(await notify(), 503);
+    httpStatus = 200;
+    mpStatus = 'in_mediation';
+    await notify();
+    mpStatus = 'rejected';
+    await notify('5002');
+    assert.equal(await state(), 'approved/active');
+
+    // A real refund still revokes, and a late approval cannot undo it
+    mpStatus = 'refunded';
+    await notify();
+    assert.equal(await state(), 'refunded/revoked');
+    mpStatus = 'approved';
+    await notify();
+    assert.equal(await state(), 'refunded/revoked');
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.mercadoPagoAccessToken = prevToken;
+    env.mercadoPagoWebhookSecret = prevSecret;
+    server.close();
+    await db.close();
+  }
+});

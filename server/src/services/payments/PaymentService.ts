@@ -131,6 +131,25 @@ export interface ProcessPaymentStatusInput {
 }
 
 /**
+ * Mercado Pago notices that must not touch a settled order: disputes under review or late
+ * "pending" notices, other (e.g. declined) attempts for the same order, and any later notice
+ * about an order already refunded here. Real refunds and chargebacks still go through.
+ */
+function isStaleMercadoPagoUpdate(
+  payment: { status: NormalizedPaymentStatus; provider_payment_id: string | null },
+  input: ProcessPaymentStatusInput,
+): boolean {
+  if (input.provider !== 'mercadopago') return false;
+  if (payment.status === 'refunded') return true;
+  if (payment.status !== 'approved') return false;
+  if (input.targetStatus === 'pending') return true;
+  const paidId = payment.provider_payment_id ?? '';
+  return (
+    /^\d+$/.test(paidId) && Boolean(input.providerPaymentId) && input.providerPaymentId !== paidId
+  );
+}
+
+/**
  * Idempotently transitions a payment and, ONLY upon first transition to 'approved',
  * unlocks product enrollment, updates client status, notifies member, and audits.
  */
@@ -140,6 +159,8 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
   paymentId: string | null;
   enrollmentCreated: boolean;
 }> {
+  // Serialize concurrent notices for the same payment so the guards below see the latest status
+  const lockClause = input.db.kind === 'postgres' ? ' FOR UPDATE' : '';
   const result = await input.db.transaction(async (tx) => {
     if (input.provider && input.eventId) {
       const existingEvent = await tx.get(
@@ -165,22 +186,27 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           product_id: string;
           amount_cents: number;
           gateway: string;
+          provider_payment_id: string | null;
           coupon_id?: string | null;
           discount_cents?: number | null;
           custom_title?: string | null;
           status: NormalizedPaymentStatus;
-        }>('SELECT * FROM payments WHERE id = ?', input.paymentId)
+        }>(`SELECT * FROM payments WHERE id = ?${lockClause}`, input.paymentId)
       : await tx.get<{
           id: string;
           user_id: string;
           product_id: string;
           amount_cents: number;
           gateway: string;
+          provider_payment_id: string | null;
           coupon_id?: string | null;
           discount_cents?: number | null;
           custom_title?: string | null;
           status: NormalizedPaymentStatus;
-        }>('SELECT * FROM payments WHERE provider_payment_id = ? LIMIT 1', input.providerPaymentId ?? '');
+        }>(
+          `SELECT * FROM payments WHERE provider_payment_id = ? LIMIT 1${lockClause}`,
+          input.providerPaymentId ?? '',
+        );
 
     if (!payment) {
       return { ok: false, deduplicated: false, paymentId: null, enrollmentCreated: false };
@@ -201,7 +227,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
       );
     }
 
-    if (payment.status === input.targetStatus) {
+    if (payment.status === input.targetStatus || isStaleMercadoPagoUpdate(payment, input)) {
       return {
         ok: true,
         deduplicated: true,
@@ -230,6 +256,14 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
     let enrollmentCreated = false;
 
     if (input.targetStatus === 'approved') {
+      if (input.provider === 'mercadopago' && /^\d+$/.test(input.providerPaymentId ?? '')) {
+        // Remember which attempt actually paid, so notices about other attempts are ignored
+        await tx.run(
+          'UPDATE payments SET provider_payment_id = ? WHERE id = ?',
+          input.providerPaymentId,
+          payment.id,
+        );
+      }
       const existingEnrollment = await tx.get<{ id: string; status: string }>(
         'SELECT id, status FROM enrollments WHERE payment_id = ? LIMIT 1',
         payment.id,

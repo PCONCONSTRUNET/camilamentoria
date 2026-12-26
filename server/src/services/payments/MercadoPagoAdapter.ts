@@ -328,6 +328,7 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     };
   }
 
+  /** Returns null when the payment does not exist; throws when Mercado Pago could not be consulted. */
   async fetchPaymentDetails(mpPaymentId: string): Promise<{
     providerPaymentId: string;
     externalReference: string | null;
@@ -341,7 +342,8 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
         headers: { Authorization: `Bearer ${env.mercadoPagoAccessToken}` },
       },
     );
-    if (!res.ok) return null;
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Falha ao consultar pagamento no Mercado Pago (${res.status}).`);
 
     const data = (await res.json()) as {
       id?: number | string;
