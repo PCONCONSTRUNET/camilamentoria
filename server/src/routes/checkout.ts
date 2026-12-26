@@ -562,6 +562,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
     payerEmail: z.string().email().optional(),
     payerCpf: z.string().optional(),
     deviceId: z.string().max(200).optional(),
+    debit: z.boolean().optional().default(false),
     /** Total shown to the customer, so a price or fee change never charges something else. */
     expectedAmountCents: z.number().int().positive().optional(),
   });
@@ -628,6 +629,11 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       }
       if (payment.status !== 'pending') {
         res.status(409).json({ error: 'Este pedido já foi cancelado ou expirado. Inicie um novo pagamento.' });
+        return;
+      }
+
+      if (parsed.data.debit && parsed.data.installments !== 1) {
+        res.status(400).json({ error: 'Cartão de débito é sempre à vista.' });
         return;
       }
 
@@ -709,6 +715,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         customerEmail: parsed.data.payerEmail ?? payment.email,
         customerCpf: parsed.data.payerCpf ?? payment.cpf ?? undefined,
         deviceId: parsed.data.deviceId,
+        debit: parsed.data.debit,
       }).catch(async (err: unknown) => {
         if (err instanceof CardNotChargedError) {
           await db.run(
@@ -764,6 +771,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       res.json({
         status: result.status,
         statusDetail: result.statusDetail,
+        challenge: result.challenge ?? null,
         accessUnlocked: result.status === 'approved',
         amountCents: cardCharge.totalAmountCents,
         baseAmountCents,

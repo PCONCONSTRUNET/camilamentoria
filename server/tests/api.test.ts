@@ -3635,3 +3635,67 @@ test('Card issuer rejected by Mercado Pago falls back to the next one and keeps 
     await db.close();
   }
 });
+
+test('Debit card: single payment with bank confirmation, released when the confirmation expires', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevToken = env.mercadoPagoAccessToken;
+  const prevFetch = globalThis.fetch;
+  env.mercadoPagoAccessToken = 'TEST-token';
+  let sent: any = null;
+  let mpStatus = 'pending';
+  let nextId = 600;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (!u.startsWith('https://api.mercadopago.com/')) return prevFetch(url, init);
+    if (u.endsWith('/checkout/preferences')) return Response.json({ id: '1-pref' });
+    if (init?.method === 'POST') {
+      sent = JSON.parse(String(init.body));
+      return Response.json(
+        {
+          id: (nextId += 1),
+          status: 'pending',
+          status_detail: 'pending_challenge',
+          three_ds_info: { external_resource_url: 'https://banco.example/acs', creq: 'abc' },
+        },
+        { status: 201 },
+      );
+    }
+    if (u.includes('/search')) return Response.json({ results: [] });
+    return Response.json({ id: nextId, status: mpStatus, external_reference: sent?.external_reference });
+  }) as typeof fetch;
+  try {
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const product = await db.get<{ id: string }>("SELECT id FROM products WHERE status = 'active' LIMIT 1");
+    const headers = { 'Content-Type': 'application/json', Cookie: mariana.cookie };
+    const post = async (path: string, body: unknown) => {
+      const res = await prevFetch(`${baseUrl}/api/checkout${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+      return { code: res.status, body: (await res.json()) as any };
+    };
+    const { payment } = (await post('/initiate', { productId: product!.id, paymentMethod: 'credit_card', gateway: 'mercadopago' })).body;
+    const status = async () =>
+      (await (await prevFetch(`${baseUrl}/api/checkout/status/${payment.id}`, { headers })).json()) as any;
+    const pay = (installments: number) =>
+      post('/mercadopago-card', { paymentId: payment.id, token: 'tok-abcdefgh', paymentMethodId: 'debelo', debit: true, installments });
+
+    assert.equal((await pay(2)).code, 400);
+    const started = await pay(1);
+    assert.deepEqual(started.body.challenge, { url: 'https://banco.example/acs', creq: 'abc' });
+    assert.equal(sent.three_d_secure_mode, 'optional');
+    assert.equal(sent.payment_method_id, 'debelo');
+    assert.equal((await status()).underReview, true);
+
+    mpStatus = 'cancelled';
+    const expired = await status();
+    assert.deepEqual([expired.payment.status, expired.underReview], ['pending', false]);
+
+    mpStatus = 'pending';
+    assert.equal((await pay(1)).code, 200);
+    mpStatus = 'approved';
+    assert.equal((await status()).accessUnlocked, true);
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.mercadoPagoAccessToken = prevToken;
+    server.close();
+    await db.close();
+  }
+});

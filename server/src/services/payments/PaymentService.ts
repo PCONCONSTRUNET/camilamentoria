@@ -148,7 +148,8 @@ function isStaleMercadoPagoUpdate(
   if (
     payment.status === 'pending' &&
     payment.payment_method === 'credit_card' &&
-    input.targetStatus === 'refused'
+    // Mercado Pago cancels the attempt when the bank confirmation is not completed in time
+    (input.targetStatus === 'refused' || input.targetStatus === 'canceled')
   ) {
     return true; // One card was declined: the order stays open for another card until it expires
   }
@@ -243,7 +244,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
     if (payment.status === input.targetStatus || isStaleMercadoPagoUpdate(payment, input)) {
       if (
         payment.status === 'pending' &&
-        input.targetStatus === 'refused' &&
+        (input.targetStatus === 'refused' || input.targetStatus === 'canceled') &&
         input.providerPaymentId === payment.provider_payment_id
       ) {
         // The review ended in a refusal: release the order so another card can be tried

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, CreditCard, Lock } from 'lucide-react';
 import { BrandLogo } from '../brand/BrandLogo';
 import { MercadoPagoIcon } from '../ui/BrandChannelIcon';
+import { BankChallenge, type BankChallengeInfo } from './BankChallenge';
 import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -49,11 +50,24 @@ declare global {
   }
 }
 
-/** Looks up the card's payment method, preferring credit when the BIN also works as debit. */
-async function findCardMethod(mp: MercadoPagoSdkInstance, digits: string): Promise<CardMethod | null> {
+/**
+ * Looks up the card's payment method for the chosen function. In Brazil, Mercado Pago only takes
+ * online debit from Elo and CAIXA virtual cards.
+ */
+async function findCardMethod(
+  mp: MercadoPagoSdkInstance,
+  digits: string,
+  debit = false,
+): Promise<CardMethod | null> {
   for (const length of [8, 6]) {
     const res = await mp.getPaymentMethods({ bin: digits.slice(0, length) }).catch(() => null);
     const results = res?.results ?? [];
+    if (debit) {
+      const found = results.find((m) => m.payment_type_id === 'debit_card');
+      if (found) return found;
+      if (results.some((m) => m.id === 'elo')) return { id: 'debelo', payment_type_id: 'debit_card' };
+      continue;
+    }
     const method = results.find((m) => m.payment_type_id === 'credit_card') ?? results[0];
     if (method?.id) return method;
   }
@@ -132,6 +146,8 @@ export function TransparentCardForm({
   const [holderName, setHolderName] = useState(defaultHolderName);
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
+  const [debit, setDebit] = useState(false);
+  const [challenge, setChallenge] = useState<BankChallengeInfo | null>(null);
   const [confirmed, setConfirmed] = useState<{ bin: string; brand: CardBrand | null } | null>(null);
   const [holderCpf, setHolderCpf] = useState(formatCpfMask(defaultCpf));
   const [installments, setInstallments] = useState(clampedInitial);
@@ -149,8 +165,8 @@ export function TransparentCardForm({
   );
 
   const selectedQuote = useMemo(
-    () => calculateCardInstallmentOption(effectiveBaseCents, installments, effectiveConfig),
-    [effectiveBaseCents, installments, effectiveConfig],
+    () => calculateCardInstallmentOption(effectiveBaseCents, debit ? 1 : installments, effectiveConfig),
+    [effectiveBaseCents, debit, installments, effectiveConfig],
   );
 
   useEffect(() => {
@@ -195,6 +211,35 @@ export function TransparentCardForm({
     };
   }, [bin, sdkReady, publicKey]);
 
+  // While the bank confirmation is open, the order status tells when it was accepted or declined
+  useEffect(() => {
+    if (!challenge) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      apiFetch<{ payment: { status: string }; accessUnlocked: boolean; underReview?: boolean }>(
+        `/api/checkout/status/${paymentId}`,
+        { headers: checkoutToken ? { 'x-checkout-token': checkoutToken } : undefined },
+      )
+        .then((res) => {
+          if (!active) return;
+          if (res.accessUnlocked || res.payment.status === 'approved') {
+            setChallenge(null);
+            void onApproved();
+          } else if (!res.underReview) {
+            setChallenge(null);
+            setError('O banco não confirmou o pagamento. Tente de novo, use outro cartão ou pague com Pix.');
+          }
+        })
+        .catch(() => {
+          // Next round tries again
+        });
+    }, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [challenge, paymentId, checkoutToken]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -228,7 +273,10 @@ export function TransparentCardForm({
     setProcessing(true);
     try {
       const mp = new window.MercadoPago(publicKey, { locale: 'pt-BR' });
-      const method = await findCardMethod(mp, rawCard);
+      const method = await findCardMethod(mp, rawCard, debit);
+      if (!method && debit) {
+        throw new Error('No débito online, o Mercado Pago só aceita Elo e o cartão virtual da Caixa. Escolha Crédito ou pague com Pix.');
+      }
       if (!method) {
         throw new Error('Não foi possível identificar a bandeira do cartão. Confira os dígitos.');
       }
@@ -248,6 +296,7 @@ export function TransparentCardForm({
         status: string;
         statusDetail?: string;
         accessUnlocked: boolean;
+        challenge?: BankChallengeInfo | null;
       }>('/api/checkout/mercadopago-card', {
         method: 'POST',
         headers: checkoutToken ? { 'x-checkout-token': checkoutToken } : undefined,
@@ -256,6 +305,7 @@ export function TransparentCardForm({
           token: tokenRes.id,
           paymentMethodId: method.id,
           issuerIds,
+          debit,
           installments: selectedQuote.installments,
           payerEmail: defaultEmail || undefined,
           payerCpf: cleanCpf,
@@ -270,6 +320,8 @@ export function TransparentCardForm({
 
       if (res.accessUnlocked || res.status === 'approved') {
         await onApproved();
+      } else if (res.challenge) {
+        setChallenge(res.challenge);
       } else if (res.status === 'pending') {
         onPending();
       } else {
@@ -282,6 +334,8 @@ export function TransparentCardForm({
     }
   }
 
+  if (challenge) return <BankChallenge info={challenge} />;
+
   return (
     <form onSubmit={handleSubmit} className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] px-3 py-2">
@@ -293,7 +347,33 @@ export function TransparentCardForm({
         </span>
       </div>
 
-      <div className="space-y-1">
+      <div role="radiogroup" aria-label="Função do cartão" className="grid grid-cols-2 gap-2">
+        {[
+          { value: false, label: 'Crédito', hint: `Em até ${effectiveConfig.maxInstallments}x` },
+          { value: true, label: 'Débito', hint: 'À vista • Elo ou Caixa virtual' },
+        ].map((option) => (
+          <button
+            key={option.label}
+            type="button"
+            role="radio"
+            aria-checked={debit === option.value}
+            onClick={() => {
+              setDebit(option.value);
+              setError('');
+            }}
+            className={`rounded-xl border-2 px-3 py-2 text-left transition ${
+              debit === option.value
+                ? 'border-[#3E0049] bg-[#FAF6FB]'
+                : 'border-[#E5DCE7] bg-white hover:border-[#CBB9CE]'
+            }`}
+          >
+            <span className="block text-sm font-bold text-[#1F1722]">{option.label}</span>
+            <span className="block text-[11px] text-[#594E5C]">{option.hint}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className={debit ? 'hidden' : 'space-y-1'}>
         <label className="block text-sm font-medium text-[#1F1722]">
           Parcelamento (até {effectiveConfig.maxInstallments}x)
         </label>

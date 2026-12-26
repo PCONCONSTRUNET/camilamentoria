@@ -267,7 +267,10 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     customerCpf?: string;
     /** Device fingerprint from the Mercado Pago SDK; improves approval in their fraud analysis. */
     deviceId?: string;
+    /** Debit cards may need the bank's own confirmation (3DS challenge). */
+    debit?: boolean;
   }): Promise<{
+    challenge?: { url: string; creq: string };
     providerPaymentId: string;
     status: NormalizedPaymentStatus;
     statusDetail?: string;
@@ -295,6 +298,7 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       body: JSON.stringify({
         transaction_amount: Number((input.amountCents / 100).toFixed(2)),
         token: input.token,
+        ...(input.debit ? { three_d_secure_mode: 'optional', capture: true, binary_mode: false } : {}),
         additional_info: {
           items: [
             {
@@ -362,9 +366,16 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       status_detail?: string;
       payment_method_id?: string;
       card?: { last_four_digits?: string };
+      three_ds_info?: { external_resource_url?: string; creq?: string };
     };
+    const threeDs = data.three_ds_info;
 
     return {
+      ...(data.status_detail === 'pending_challenge' &&
+      threeDs?.creq &&
+      threeDs.external_resource_url?.startsWith('https://')
+        ? { challenge: { url: threeDs.external_resource_url, creq: threeDs.creq } }
+        : {}),
       providerPaymentId: String(data.id),
       status: normalizeMercadoPagoStatus(data.status),
       statusDetail: data.status_detail,
