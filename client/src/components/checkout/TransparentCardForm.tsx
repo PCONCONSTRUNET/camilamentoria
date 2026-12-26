@@ -5,7 +5,8 @@ import { MercadoPagoIcon } from '../ui/BrandChannelIcon';
 import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
-import { apiFetch, ApiError, formatCurrencyBrl } from '../../lib/api';
+import { apiFetch, ApiError, formatCpfMask, formatCurrencyBrl, isValidCpf } from '../../lib/api';
+import { describeCardRefusal } from '../../lib/cardErrors';
 import {
   calculateCardInstallmentOption,
   calculateCardInstallmentTable,
@@ -32,6 +33,7 @@ interface MercadoPagoSdkInstance {
 
 declare global {
   interface Window {
+    MP_DEVICE_SESSION_ID?: string;
     MercadoPago?: new (publicKey: string, options?: { locale?: string }) => MercadoPagoSdkInstance;
   }
 }
@@ -49,7 +51,8 @@ interface TransparentCardFormProps {
   defaultCpf?: string;
   onInstallmentsChange?: (quote: CardInstallmentOption) => void;
   onApproved: () => Promise<void> | void;
-  onPendingOrRefused: (status: string, detail?: string) => void;
+  /** The issuer is reviewing the payment. Declines are shown here, keeping the form open. */
+  onPending: () => void;
 }
 
 function formatCardNumberInput(val: string): string {
@@ -80,7 +83,7 @@ export function TransparentCardForm({
   defaultCpf = '',
   onInstallmentsChange,
   onApproved,
-  onPendingOrRefused,
+  onPending,
 }: TransparentCardFormProps) {
   const effectiveConfig = cardFeeConfig ?? DEFAULT_CARD_FEE_CONFIG;
   const effectiveBaseCents = baseAmountCents ?? amountCents;
@@ -94,6 +97,7 @@ export function TransparentCardForm({
   const [holderName, setHolderName] = useState(defaultHolderName);
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
+  const [holderCpf, setHolderCpf] = useState(formatCpfMask(defaultCpf));
   const [installments, setInstallments] = useState(clampedInitial);
   const [installmentsSheetOpen, setInstallmentsSheetOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -143,7 +147,7 @@ export function TransparentCardForm({
     const rawCard = cardNumber.replace(/\D/g, '');
     const [expMonth, expYearShort] = expiry.split('/');
     const cleanCvv = cvv.replace(/\D/g, '');
-    const cleanCpf = defaultCpf.replace(/\D/g, '');
+    const cleanCpf = holderCpf.replace(/\D/g, '');
 
     if (rawCard.length < 13) {
       setError('Número do cartão inválido.');
@@ -155,6 +159,10 @@ export function TransparentCardForm({
     }
     if (cleanCvv.length < 3) {
       setError('Informe o código de segurança (CVV).');
+      return;
+    }
+    if (!isValidCpf(cleanCpf)) {
+      setError('Informe o CPF do titular do cartão.');
       return;
     }
     if (!window.MercadoPago) {
@@ -178,9 +186,8 @@ export function TransparentCardForm({
         cardExpirationMonth: expMonth,
         cardExpirationYear: `20${expYearShort}`,
         securityCode: cleanCvv,
-        ...(cleanCpf.length === 11
-          ? { identificationType: 'CPF', identificationNumber: cleanCpf }
-          : {}),
+        identificationType: 'CPF',
+        identificationNumber: cleanCpf,
       });
 
       const res = await apiFetch<{
@@ -197,7 +204,9 @@ export function TransparentCardForm({
           issuerId: pm.issuer?.id ? String(pm.issuer.id) : undefined,
           installments: selectedQuote.installments,
           payerEmail: defaultEmail || undefined,
-          payerCpf: cleanCpf || undefined,
+          payerCpf: cleanCpf,
+          deviceId: window.MP_DEVICE_SESSION_ID || undefined,
+          expectedAmountCents: selectedQuote.totalAmountCents,
         }),
       });
 
@@ -207,8 +216,10 @@ export function TransparentCardForm({
 
       if (res.accessUnlocked || res.status === 'approved') {
         await onApproved();
+      } else if (res.status === 'pending') {
+        onPending();
       } else {
-        onPendingOrRefused(res.status, res.statusDetail);
+        setError(describeCardRefusal(res.statusDetail));
       }
     } catch (err) {
       setError(err instanceof ApiError || err instanceof Error ? err.message : 'Erro ao processar cartão.');
@@ -244,6 +255,16 @@ export function TransparentCardForm({
         placeholder="NOME COMO NO CARTÃO"
         value={holderName}
         onChange={(e) => setHolderName(e.target.value.toUpperCase())}
+        required
+      />
+
+      <Input
+        label="CPF do titular do cartão"
+        inputMode="numeric"
+        placeholder="000.000.000-00"
+        maxLength={14}
+        value={holderCpf}
+        onChange={(e) => setHolderCpf(formatCpfMask(e.target.value))}
         required
       />
 

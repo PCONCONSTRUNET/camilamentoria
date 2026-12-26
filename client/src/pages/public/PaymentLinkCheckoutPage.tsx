@@ -82,6 +82,8 @@ export function PaymentLinkCheckoutPage() {
     pixCopyPaste: string | null;
     pixQrCode?: string | null;
     accessUnlocked?: boolean;
+    /** Card payment being reviewed by Mercado Pago: must not be paid again meanwhile. */
+    underReview?: boolean;
   } | null>(null);
 
   const cardFeeConfig = config?.cardFees ?? DEFAULT_CARD_FEE_CONFIG;
@@ -129,9 +131,15 @@ export function PaymentLinkCheckoutPage() {
         const res = await apiFetch<{
           payment: { status: string };
           accessUnlocked: boolean;
+          underReview?: boolean;
         }>(`/api/checkout/status/${paymentOrder.id}`, {
           headers: { 'x-checkout-token': paymentOrder.checkoutToken ?? '' },
         });
+        if (paymentOrder.underReview && !res.underReview && res.payment.status === 'pending') {
+          setPaymentOrder((prev) => (prev ? { ...prev, underReview: false } : prev));
+          showToast('O cartão foi recusado na análise. Tente outro cartão ou pague com Pix.', 'error');
+          return;
+        }
         if (res.accessUnlocked || res.payment.status !== paymentOrder.status) {
           setPaymentOrder((prev) =>
             prev
@@ -153,7 +161,7 @@ export function PaymentLinkCheckoutPage() {
     }, 4000);
 
     return () => window.clearInterval(timer);
-  }, [paymentOrder?.id, paymentOrder?.status, paymentOrder?.accessUnlocked]);
+  }, [paymentOrder?.id, paymentOrder?.status, paymentOrder?.accessUnlocked, paymentOrder?.underReview]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -302,6 +310,18 @@ export function PaymentLinkCheckoutPage() {
                   }}
                 >
                   Tentar novamente
+                </Button>
+              </div>
+            ) : paymentOrder.underReview ? (
+              <div className="space-y-4 text-center">
+                <Badge tone="gold">Pagamento em análise</Badge>
+                <h1 className="font-display text-2xl font-semibold text-[#3E0049]">{link.title}</h1>
+                <p className="text-sm text-[#564D58]">
+                  O Mercado Pago está analisando seu pagamento. <strong>Não pague de novo:</strong> a
+                  confirmação chega sozinha.
+                </p>
+                <Button variant="outline" fullWidth onClick={() => void refreshStatusNow()}>
+                  Verificar agora
                 </Button>
               </div>
             ) : paymentOrder.paymentMethod === 'pix' ? (
@@ -587,12 +607,9 @@ export function PaymentLinkCheckoutPage() {
               );
               showToast('Pagamento no cartão aprovado!', 'success');
             }}
-            onPendingOrRefused={(st, detail) => {
-              setPaymentOrder((prev) => (prev ? { ...prev, status: st } : prev));
-              if (st === 'refused') {
-                setCardModalOpen(false);
-                showToast(detail || 'Cartão não autorizado.', 'error');
-              }
+            onPending={() => {
+              setCardModalOpen(false);
+              setPaymentOrder((prev) => (prev ? { ...prev, underReview: true } : prev));
             }}
           />
         )}

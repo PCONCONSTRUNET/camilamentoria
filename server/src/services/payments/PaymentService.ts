@@ -136,11 +136,22 @@ export interface ProcessPaymentStatusInput {
  * about an order already refunded here. Real refunds and chargebacks still go through.
  */
 function isStaleMercadoPagoUpdate(
-  payment: { status: NormalizedPaymentStatus; provider_payment_id: string | null },
+  payment: {
+    status: NormalizedPaymentStatus;
+    provider_payment_id: string | null;
+    payment_method: string;
+  },
   input: ProcessPaymentStatusInput,
 ): boolean {
   if (input.provider !== 'mercadopago') return false;
   if (payment.status === 'refunded') return true;
+  if (
+    payment.status === 'pending' &&
+    payment.payment_method === 'credit_card' &&
+    input.targetStatus === 'refused'
+  ) {
+    return true; // One card was declined: the order stays open for another card until it expires
+  }
   if (payment.status !== 'approved') return false;
   if (input.targetStatus === 'pending') return true;
   const paidId = payment.provider_payment_id ?? '';
@@ -187,6 +198,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           amount_cents: number;
           gateway: string;
           provider_payment_id: string | null;
+          payment_method: string;
           coupon_id?: string | null;
           discount_cents?: number | null;
           custom_title?: string | null;
@@ -199,6 +211,7 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
           amount_cents: number;
           gateway: string;
           provider_payment_id: string | null;
+          payment_method: string;
           coupon_id?: string | null;
           discount_cents?: number | null;
           custom_title?: string | null;
@@ -228,6 +241,20 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
     }
 
     if (payment.status === input.targetStatus || isStaleMercadoPagoUpdate(payment, input)) {
+      if (
+        payment.status === 'pending' &&
+        input.targetStatus === 'refused' &&
+        input.providerPaymentId === payment.provider_payment_id
+      ) {
+        // The review ended in a refusal: release the order so another card can be tried
+        await tx.run(
+          'UPDATE payments SET provider_payment_id = ?, notes = ?, updated_at = ? WHERE id = ?',
+          `pending-mercadopago-${payment.id.slice(0, 12)}`,
+          'Cartão recusado após análise do Mercado Pago.',
+          now,
+          payment.id,
+        );
+      }
       return {
         ok: true,
         deduplicated: true,
@@ -411,6 +438,21 @@ export async function applyPaymentStatusTransition(input: ProcessPaymentStatusIn
   return result;
 }
 
+/** Mercado Pago may take up to 2 business days to review a card; only then a numeric ID is stored. */
+const CARD_REVIEW_MAX_MS = 5 * 24 * 60 * 60_000;
+
+export function isCardUnderReview(p: {
+  payment_method: string;
+  provider_payment_id: string | null;
+  created_at: string;
+}): boolean {
+  return (
+    p.payment_method === 'credit_card' &&
+    /^\d+$/.test(p.provider_payment_id ?? '') &&
+    Date.now() - new Date(p.created_at).getTime() < CARD_REVIEW_MAX_MS
+  );
+}
+
 export const PENDING_PAYMENT_EXPIRY_MINUTES = 15;
 
 /**
@@ -422,13 +464,16 @@ export async function expireStalePendingPayments(
   ttlMinutes = PENDING_PAYMENT_EXPIRY_MINUTES,
 ): Promise<number> {
   const cutoffIso = new Date(Date.now() - ttlMinutes * 60_000).toISOString();
-  const stale = await db.all<{
+  const candidates = await db.all<{
     id: string;
     user_id: string;
     gateway: string;
+    payment_method: string;
+    provider_payment_id: string | null;
+    created_at: string;
     notes: string | null;
   }>(
-    `SELECT id, user_id, gateway, notes
+    `SELECT id, user_id, gateway, payment_method, provider_payment_id, created_at, notes
      FROM payments
      WHERE status = 'pending'
        AND gateway != 'manual'
@@ -436,6 +481,7 @@ export async function expireStalePendingPayments(
     cutoffIso,
   );
 
+  const stale = candidates.filter((p) => !isCardUnderReview(p));
   if (stale.length === 0) return 0;
 
   const now = nowIso();

@@ -253,6 +253,8 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
     customerName: string;
     customerEmail: string;
     customerCpf?: string;
+    /** Device fingerprint from the Mercado Pago SDK; improves approval in their fraud analysis. */
+    deviceId?: string;
   }): Promise<{
     providerPaymentId: string;
     status: NormalizedPaymentStatus;
@@ -275,11 +277,24 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       headers: {
         Authorization: `Bearer ${env.mercadoPagoAccessToken}`,
         'Content-Type': 'application/json',
+        ...(input.deviceId ? { 'X-meli-session-id': input.deviceId } : {}),
         'X-Idempotency-Key': `card-${input.paymentId}-${input.token.slice(0, 8)}`,
       },
       body: JSON.stringify({
         transaction_amount: Number((input.amountCents / 100).toFixed(2)),
         token: input.token,
+        additional_info: {
+          items: [
+            {
+              id: input.paymentId,
+              title: input.productName.slice(0, 200),
+              category_id: 'services',
+              quantity: 1,
+              unit_price: Number((input.amountCents / 100).toFixed(2)),
+            },
+          ],
+          payer: { first_name: firstName, ...(lastName ? { last_name: lastName } : {}) },
+        },
         description: input.productName.slice(0, 200),
         installments: input.installments,
         payment_method_id: input.paymentMethodId,

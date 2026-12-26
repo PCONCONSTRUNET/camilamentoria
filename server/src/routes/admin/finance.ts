@@ -7,6 +7,7 @@ import { nowIso, SAO_PAULO_TZ } from '../../utils/timezone.js';
 import {
   applyPaymentStatusTransition,
   expireStalePendingPayments,
+  isCardUnderReview,
   listGatewayStatuses,
 } from '../../services/payments/PaymentService.js';
 import { recordAuditLog } from '../../services/audit.js';
@@ -164,6 +165,7 @@ interface ClearableRow {
   gateway: string;
   status: string;
   provider_payment_id: string | null;
+  payment_method: string;
   created_at: string;
 }
 
@@ -175,6 +177,7 @@ interface ClearableRow {
 function isClearablePayment(p: ClearableRow): boolean {
   if (p.gateway === 'manual' || (p.provider_payment_id ?? '').startsWith('pending-')) return true;
   if (p.status === 'approved' || p.status === 'refunded') return false;
+  if (p.status === 'pending' && isCardUnderReview(p)) return false;
   return Date.now() - new Date(p.created_at).getTime() > 60 * 60_000;
 }
 
@@ -463,7 +466,7 @@ export function createAdminFinanceRouter(getDb: () => DbClient): Router {
       const deleted = await db.transaction(async (tx) => {
         const rows = (
           await tx.all<ClearableRow>(
-            `SELECT id, gateway, status, provider_payment_id, created_at FROM payments${
+            `SELECT id, gateway, status, provider_payment_id, payment_method, created_at FROM payments${
               db.kind === 'postgres' ? ' FOR UPDATE' : ''
             }`,
           )

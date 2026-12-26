@@ -117,6 +117,8 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
     pixQrCode?: string | null;
     mode?: string;
     message?: string;
+    /** Card payment being reviewed by Mercado Pago: must not be paid again meanwhile. */
+    underReview?: boolean;
     accessUnlocked?: boolean;
   } | null>(null);
 
@@ -224,10 +226,16 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
     }
 
     const timer = window.setInterval(() => {
-      apiFetch<{ payment: { status: string }; accessUnlocked: boolean }>(
+      apiFetch<{ payment: { status: string }; accessUnlocked: boolean; underReview?: boolean }>(
         `/api/checkout/status/${paymentOrder.id}`,
       )
         .then(async (res) => {
+          if (paymentOrder.underReview && !res.underReview && res.payment.status === 'pending') {
+            setPaymentOrder((prev) =>
+              prev ? { ...prev, underReview: false, message: 'O cartão foi recusado na análise. Tente outro cartão ou pague com Pix.' } : prev,
+            );
+            return;
+          }
           if (res.accessUnlocked || res.payment.status !== paymentOrder.status) {
             setPaymentOrder((prev) =>
               prev ? { ...prev, status: res.payment.status, accessUnlocked: res.accessUnlocked } : prev,
@@ -245,7 +253,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
     }, 4000);
 
     return () => window.clearInterval(timer);
-  }, [paymentOrder?.id, paymentOrder?.status, paymentOrder?.accessUnlocked, paymentOrder?.mode]);
+  }, [paymentOrder?.id, paymentOrder?.status, paymentOrder?.accessUnlocked, paymentOrder?.mode, paymentOrder?.underReview]);
 
   const selectedProduct =
     (directProduct && directProduct.id === selectedId ? directProduct : null) ??
@@ -363,6 +371,10 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
 
   function handleBackStep() {
     setError('');
+    if (paymentOrder?.underReview) {
+      navigate('/');
+      return;
+    }
     if (paymentOrder && !(paymentOrder.accessUnlocked || paymentOrder.status === 'approved')) {
       setCardModalOpen(false);
       setPaymentOrder(null);
@@ -592,7 +604,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </div>
                 )}
 
-                {paymentOrder.paymentMethod === 'credit_card' && (
+                {paymentOrder.paymentMethod === 'credit_card' && !paymentOrder.underReview && (
                   <Button
                     type="button"
                     fullWidth
@@ -607,7 +619,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   </Button>
                 )}
 
-                {paymentOrder.checkoutUrl && (
+                {paymentOrder.checkoutUrl && !config?.mercadoPagoPublicKey && (
                   <a
                     href={paymentOrder.checkoutUrl}
                     target="_blank"
@@ -636,7 +648,7 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                     onClick={handleBackStep}
                   >
                     <ArrowLeft className="h-4 w-4" />
-                    Voltar
+                    {paymentOrder.underReview ? 'Página inicial' : 'Voltar'}
                   </Button>
                   <Button variant="outline" size="sm" fullWidth onClick={refreshStatus}>
                     Verificar pagamento
@@ -1339,24 +1351,18 @@ export function CheckoutPage({ directSlug }: { directSlug?: string } = {}) {
                   setCardModalOpen(false);
                   await refreshStatus();
                 }}
-                onPendingOrRefused={(status, detail) => {
+                onPending={() => {
+                  setCardModalOpen(false);
                   setPaymentOrder((prev) =>
                     prev
                       ? {
                           ...prev,
-                          status,
+                          underReview: true,
                           message:
-                            status === 'refused'
-                              ? `Pagamento não autorizado${detail ? ` (${detail})` : ''}. Verifique os dados do cartão ou tente outro.`
-                              : 'Pagamento em análise pelo emissor. Aguarde a confirmação automática.',
+                            'Pagamento em análise pelo Mercado Pago. Não pague de novo: o acesso é liberado sozinho assim que for aprovado.',
                         }
                       : prev,
                   );
-                  if (status === 'refused') {
-                    showToast('Pagamento recusado. Confira os dados do cartão.', 'error');
-                  } else {
-                    setCardModalOpen(false);
-                  }
                 }}
               />
             ) : paymentOrder.checkoutUrl ? (

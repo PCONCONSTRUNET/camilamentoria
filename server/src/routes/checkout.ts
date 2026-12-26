@@ -20,6 +20,7 @@ import { nowIso } from '../utils/timezone.js';
 import {
   applyPaymentStatusTransition,
   expireStalePendingPayments,
+  isCardUnderReview,
   getGatewayAdapter,
 } from '../services/payments/PaymentService.js';
 import {
@@ -88,6 +89,29 @@ const paymentLinkCheckoutSchema = z.object({
     phone: z.string().trim().max(30).optional().default(''),
   }),
 });
+
+const UNDER_REVIEW_MESSAGE =
+  'Seu pagamento anterior ainda está em análise. Aguarde a resposta antes de tentar de novo, para não pagar duas vezes.';
+
+/** True when this customer already has a card payment under review for the same purchase. */
+async function hasPaymentUnderReview(
+  db: DbClient,
+  userId: string,
+  column: 'product_id' | 'payment_link_id',
+  value: string,
+): Promise<boolean> {
+  const rows = await db.all<{
+    payment_method: string;
+    provider_payment_id: string | null;
+    created_at: string;
+  }>(
+    `SELECT payment_method, provider_payment_id, created_at FROM payments
+     WHERE user_id = ? AND ${column} = ? AND status = 'pending' AND gateway = 'mercadopago'`,
+    userId,
+    value,
+  );
+  return rows.some(isCardUnderReview);
+}
 
 export function createCheckoutRouter(getDb: () => DbClient): Router {
   const router = Router();
@@ -252,6 +276,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
 
       const now = nowIso();
       await expireStalePendingPayments(db);
+      if (await hasPaymentUnderReview(db, userId, 'product_id', product.id)) {
+        res.status(409).json({ error: UNDER_REVIEW_MESSAGE });
+        return;
+      }
 
       const paymentId = newId();
       const rawCouponCode = parsed.data.couponCode?.trim() || '';
@@ -533,6 +561,9 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
     installments: z.number().int().min(1).max(12).default(1),
     payerEmail: z.string().email().optional(),
     payerCpf: z.string().optional(),
+    deviceId: z.string().max(200).optional(),
+    /** Total shown to the customer, so a price or fee change never charges something else. */
+    expectedAmountCents: z.number().int().positive().optional(),
   });
 
   router.post('/mercadopago-card', checkoutLimiter, async (req, res, next) => {
@@ -559,12 +590,14 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
           amount_cents: number;
           base_amount_cents: number | null;
           status: string;
+          provider_payment_id: string | null;
           product_name: string;
           full_name: string;
           email: string;
           cpf: string | null;
         }>(
           `SELECT p.id, p.user_id, p.product_id, p.amount_cents, p.base_amount_cents, p.status,
+                  p.provider_payment_id,
                   COALESCE(NULLIF(p.custom_title, ''), pr.name) AS product_name, u.full_name, u.email, u.cpf
            FROM payments p
            JOIN products pr ON pr.id = p.product_id
@@ -613,8 +646,57 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         cardFeeConfig,
       );
 
+      if (
+        parsed.data.expectedAmountCents !== undefined &&
+        parsed.data.expectedAmountCents !== cardCharge.totalAmountCents
+      ) {
+        res.status(409).json({
+          error: 'O valor foi atualizado. Recarregue a página para conferir antes de pagar.',
+        });
+        return;
+      }
+
       await ensureFreshMercadoPagoToken(db).catch(() => null);
       const mpAdapter = getGatewayAdapter('mercadopago') as MercadoPagoAdapter;
+
+      // Never charge twice: a previous attempt may be under review, or approved without us knowing
+      const previousId = payment.provider_payment_id ?? '';
+      let previous: Awaited<ReturnType<MercadoPagoAdapter['fetchPaymentDetails']>> = null;
+      if (/^\d+$/.test(previousId)) {
+        try {
+          previous = await mpAdapter.fetchPaymentDetails(previousId);
+        } catch {
+          res.status(503).json({
+            error: 'Não foi possível conferir a tentativa anterior. Aguarde um instante e tente de novo.',
+          });
+          return;
+        }
+      } else {
+        previous = await mpAdapter.findLatestPaymentByExternalReference(payment.id).catch(() => null);
+      }
+      if (previous?.status === 'approved') {
+        await applyPaymentStatusTransition({
+          db,
+          paymentId: payment.id,
+          provider: 'mercadopago',
+          providerPaymentId: previous.providerPaymentId,
+          eventId: `card:${previous.providerPaymentId}:approved`,
+          eventType: 'mercadopago.transparent_card',
+          targetStatus: 'approved',
+          actorId: payment.user_id,
+          actorRole: 'member',
+          ipAddress: req.ip,
+        });
+        res.json({ status: 'approved', accessUnlocked: true });
+        return;
+      }
+      if (previous?.status === 'pending') {
+        res.status(409).json({
+          error: UNDER_REVIEW_MESSAGE,
+        });
+        return;
+      }
+
       const result = await mpAdapter.createTransparentCardPayment({
         paymentId: payment.id,
         amountCents: cardCharge.totalAmountCents,
@@ -626,27 +708,34 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         customerName: payment.full_name,
         customerEmail: parsed.data.payerEmail ?? payment.email,
         customerCpf: parsed.data.payerCpf ?? payment.cpf ?? undefined,
+        deviceId: parsed.data.deviceId,
       });
+      const refused = result.status === 'refused';
+      const refusalNote = refused ? `Cartão recusado (${result.statusDetail ?? 'sem detalhe'}).` : '';
 
       await db.run(
         `UPDATE payments
          SET amount_cents = ?, base_amount_cents = ?, installments = ?,
              card_fee_cents = ?, card_fee_rate_percent = ?,
-             provider_payment_id = ?, card_brand = ?, card_last4 = ?, updated_at = ?
+             provider_payment_id = ?, card_brand = ?, card_last4 = ?,
+             notes = CASE WHEN ? = '' THEN notes ELSE ? END, updated_at = ?
          WHERE id = ?`,
         cardCharge.totalAmountCents,
         baseAmountCents,
         cardCharge.installments,
         cardCharge.feeCents,
         cardCharge.feeRatePercent,
-        result.providerPaymentId,
+        // A declined attempt leaves the order open for another card
+        refused ? `pending-mercadopago-${payment.id.slice(0, 12)}` : result.providerPaymentId,
         result.cardBrand ?? null,
         result.cardLast4 ?? null,
+        refusalNote,
+        refusalNote,
         nowIso(),
         payment.id,
       );
 
-      if (result.status !== 'pending') {
+      if (result.status !== 'pending' && !refused) {
         await applyPaymentStatusTransition({
           db,
           paymentId: payment.id,
@@ -692,7 +781,7 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       const db = getDb();
       const loadStatusRow = () =>
         db.get<Record<string, unknown>>(
-          `SELECT p.id, p.status, p.gateway, p.payment_method, p.provider_payment_id,
+          `SELECT p.id, p.status, p.gateway, p.payment_method, p.provider_payment_id, p.created_at,
                   p.amount_cents, p.base_amount_cents, p.installments, p.card_fee_cents,
                   p.card_fee_rate_percent, p.paid_at, p.checkout_url, p.pix_copy_paste,
                   p.pix_qr_code AS "pixQrCode",
@@ -757,7 +846,13 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
         }
       }
 
-      res.json({ payment: row, accessUnlocked: Boolean(row?.enrollment_id) });
+      res.json({
+        payment: row,
+        accessUnlocked: Boolean(row?.enrollment_id),
+        underReview:
+          row?.status === 'pending' &&
+          isCardUnderReview(row as unknown as Parameters<typeof isCardUnderReview>[0]),
+      });
     } catch (err) {
       next(err);
     }
@@ -911,6 +1006,10 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
       }
 
       await expireStalePendingPayments(db);
+      if (await hasPaymentUnderReview(db, userId, 'payment_link_id', link.id)) {
+        res.status(409).json({ error: UNDER_REVIEW_MESSAGE });
+        return;
+      }
       const paymentId = newId();
       const productIdForRow = link.product_id || 'custom-link-avulso';
       const rawCouponCode = parsed.data.couponCode?.trim() || '';

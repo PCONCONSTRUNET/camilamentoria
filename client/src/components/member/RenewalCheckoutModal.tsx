@@ -50,6 +50,8 @@ interface RenewalOrderState {
   pixQrCode?: string | null;
   mode?: string;
   message?: string;
+  /** Card payment being reviewed by Mercado Pago: must not be paid again meanwhile. */
+  underReview?: boolean;
 }
 
 export function RenewalCheckoutModal({
@@ -132,14 +134,27 @@ export function RenewalCheckoutModal({
   async function handleRefreshStatus() {
     if (!order) return;
     try {
-      const res = await apiFetch<{ payment: { status: string }; accessUnlocked: boolean }>(
+      const res = await apiFetch<{ payment: { status: string }; accessUnlocked: boolean; underReview?: boolean }>(
         `/api/checkout/status/${order.id}`,
       );
       if (res.payment.status === 'approved' || res.accessUnlocked) {
         setOrder((prev) => (prev ? { ...prev, status: 'approved' } : prev));
         await onRenewed();
       } else {
-        setOrder((prev) => (prev ? { ...prev, status: res.payment.status } : prev));
+        const refusedInReview =
+          order.underReview && !res.underReview && res.payment.status === 'pending';
+        setOrder((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: res.payment.status,
+                underReview: Boolean(res.underReview),
+                ...(refusedInReview
+                  ? { message: 'O cartão foi recusado na análise. Tente outro cartão ou pague com Pix.' }
+                  : {}),
+              }
+            : prev,
+        );
       }
     } catch {
       // Ignore error
@@ -263,7 +278,7 @@ export function RenewalCheckoutModal({
                 </div>
               )}
 
-              {order.paymentMethod === 'credit_card' && config?.mercadoPagoPublicKey && (
+              {order.paymentMethod === 'credit_card' && config?.mercadoPagoPublicKey && !order.underReview && (
                 <TransparentCardForm
                   publicKey={config.mercadoPagoPublicKey}
                   paymentId={order.id}
@@ -294,16 +309,22 @@ export function RenewalCheckoutModal({
                     await onRenewed();
                     showToast('Renovação aprovada no cartão!', 'success');
                   }}
-                  onPendingOrRefused={(st, detail) => {
-                    setOrder((prev) => (prev ? { ...prev, status: st } : prev));
-                    if (st === 'refused') {
-                      showToast(detail ?? 'Pagamento recusado no cartão.', 'error');
-                    }
-                  }}
+                  onPending={() =>
+                    setOrder((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            underReview: true,
+                            message:
+                              'Pagamento em análise pelo Mercado Pago. Não pague de novo: a renovação entra sozinha assim que for aprovada.',
+                          }
+                        : prev,
+                    )
+                  }
                 />
               )}
 
-              {order.checkoutUrl && (
+              {order.checkoutUrl && !config?.mercadoPagoPublicKey && (
                 <a href={order.checkoutUrl} target="_blank" rel="noreferrer" className="block">
                   <Button fullWidth>
                     Abrir pagamento seguro
@@ -319,9 +340,11 @@ export function RenewalCheckoutModal({
               )}
 
               <div className="flex flex-col gap-2 sm:flex-row">
-                <Button type="button" variant="ghost" fullWidth onClick={() => setOrder(null)}>
-                  Trocar método
-                </Button>
+                {!order.underReview && (
+                  <Button type="button" variant="ghost" fullWidth onClick={() => setOrder(null)}>
+                    Trocar método
+                  </Button>
+                )}
                 <Button type="button" variant="outline" fullWidth onClick={handleRefreshStatus}>
                   Verificar confirmação
                 </Button>

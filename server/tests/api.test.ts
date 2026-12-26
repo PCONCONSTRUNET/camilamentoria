@@ -1286,6 +1286,7 @@ test('Credit card fee pass-through (1x-6x), gross-up accuracy, Mercado Pago card
 
     let capturedPrefPayload: Record<string, unknown> | null = null;
     let capturedCardPayload: Record<string, unknown> | null = null;
+    let nextMpId = 5544332210;
 
     globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
@@ -1303,7 +1304,7 @@ test('Credit card fee pass-through (1x-6x), gross-up accuracy, Mercado Pago card
         capturedCardPayload = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
         return new Response(
           JSON.stringify({
-            id: 5544332211,
+            id: (nextMpId += 1),
             status: 'approved',
             status_detail: 'accredited',
             payment_method_id: 'master',
@@ -3433,6 +3434,84 @@ test('Documents attached to a lesson show inside it, not in the module files, an
     await fetch(`${baseUrl}/api/admin/lessons/${lesson!.id}`, { method: 'DELETE', headers });
     assert.equal((await db.all('SELECT id FROM module_attachments')).length, 0);
   } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Card checkout: declined card can be retried and a payment under review is never charged twice', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  const prevToken = env.mercadoPagoAccessToken;
+  const prevFetch = globalThis.fetch;
+  env.mercadoPagoAccessToken = 'TEST-token';
+  const charges: Array<{ id: number; status: string; external_reference: string; transaction_amount: number }> = [];
+  let nextStatus = 'rejected';
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (!u.startsWith('https://api.mercadopago.com/')) return prevFetch(url, init);
+    if (u.endsWith('/checkout/preferences')) return Response.json({ id: '1-pref', init_point: 'https://mp/x' });
+    if (init?.method === 'POST') {
+      const charge = { ...JSON.parse(String(init.body)), id: 9000 + charges.length, status: nextStatus, status_detail: 'cc_rejected_insufficient_amount' };
+      charges.push(charge);
+      return Response.json(charge, { status: 201 });
+    }
+    if (u.includes('/search')) {
+      return Response.json({ results: charges.filter((c) => u.includes(c.external_reference)).slice(-1) });
+    }
+    const found = charges.find((c) => u.endsWith(`/${c.id}`));
+    return found ? Response.json(found) : new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const headers = { 'Content-Type': 'application/json', Cookie: mariana.cookie };
+    const product = await db.get<{ id: string }>("SELECT id FROM products WHERE status = 'active' LIMIT 1");
+    const post = async (path: string, body: unknown) => {
+      const res = await prevFetch(`${baseUrl}/api/checkout${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+      return { code: res.status, body: (await res.json()) as any };
+    };
+    const start = () => post('/initiate', { productId: product!.id, paymentMethod: 'credit_card', gateway: 'mercadopago' });
+    const pay = (paymentId: string, extra = {}) =>
+      post('/mercadopago-card', { paymentId, token: `tok-${charges.length}-abcdef`, paymentMethodId: 'visa', installments: 1, ...extra });
+    const status = async (id: string) =>
+      (await (await prevFetch(`${baseUrl}/api/checkout/status/${id}`, { headers })).json()) as any;
+
+    // Declined: the order stays open and another card is approved
+    const first = (await start()).body.payment;
+    const wrongTotal = await pay(first.id, { expectedAmountCents: first.amountCents + 1 });
+    assert.equal(wrongTotal.code, 409);
+    assert.equal(charges.length, 0);
+    const declined = await pay(first.id, { expectedAmountCents: first.amountCents });
+    assert.equal(declined.body.status, 'refused');
+    assert.equal(declined.body.statusDetail, 'cc_rejected_insufficient_amount');
+    assert.equal((await status(first.id)).payment.status, 'pending');
+    nextStatus = 'approved';
+    assert.equal((await pay(first.id)).body.accessUnlocked, true);
+    assert.equal(charges.length, 2);
+
+    // Under review: no second charge, no new order, no expiry
+    nextStatus = 'in_process';
+    const second = (await start()).body.payment;
+    assert.equal((await pay(second.id)).body.status, 'pending');
+    assert.equal((await pay(second.id)).code, 409);
+    assert.equal((await start()).code, 409);
+    assert.equal(charges.length, 3);
+    await db.run('UPDATE payments SET created_at = ? WHERE id = ?', new Date(Date.now() - 3_600_000).toISOString(), second.id);
+    const reviewing = await status(second.id);
+    assert.deepEqual([reviewing.payment.status, reviewing.underReview], ['pending', true]);
+
+    // Review refused: released for another card. Review approved: access is granted by itself
+    await db.run('UPDATE payments SET created_at = ? WHERE id = ?', new Date().toISOString(), second.id);
+    charges[2].status = 'rejected';
+    const released = await status(second.id);
+    assert.deepEqual([released.payment.status, released.underReview], ['pending', false]);
+    assert.equal((await pay(second.id)).body.status, 'pending');
+    charges[3].status = 'approved';
+    assert.equal((await status(second.id)).accessUnlocked, true);
+    assert.equal(charges.length, 4);
+  } finally {
+    globalThis.fetch = prevFetch;
+    env.mercadoPagoAccessToken = prevToken;
     server.close();
     await db.close();
   }
