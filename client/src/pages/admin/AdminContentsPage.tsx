@@ -10,6 +10,9 @@ import {
   Paperclip,
   Plus,
   Trash2,
+  Lock,
+  Unlock,
+  Youtube,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -17,6 +20,8 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { FilePickButton } from '../../components/admin/FilePickButton';
+import { VideoLinkField } from '../../components/admin/VideoLinkField';
 import { apiFetch, ApiError } from '../../lib/api';
 import { usePageState } from '../../lib/pageCache';
 import { uploadFileSmart } from '../../lib/r2Upload';
@@ -31,6 +36,7 @@ interface LessonRow {
   body_text: string;
   media_url: string;
   storage_filename: string | null;
+  mime_type?: string | null;
   file_size_bytes?: number | null;
   external_url: string;
   duration_seconds: number;
@@ -41,6 +47,7 @@ interface LessonRow {
 
 interface ModuleAttachment {
   id: string;
+  lessonId?: string | null;
   title: string;
   mimeType: string;
   fileSizeBytes: number;
@@ -63,6 +70,7 @@ interface ModuleRow {
   description: string;
   cover_image_url: string | null;
   status: 'draft' | 'published';
+  coming_soon?: number;
   exclusive_user_id?: string | null;
   exclusive_client_name?: string | null;
   productIds: string[];
@@ -86,6 +94,9 @@ function formatStorageBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+const DOCUMENT_ACCEPT =
+  'image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip';
+
 export function AdminContentsPage() {
   const { showToast } = useToast();
   const [modules, setModules] = usePageState<ModuleRow[]>('admin/contents', 'modules', []);
@@ -103,6 +114,9 @@ export function AdminContentsPage() {
   const [modCover, setModCover] = useState('');
   const [modStatus, setModStatus] = useState<'draft' | 'published'>('published');
   const [modProducts, setModProducts] = useState<string[]>([]);
+  const [modComingSoon, setModComingSoon] = useState(false);
+  const [modVideoUrl, setModVideoUrl] = useState('');
+  const [modVideoTitle, setModVideoTitle] = useState('');
   const [modAttachments, setModAttachments] = useState<ModuleAttachment[]>([]);
   const [pendingModUploads, setPendingModUploads] = useState<PendingModuleUpload[]>([]);
   const [uploadingModFile, setUploadingModFile] = useState(false);
@@ -121,6 +135,8 @@ export function AdminContentsPage() {
   const [lMime, setLMime] = useState<string | null>(null);
   const [lFileSize, setLFileSize] = useState<number | null>(null);
   const [lExternalUrl, setLExternalUrl] = useState('');
+  const [lDocs, setLDocs] = useState<ModuleAttachment[]>([]);
+  const [lPendingDocs, setLPendingDocs] = useState<PendingModuleUpload[]>([]);
   const [lStatus, setLStatus] = useState<'draft' | 'published'>('published');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadPercent, setUploadPercent] = useState(0);
@@ -188,6 +204,9 @@ export function AdminContentsPage() {
     setModCover('');
     setModStatus('draft');
     setModProducts([]);
+    setModComingSoon(false);
+    setModVideoUrl('');
+    setModVideoTitle('');
     setModAttachments([]);
     setPendingModUploads([]);
     setModOpen(true);
@@ -201,7 +220,10 @@ export function AdminContentsPage() {
     setModCover(m.cover_image_url ?? '');
     setModStatus(m.status);
     setModProducts(m.productIds ?? []);
-    setModAttachments(m.attachments ?? []);
+    setModComingSoon(m.coming_soon === 1);
+    setModVideoUrl('');
+    setModVideoTitle('');
+    setModAttachments((m.attachments ?? []).filter((a) => !a.lessonId));
     setPendingModUploads([]);
     setModOpen(true);
   }
@@ -293,8 +315,10 @@ export function AdminContentsPage() {
       categoryId: modCatId || null,
       coverImageUrl: modCover || null,
       status: modStatus,
+      comingSoon: modComingSoon,
       productIds: modProducts,
     };
+    let savedModuleId = editModId;
     if (editModId) {
       await apiFetch(`/api/admin/modules/${editModId}`, { method: 'PUT', body: JSON.stringify(body) });
     } else {
@@ -302,6 +326,7 @@ export function AdminContentsPage() {
         method: 'POST',
         body: JSON.stringify(body),
       });
+      savedModuleId = created.id;
       for (const att of pendingModUploads) {
         await apiFetch(`/api/admin/modules/${created.id}/attachments`, {
           method: 'POST',
@@ -314,9 +339,55 @@ export function AdminContentsPage() {
         });
       }
     }
+    if (savedModuleId && modVideoUrl.trim()) {
+      await apiFetch('/api/admin/lessons', {
+        method: 'POST',
+        body: JSON.stringify({
+          moduleId: savedModuleId,
+          title: modVideoTitle.trim() || 'Videoaula',
+          contentType: 'video',
+          mediaUrl: modVideoUrl.trim(),
+          status: 'published',
+        }),
+      });
+    }
     setModOpen(false);
     showToast('Módulo salvo.', 'success');
     await loadAll();
+  }
+
+  /** Makes an announced module available to the clients. */
+  async function releaseModule(m: ModuleRow) {
+    try {
+      await apiFetch(`/api/admin/modules/${m.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: m.title,
+          description: m.description ?? '',
+          categoryId: m.category_id,
+          coverImageUrl: m.cover_image_url,
+          status: 'published',
+          comingSoon: false,
+          productIds: m.productIds,
+        }),
+      });
+      const hasContent =
+        m.lessons.some((l) => l.status === 'published') || (m.attachments ?? []).length > 0;
+      showToast(
+        hasContent
+          ? 'Módulo liberado para as clientes!'
+          : 'Módulo liberado, mas ele só aparece quando tiver uma aula publicada ou arquivo.',
+        hasContent ? 'success' : 'info',
+      );
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao liberar módulo.', 'error');
+    }
+  }
+
+  function openNewVideoLink(moduleId: string) {
+    openNewLesson(moduleId);
+    setLStatus('published');
   }
 
   async function moveModule(index: number, delta: number) {
@@ -344,6 +415,8 @@ export function AdminContentsPage() {
     setLMime(null);
     setLFileSize(null);
     setLExternalUrl('');
+    setLDocs([]);
+    setLPendingDocs([]);
     setLStatus('draft');
     setLessonOpen(true);
   }
@@ -357,7 +430,11 @@ export function AdminContentsPage() {
     setLBody(l.body_text ?? '');
     setLMediaUrl(l.media_url ?? '');
     setLStorageFile(l.storage_filename ?? null);
-    setLMime(null);
+    setLMime(l.mime_type ?? null);
+    setLDocs(
+      (modules.find((m) => m.id === l.module_id)?.attachments ?? []).filter((a) => a.lessonId === l.id),
+    );
+    setLPendingDocs([]);
     setLFileSize(l.file_size_bytes ?? null);
     setLExternalUrl(l.external_url ?? '');
     setLStatus(l.status);
@@ -389,6 +466,41 @@ export function AdminContentsPage() {
     }
   }
 
+  async function handlePickLessonDocs(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const picked = Array.from(files); // the input is reset right after picking
+    setUploadingMedia(true);
+    try {
+      for (const file of picked) {
+        setUploadPercent(0);
+        const res = await uploadFileSmart({
+          file,
+          scope: 'lesson-media',
+          presignEndpoint: '/api/admin/uploads/presign',
+          fallbackEndpoint: '/api/admin/upload-lesson-media',
+          fallbackFieldName: 'file',
+          onProgress: (pct) => setUploadPercent(pct),
+        });
+        const storageFilename = res.storageFilename;
+        if (!storageFilename) throw new Error(`Falha ao enviar "${file.name}".`);
+        setLPendingDocs((prev) => [
+          ...prev,
+          {
+            tempId: storageFilename,
+            title: file.name,
+            storageFilename,
+            mimeType: res.mimeType,
+            fileSizeBytes: res.fileSizeBytes,
+          },
+        ]);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao enviar documento.', 'error');
+    } finally {
+      setUploadingMedia(false);
+    }
+  }
+
   async function handleSaveLesson(e: React.FormEvent) {
     e.preventDefault();
     const body = {
@@ -404,10 +516,29 @@ export function AdminContentsPage() {
       externalUrl: lExternalUrl,
       status: lStatus,
     };
-    if (editLessonId) {
-      await apiFetch(`/api/admin/lessons/${editLessonId}`, { method: 'PUT', body: JSON.stringify(body) });
-    } else {
-      await apiFetch('/api/admin/lessons', { method: 'POST', body: JSON.stringify(body) });
+    try {
+      let savedId = editLessonId;
+      if (savedId) {
+        await apiFetch(`/api/admin/lessons/${savedId}`, { method: 'PUT', body: JSON.stringify(body) });
+      } else {
+        const created = await apiFetch<{ id: string }>('/api/admin/lessons', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        savedId = created.id;
+        setEditLessonId(savedId); // a retry after a failed document must not create the lesson again
+      }
+      for (const doc of lPendingDocs) {
+        const { tempId, ...file } = doc;
+        await apiFetch(`/api/admin/modules/${lModuleId}/attachments`, {
+          method: 'POST',
+          body: JSON.stringify({ ...file, lessonId: savedId }),
+        });
+        setLPendingDocs((prev) => prev.filter((x) => x.tempId !== tempId));
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Erro ao salvar conteúdo.', 'error');
+      return;
     }
     setLessonOpen(false);
     showToast('Conteúdo salvo.', 'success');
@@ -490,9 +621,16 @@ export function AdminContentsPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={mod.status === 'published' ? 'success' : 'warning'}>
-                    {mod.status === 'published' ? 'Publicado' : 'Rascunho'}
-                  </Badge>
+                  {mod.coming_soon === 1 ? (
+                    <Badge tone="gold">
+                      <Lock className="h-3 w-3" />
+                      Em breve
+                    </Badge>
+                  ) : (
+                    <Badge tone={mod.status === 'published' ? 'success' : 'warning'}>
+                      {mod.status === 'published' ? 'Publicado' : 'Rascunho'}
+                    </Badge>
+                  )}
                   {mod.exclusive_user_id && (
                     <Badge tone="plum">
                       Exclusivo: {mod.exclusive_client_name || 'Cliente'}
@@ -530,6 +668,16 @@ export function AdminContentsPage() {
                     }}
                   />
                 </label>
+                <Button size="sm" variant="outline" onClick={() => openNewVideoLink(mod.id)}>
+                  <Youtube className="h-4 w-4 text-[#C4302B]" />
+                  Link de vídeo
+                </Button>
+                {mod.coming_soon === 1 && (
+                  <Button size="sm" variant="gold" onClick={() => void releaseModule(mod)}>
+                    <Unlock className="h-3.5 w-3.5" />
+                    Liberar agora
+                  </Button>
+                )}
                 <Button size="sm" variant="outline" onClick={() => openEditModule(mod)}>
                   <Edit2 className="h-3.5 w-3.5" />
                   Editar
@@ -557,14 +705,14 @@ export function AdminContentsPage() {
               </div>
             </div>
 
-            {(mod.attachments ?? []).length > 0 && (
+            {(mod.attachments ?? []).some((a) => !a.lessonId) && (
               <div className="space-y-2 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-3">
                 <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#3E0049]">
                   <Paperclip className="h-3 w-3" />
-                  Arquivos &amp; Materiais do Módulo ({mod.attachments!.length})
+                  Arquivos &amp; Materiais do Módulo ({mod.attachments!.filter((a) => !a.lessonId).length})
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {mod.attachments!.map((att) => {
+                  {mod.attachments!.filter((a) => !a.lessonId).map((att) => {
                     const isImg = att.mimeType.startsWith('image/');
                     return (
                       <div
@@ -627,6 +775,9 @@ export function AdminContentsPage() {
                       <p className="text-xs text-[#665B69]">
                         Tipo: {l.content_type} •{' '}
                         {l.status === 'published' ? 'Publicado' : 'Rascunho'}
+                        {(mod.attachments ?? []).some((a) => a.lessonId === l.id)
+                          ? ` • ${mod.attachments!.filter((a) => a.lessonId === l.id).length} documento(s)`
+                          : ''}
                         {l.exclusive_user_id
                           ? ` • Exclusivo: ${l.exclusive_client_name || 'Cliente'}`
                           : ''}
@@ -693,6 +844,42 @@ export function AdminContentsPage() {
               <option value="published">Publicado</option>
             </Select>
           </div>
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#F0DCAD] bg-[#FFFDF7] px-4 py-3">
+            <span>
+              <span className="block text-sm font-bold text-[#6B4B06]">Em breve</span>
+              <span className="mt-0.5 block text-[11px] text-[#6B4B06]">
+                A cliente vê o título com o aviso "Liberação em breve", mas não abre nada. Dá para deixar
+                as aulas prontas e liberar depois.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={modComingSoon}
+              onChange={(e) => {
+                setModComingSoon(e.target.checked);
+                // Without a linked product nobody would see the announcement
+                if (e.target.checked && modProducts.length === 0) setModProducts(products.map((p) => p.id));
+              }}
+              className="h-5 w-5 shrink-0 accent-[#C98C0E]"
+            />
+          </label>
+
+          <div className="space-y-2.5 rounded-xl border border-[#DFD2E3] bg-white p-3.5">
+            <VideoLinkField
+              label="Adicionar vídeo por link (opcional)"
+              value={modVideoUrl}
+              onChange={setModVideoUrl}
+            />
+            {modVideoUrl.trim() && (
+              <Input
+                label="Título do vídeo"
+                placeholder="Videoaula"
+                value={modVideoTitle}
+                onChange={(e) => setModVideoTitle(e.target.value)}
+              />
+            )}
+          </div>
+
           <div className="space-y-1.5">
             <label className="block text-sm font-medium">Imagem de capa</label>
             <input
@@ -727,15 +914,12 @@ export function AdminContentsPage() {
                 Anexe materiais gerais direto neste módulo; todas as alunas com acesso ao módulo poderão visualizar e baixar.
               </p>
             </div>
-            <input
-              type="file"
+            <FilePickButton
+              label="Enviar arquivos do computador"
+              accept={DOCUMENT_ACCEPT}
               multiple
-              accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip"
-              onChange={(e) => {
-                void handleUploadModuleFiles(e.target.files, editModId);
-                e.target.value = '';
-              }}
-              className="text-xs"
+              disabled={uploadingModFile}
+              onPick={(e) => void handleUploadModuleFiles(e.target.files, editModId)}
             />
             {uploadingModFile && (
               <div className="space-y-1">
@@ -850,32 +1034,39 @@ export function AdminContentsPage() {
 
           {lType !== 'link' && (
             <div className="space-y-2.5 rounded-xl border border-[#E8E1D9] bg-[#FAF8F5] p-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-[#3E0049]">
+              {lType === 'video' && !lStorageFile && (
+                <VideoLinkField label="Colar link do vídeo" value={lMediaUrl} onChange={setLMediaUrl} />
+              )}
+              <div className="space-y-1.5">
+                {lType === 'video' && !lStorageFile && (
+                  <p className="text-center text-xs font-semibold text-[#665B69]">ou</p>
+                )}
+                <FilePickButton
+                  label={
+                    lType === 'video'
+                      ? 'Enviar vídeo do computador'
+                      : lType === 'audio'
+                        ? 'Enviar áudio do computador'
+                        : 'Enviar arquivo do computador'
+                  }
+                  accept={
+                    lType === 'video'
+                      ? 'video/mp4,video/webm,video/quicktime'
+                      : lType === 'audio'
+                        ? 'audio/*'
+                        : lType === 'pdf'
+                          ? 'application/pdf,image/*'
+                          : `${DOCUMENT_ACCEPT},audio/*`
+                  }
+                  disabled={uploadingMedia}
+                  onPick={handleUploadLessonFile}
+                />
+                <p className="text-[11px] text-[#665B69]">
                   {lType === 'video'
-                    ? 'Enviar vídeo direto para o Cloudflare R2 (até 1 GB • zero peso no banco)'
-                    : 'Enviar arquivo (Imagem, PDF, Doc, Planilha, Áudio — zero peso no banco)'}
-                </label>
-                <p className="mt-0.5 text-[11px] text-[#665B69]">
-                  {lType === 'video'
-                    ? 'Dica 100% grátis: exporte em MP4 (H.264, 720p, Fast Start) para ficar leve (~200 MB) e caber dentro dos 10 GB grátis do Cloudflare R2, sem pesar no banco.'
-                    : 'Aceita imagens (PNG, JPG, WEBP), PDF, Word, Excel, PowerPoint, CSV, ZIP e áudio — salvo privado no Cloudflare R2.'}
+                    ? 'MP4, WEBM ou MOV, até 1 GB. Prefira MP4 em 720p, que carrega mais rápido.'
+                    : 'Imagens, PDF, Word, Excel, PowerPoint, CSV, ZIP ou áudio.'}
                 </p>
               </div>
-              <input
-                type="file"
-                accept={
-                  lType === 'video'
-                    ? 'video/mp4,video/webm,video/quicktime'
-                    : lType === 'audio'
-                      ? 'audio/*'
-                      : lType === 'pdf'
-                        ? 'application/pdf,image/*'
-                        : 'image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,audio/*'
-                }
-                onChange={handleUploadLessonFile}
-                className="text-xs"
-              />
               {uploadingMedia && (
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] font-semibold text-[#3E0049]">
@@ -909,11 +1100,6 @@ export function AdminContentsPage() {
                   </button>
                 </div>
               )}
-              <Input
-                label="Ou cole URL de vídeo externo (YouTube, Vimeo ou MP4 direto — também não pesa no banco)"
-                value={lMediaUrl}
-                onChange={(e) => setLMediaUrl(e.target.value)}
-              />
             </div>
           )}
 
@@ -925,6 +1111,55 @@ export function AdminContentsPage() {
               onChange={(e) => setLExternalUrl(e.target.value)}
             />
           )}
+
+          <div className="space-y-2 rounded-xl border border-[#DFD2E3] bg-[#FAF6FB] p-3.5">
+            <p className="text-sm font-semibold text-[#3E0049]">Documentos da aula (opcional)</p>
+            <p className="text-[11px] text-[#665B69]">
+              Aparecem dentro da aula, em "Materiais desta aula", para a aluna abrir ou baixar.
+            </p>
+            <FilePickButton
+              label="Anexar documentos"
+              accept={DOCUMENT_ACCEPT}
+              multiple
+              disabled={uploadingMedia}
+              onPick={(e) => void handlePickLessonDocs(e.target.files)}
+            />
+            {lDocs.map((d) => (
+              <div
+                key={d.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#E5DCE7] bg-white px-2.5 py-1.5 text-xs"
+              >
+                <a href={d.url} target="_blank" rel="noreferrer" className="truncate font-medium text-[#3E0049] hover:underline">
+                  {d.title}
+                </a>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleDeleteModuleAttachment(lModuleId, d.id);
+                    setLDocs((prev) => prev.filter((x) => x.id !== d.id));
+                  }}
+                  className="shrink-0 font-semibold text-[#9E2A3B] hover:underline"
+                >
+                  Remover
+                </button>
+              </div>
+            ))}
+            {lPendingDocs.map((d) => (
+              <div
+                key={d.tempId}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#BCE2CD] bg-[#EAF6EF] px-2.5 py-1.5 text-xs text-[#1C6445]"
+              >
+                <span className="truncate">Pronto para salvar: {d.title}</span>
+                <button
+                  type="button"
+                  onClick={() => setLPendingDocs((prev) => prev.filter((x) => x.tempId !== d.tempId))}
+                  className="shrink-0 font-semibold text-[#942435] hover:underline"
+                >
+                  Remover
+                </button>
+              </div>
+            ))}
+          </div>
 
           <Textarea
             label="Texto / Roteiro / Instruções"

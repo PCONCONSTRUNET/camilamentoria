@@ -79,6 +79,7 @@ const moduleSchema = z.object({
   categoryId: z.string().nullable().optional(),
   coverImageUrl: z.string().nullable().optional(),
   status: z.enum(['draft', 'published']).default('draft'),
+  comingSoon: z.boolean().default(false),
   productIds: z.array(z.string()).default([]),
 });
 
@@ -525,12 +526,13 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
       const modAttachments = await db.all<{
         id: string;
         module_id: string;
+        lesson_id: string | null;
         title: string;
         mime_type: string;
         file_size_bytes: number;
         created_at: string;
       }>(
-        `SELECT id, module_id, title, mime_type, file_size_bytes, created_at
+        `SELECT id, module_id, lesson_id, title, mime_type, file_size_bytes, created_at
          FROM module_attachments
          ORDER BY created_at ASC`,
       );
@@ -543,6 +545,7 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
             .filter((a) => a.module_id === m.id)
             .map((a) => ({
               id: a.id,
+              lessonId: a.lesson_id,
               title: a.title,
               mimeType: a.mime_type,
               fileSizeBytes: Number(a.file_size_bytes ?? 0),
@@ -578,14 +581,15 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
 
       await withTransaction(db, async (tx) => {
         await tx.run(
-          `INSERT INTO modules (id, category_id, title, description, cover_image_url, status, sort_order, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO modules (id, category_id, title, description, cover_image_url, status, coming_soon, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           id,
           parsed.data.categoryId ?? null,
           parsed.data.title.trim(),
           parsed.data.description,
           parsed.data.coverImageUrl ?? null,
           parsed.data.status,
+          parsed.data.comingSoon ? 1 : 0,
           maxOrder + 1,
           now,
           now,
@@ -653,13 +657,14 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
       await withTransaction(db, async (tx) => {
         await tx.run(
           `UPDATE modules
-           SET category_id = ?, title = ?, description = ?, cover_image_url = ?, status = ?, updated_at = ?
+           SET category_id = ?, title = ?, description = ?, cover_image_url = ?, status = ?, coming_soon = ?, updated_at = ?
            WHERE id = ?`,
           parsed.data.categoryId ?? null,
           parsed.data.title.trim(),
           parsed.data.description,
           parsed.data.coverImageUrl ?? null,
           parsed.data.status,
+          parsed.data.comingSoon ? 1 : 0,
           nowIso(),
           req.params.id,
         );
@@ -714,6 +719,8 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
         storageFilename: z.string().trim().min(1).max(500),
         mimeType: z.string().trim().min(1).max(160),
         fileSizeBytes: z.number().int().min(0).default(0),
+        /** When set, the file belongs to this lesson instead of the whole module. */
+        lessonId: z.string().min(1).nullable().optional(),
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
@@ -731,13 +738,23 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
         return;
       }
 
+      const lessonId = parsed.data.lessonId ?? null;
+      if (
+        lessonId &&
+        !(await db.get('SELECT id FROM lessons WHERE id = ? AND module_id = ?', lessonId, mod.id))
+      ) {
+        res.status(404).json({ error: 'Aula não encontrada neste módulo.' });
+        return;
+      }
+
       const id = newId();
       const now = nowIso();
       await db.run(
-        `INSERT INTO module_attachments (id, module_id, title, storage_filename, mime_type, file_size_bytes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO module_attachments (id, module_id, lesson_id, title, storage_filename, mime_type, file_size_bytes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         mod.id,
+        lessonId,
         parsed.data.title,
         parsed.data.storageFilename,
         parsed.data.mimeType,
@@ -758,6 +775,7 @@ export function createAdminCatalogRouter(getDb: () => DbClient): Router {
       res.status(201).json({
         attachment: {
           id,
+          lessonId,
           title: parsed.data.title,
           mimeType: parsed.data.mimeType,
           fileSizeBytes: parsed.data.fileSizeBytes,

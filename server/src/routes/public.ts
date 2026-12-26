@@ -236,10 +236,11 @@ export function createPublicRouter(getDb: () => DbClient): Router {
       }
 
       const modules = await db.all(
-        `SELECT m.id, m.title, m.description
+        `SELECT m.id, m.description,
+                CASE WHEN m.coming_soon = 1 THEN m.title || ' (em breve)' ELSE m.title END AS title
          FROM modules m
          JOIN product_modules pm ON pm.module_id = m.id
-         WHERE pm.product_id = ? AND m.status = 'published'
+         WHERE pm.product_id = ? AND (m.status = 'published' OR m.coming_soon = 1)
          ORDER BY m.sort_order ASC`,
         String(product.id),
       );

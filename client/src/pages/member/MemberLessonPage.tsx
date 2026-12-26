@@ -26,6 +26,7 @@ import { Input, Textarea } from '../../components/ui/Input';
 import { PageSkeleton } from '../../components/ui/PageSkeleton';
 import { apiFetch, ApiError, formatDateTimeSp } from '../../lib/api';
 import { uploadFileSmart } from '../../lib/r2Upload';
+import { parseVideoLink } from '../../lib/videoLink';
 import { useToast } from '../../context/ToastContext';
 
 interface LessonDetail {
@@ -61,23 +62,10 @@ interface ExerciseAttachment {
   url: string;
 }
 
-function getVideoEmbedUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (u.hostname.includes('youtube.com') && u.searchParams.get('v')) {
-      return `https://www.youtube.com/embed/${u.searchParams.get('v')}`;
-    }
-    if (u.hostname === 'youtu.be') {
-      return `https://www.youtube.com/embed/${u.pathname.slice(1)}`;
-    }
-    if (u.hostname.includes('vimeo.com')) {
-      const id = u.pathname.split('/').filter(Boolean).pop();
-      return id ? `https://player.vimeo.com/video/${id}` : null;
-    }
-  } catch {
-    return null;
-  }
-  return null;
+interface LessonMaterial {
+  id: string;
+  title: string;
+  url: string;
 }
 
 function formatSecs(sec: number): string {
@@ -131,6 +119,7 @@ export function MemberLessonPage() {
     exerciseNotes: '',
   });
   const [attachments, setAttachments] = useState<ExerciseAttachment[]>([]);
+  const [materials, setMaterials] = useState<LessonMaterial[]>([]);
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -165,12 +154,14 @@ export function MemberLessonPage() {
       lesson: LessonDetail;
       progress: LessonProgress;
       attachments?: ExerciseAttachment[];
+      materials?: LessonMaterial[];
     }>(`/api/member/lessons/${lessonId}`)
       .then((res) => {
         setLesson(res.lesson);
         setProgress(res.progress);
         setNotes(res.progress.exerciseNotes ?? '');
         setAttachments(res.attachments ?? []);
+        setMaterials(res.materials ?? []);
         setCurrentTime(res.progress.lastPositionSeconds ?? 0);
       })
       .catch((err) => {
@@ -433,7 +424,8 @@ export function MemberLessonPage() {
     );
   }
 
-  const embedUrl = lesson.mediaUrl ? getVideoEmbedUrl(lesson.mediaUrl) : null;
+  const video = lesson.mediaUrl ? parseVideoLink(lesson.mediaUrl) : null;
+  const embedUrl = video?.kind === 'iframe' ? video.src : null;
   const savedAudios = attachments.filter((a) => a.kind === 'audio');
   const savedFiles = attachments.filter((a) => a.kind === 'file');
 
@@ -513,6 +505,34 @@ export function MemberLessonPage() {
             Assim que a Camila enviar o vídeo oficial de boas-vindas no painel administrativo, ele
             aparecerá automaticamente aqui.
           </p>
+        </Card>
+      )}
+
+      {/* Files the mentor attached to this lesson */}
+      {materials.length > 0 && (
+        <Card className="space-y-2.5">
+          <p className="flex items-center gap-1.5 text-sm font-semibold text-[#3E0049]">
+            <Paperclip className="h-4 w-4" />
+            Materiais desta aula
+          </p>
+          {materials.map((m) => (
+            <a
+              key={m.id}
+              href={m.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between gap-3 rounded-xl border border-[#E5DCE7] bg-[#FAF8F5] px-3 py-2.5 transition hover:border-[#3E0049]"
+            >
+              <span className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-[#1F1722]">
+                <FileText className="h-4 w-4 shrink-0 text-[#3E0049]" />
+                <span className="truncate">{m.title}</span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#3E0049]">
+                <Download className="h-3.5 w-3.5" />
+                Abrir
+              </span>
+            </a>
+          ))}
         </Card>
       )}
 

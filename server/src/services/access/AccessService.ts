@@ -52,6 +52,8 @@ export async function getMemberActiveEnrollments(
 export interface MemberContentAccess {
   accessibleLessonIds: Set<string>;
   accessibleModuleIds: Set<string>;
+  /** Announced modules: the member sees the title, but no lesson or file is accessible yet. */
+  comingSoonModuleIds: Set<string>;
   giftModuleIds: Set<string>;
   giftLessonIds: Set<string>;
 }
@@ -123,16 +125,19 @@ export async function getMemberContentAccess(
     module_status: string;
     lesson_exclusive_user_id: string | null;
     module_exclusive_user_id: string | null;
+    module_coming_soon: number;
   }>(
     `SELECT l.id, l.module_id, l.status AS lesson_status, m.status AS module_status,
             l.exclusive_user_id AS lesson_exclusive_user_id,
-            m.exclusive_user_id AS module_exclusive_user_id
+            m.exclusive_user_id AS module_exclusive_user_id,
+            m.coming_soon AS module_coming_soon
      FROM lessons l
      JOIN modules m ON m.id = l.module_id`,
   );
 
   const accessibleLessonIds = new Set<string>();
   for (const lesson of lessons) {
+    if (lesson.module_coming_soon === 1) continue;
     if (restrictedLessons.has(lesson.id)) continue;
     if (grantedLessons.has(lesson.id)) {
       accessibleLessonIds.add(lesson.id);
@@ -163,13 +168,19 @@ export async function getMemberContentAccess(
   const allModules = await db.all<{
     id: string;
     status: string;
+    coming_soon: number;
     exclusive_user_id: string | null;
-  }>('SELECT id, status, exclusive_user_id FROM modules');
+  }>('SELECT id, status, coming_soon, exclusive_user_id FROM modules');
 
   const accessibleModuleIds = new Set<string>();
+  const comingSoonModuleIds = new Set<string>();
   for (const mod of allModules) {
     if (restrictedModules.has(mod.id)) continue;
     if (mod.exclusive_user_id && mod.exclusive_user_id !== userId) continue;
+    if (mod.coming_soon === 1) {
+      if (grantedModules.has(mod.id) || productModules.has(mod.id)) comingSoonModuleIds.add(mod.id);
+      continue;
+    }
     if (grantedModules.has(mod.id) || (productModules.has(mod.id) && mod.status === 'published')) {
       accessibleModuleIds.add(mod.id);
     }
@@ -180,7 +191,13 @@ export async function getMemberContentAccess(
     }
   }
 
-  return { accessibleLessonIds, accessibleModuleIds, giftModuleIds, giftLessonIds };
+  return {
+    accessibleLessonIds,
+    accessibleModuleIds,
+    comingSoonModuleIds,
+    giftModuleIds,
+    giftLessonIds,
+  };
 }
 
 export async function canMemberAccessModule(

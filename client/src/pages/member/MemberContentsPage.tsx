@@ -14,6 +14,7 @@ import {
   Paperclip,
   PenLine,
   PlayCircle,
+  Lock,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -47,6 +48,7 @@ interface ModuleItem {
   description: string;
   coverImageUrl: string | null;
   categoryName: string | null;
+  comingSoon?: boolean;
   isGift?: boolean;
   giftLessonsCount?: number;
   totalLessons: number;
@@ -66,13 +68,37 @@ const TYPE_META: Record<LessonItem['contentType'], { label: string; icon: React.
   exercise: { label: 'Exercício', icon: PenLine },
 };
 
+/** Announced module: shows what is coming, with nothing to open yet. */
+function ComingSoonModuleCard({ module: mod }: { module: ModuleItem }) {
+  return (
+    <Card padding="none" className="overflow-hidden border-dashed bg-[#FBF9FC]">
+      {mod.coverImageUrl && (
+        <img src={mod.coverImageUrl} alt={mod.title} className="h-36 w-full object-cover opacity-60" />
+      )}
+      <div className="p-4">
+        <Badge tone="gold">
+          <Lock className="h-3 w-3" />
+          Em breve
+        </Badge>
+        <h2 className="mt-2.5 font-display text-2xl font-semibold leading-snug text-[#3E0049]">
+          {mod.title}
+        </h2>
+        {mod.description && (
+          <p className="mt-1.5 text-[13px] leading-relaxed text-[#433946] sm:text-sm">{mod.description}</p>
+        )}
+        <p className="mt-3 text-xs font-semibold text-[#945D06]">Liberação em breve</p>
+      </div>
+    </Card>
+  );
+}
+
 export function MemberContentsPage() {
   const [searchParams] = useSearchParams();
   const initialModule = searchParams.get('modulo');
   const [modules, setModules] = usePageState<ModuleItem[]>('member/contents', 'modules', []);
   const [summary, setSummary] = usePageState('member/contents', 'summary', { totalLessons: 0, completedLessons: 0, overallProgressPercent: 0 });
   const [expandedId, setExpandedId] = useState<string | null>(
-    initialModule ?? modules[0]?.id ?? null,
+    initialModule ?? modules.find((m) => !m.comingSoon)?.id ?? null,
   );
   const [loading, setLoading] = usePageLoading('member/contents');
 
@@ -81,8 +107,9 @@ export function MemberContentsPage() {
       .then((res) => {
         setModules(res.modules);
         setSummary(res.summary);
-        if (!initialModule && res.modules[0]) {
-          setExpandedId((cur) => cur ?? res.modules[0].id);
+        const firstOpen = res.modules.find((m) => !m.comingSoon);
+        if (!initialModule && firstOpen) {
+          setExpandedId((cur) => cur ?? firstOpen.id);
         }
       })
       .finally(() => setLoading(false));
@@ -127,6 +154,7 @@ export function MemberContentsPage() {
       ) : (
         <div className="space-y-4">
           {modules.map((mod) => {
+            if (mod.comingSoon) return <ComingSoonModuleCard key={mod.id} module={mod} />;
             const isExpanded = expandedId === mod.id;
             return (
               <Card key={mod.id} padding="none" className="overflow-hidden">

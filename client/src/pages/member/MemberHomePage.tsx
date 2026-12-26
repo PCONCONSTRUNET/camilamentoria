@@ -13,6 +13,7 @@ import {
   Play,
   Sparkles,
   Star,
+  Lock,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -65,6 +66,7 @@ interface HomeData {
     title: string;
     description: string;
     coverImageUrl: string | null;
+    comingSoon?: boolean;
     isGift?: boolean;
     giftLessonsCount?: number;
     totalLessons: number;
@@ -503,6 +505,12 @@ export function MemberHomePage() {
                             <BookOpen className="h-3 w-3" />
                             Módulo {String(idx + 1).padStart(2, '0')}
                           </span>
+                          {mod.comingSoon && (
+                            <Badge tone="gold" className="text-[10px] px-2 py-0">
+                              <Lock className="h-3 w-3" />
+                              Em breve
+                            </Badge>
+                          )}
                           {mod.isGift ? (
                             <Badge tone="gold" className="text-[10px] px-2 py-0">
                               <Gift className="h-3 w-3" />
@@ -526,6 +534,11 @@ export function MemberHomePage() {
                         </p>
                       )}
                     </div>
+                    {mod.comingSoon ? (
+                      <p className="mt-3.5 border-t border-[#F2ECE5] pt-2.5 text-xs font-semibold text-[#945D06]">
+                        Liberação em breve
+                      </p>
+                    ) : (
                     <div className="mt-3.5 pt-2.5 border-t border-[#F2ECE5]">
                       <div className="flex items-center justify-between text-xs text-[#433946]">
                         <span>
@@ -542,6 +555,7 @@ export function MemberHomePage() {
                         />
                       </div>
                     </div>
+                    )}
                   </div>
                 </Card>
               </Link>

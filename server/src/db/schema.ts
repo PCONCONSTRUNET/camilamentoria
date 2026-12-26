@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS modules (
   description TEXT DEFAULT '',
   cover_image_url TEXT,
   status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'published')),
+  coming_soon INTEGER NOT NULL DEFAULT 0,
   exclusive_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -611,6 +612,7 @@ CREATE INDEX IF NOT EXISTS idx_action_plan_user ON action_plan_items(user_id, cr
 CREATE TABLE IF NOT EXISTS module_attachments (
   id TEXT PRIMARY KEY,
   module_id TEXT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+  lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   storage_filename TEXT NOT NULL,
   mime_type TEXT NOT NULL,
@@ -761,8 +763,20 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     }
 
     const moduleCols = (await db.all<{ name: string }>('PRAGMA table_info(modules)')).map((c) => c.name);
+    if (!moduleCols.includes('coming_soon')) {
+      await db.exec('ALTER TABLE modules ADD COLUMN coming_soon INTEGER NOT NULL DEFAULT 0');
+    }
     if (!moduleCols.includes('exclusive_user_id')) {
       await db.exec('ALTER TABLE modules ADD COLUMN exclusive_user_id TEXT');
+    }
+
+    const attachmentCols = (
+      await db.all<{ name: string }>('PRAGMA table_info(module_attachments)')
+    ).map((c) => c.name);
+    if (!attachmentCols.includes('lesson_id')) {
+      await db.exec(
+        'ALTER TABLE module_attachments ADD COLUMN lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE',
+      );
     }
 
     const lessonCols = (await db.all<{ name: string }>('PRAGMA table_info(lessons)')).map((c) => c.name);
@@ -879,8 +893,12 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     await db.exec(
       `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS card_fee_rates_json TEXT NOT NULL DEFAULT '{"1":4.98,"2":8.36,"3":10.05,"4":11.74,"5":13.43,"6":15.12}'`,
     );
+    await db.exec('ALTER TABLE modules ADD COLUMN IF NOT EXISTS coming_soon INTEGER NOT NULL DEFAULT 0');
     await db.exec('ALTER TABLE modules ADD COLUMN IF NOT EXISTS exclusive_user_id TEXT');
     await db.exec('ALTER TABLE lessons ADD COLUMN IF NOT EXISTS exclusive_user_id TEXT');
+    await db.exec(
+      'ALTER TABLE module_attachments ADD COLUMN IF NOT EXISTS lesson_id TEXT REFERENCES lessons(id) ON DELETE CASCADE',
+    );
     await db.exec(
       'ALTER TABLE user_content_overrides ADD COLUMN IF NOT EXISTS is_gift INTEGER NOT NULL DEFAULT 0',
     );

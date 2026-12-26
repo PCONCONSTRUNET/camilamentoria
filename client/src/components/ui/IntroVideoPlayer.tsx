@@ -1,37 +1,10 @@
 import React from 'react';
 import { Play } from 'lucide-react';
+import { parseVideoLink } from '../../lib/videoLink';
 
 interface IntroVideoPlayerProps {
   url: string;
   title?: string;
-}
-
-function getEmbedUrl(raw: string): { kind: 'iframe' | 'video'; src: string } | null {
-  const url = raw.trim();
-  if (!url) return null;
-
-  // YouTube (watch, youtu.be, shorts, embed)
-  const ytMatch = url.match(
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/,
-  );
-  if (ytMatch?.[1]) {
-    return {
-      kind: 'iframe',
-      src: `https://www.youtube.com/embed/${ytMatch[1]}?rel=0`,
-    };
-  }
-
-  // Vimeo
-  const vimeoMatch = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-  if (vimeoMatch?.[1]) {
-    return {
-      kind: 'iframe',
-      src: `https://player.vimeo.com/video/${vimeoMatch[1]}`,
-    };
-  }
-
-  // Uploaded (/uploads/public/...) or direct video URL
-  return { kind: 'video', src: url };
 }
 
 /**
@@ -39,7 +12,7 @@ function getEmbedUrl(raw: string): { kind: 'iframe' | 'video'; src: string } | n
  * and Admin Settings preview (supports YouTube, Vimeo, and uploaded MP4/WebM).
  */
 export function IntroVideoPlayer({ url, title }: IntroVideoPlayerProps) {
-  const parsed = getEmbedUrl(url);
+  const parsed = parseVideoLink(url);
 
   if (!parsed) {
     return (

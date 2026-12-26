@@ -3343,3 +3343,91 @@ test('Admin can delete a paid gateway payment, a subscription and clear notifica
     await db.close();
   }
 });
+
+test('Coming-soon module shows its title to members but keeps lessons and files locked until released', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const headers = { 'Content-Type': 'application/json', Cookie: admin.cookie };
+    const send = async (method: string, path: string, body: unknown) => {
+      const res = await fetch(`${baseUrl}/api/admin${path}`, { method, headers, body: JSON.stringify(body) });
+      assert.ok(res.ok, `${method} ${path} -> ${res.status}`);
+      return (await res.json()) as { id: string; attachment?: { url: string } };
+    };
+    const productIds = (await db.all<{ id: string }>("SELECT id FROM products WHERE id != 'custom-link-avulso'")).map((p) => p.id);
+    const base = { title: 'Módulo 3 — Avançado', productIds };
+    const { id } = await send('POST', '/modules', { ...base, status: 'draft', comingSoon: true });
+    const lesson = await send('POST', '/lessons', {
+      moduleId: id, title: 'Aula por link', contentType: 'video', mediaUrl: 'https://youtu.be/dQw4w9WgXcQ', status: 'published',
+    });
+    const file = await send('POST', `/modules/${id}/attachments`, {
+      title: 'Apostila', storageFilename: 'x.pdf', mimeType: 'application/pdf',
+    });
+
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const get = (path: string) => fetch(`${baseUrl}${path}`, { headers: { Cookie: mariana.cookie } });
+    const seen = async () => {
+      const data = (await (await get('/api/member/contents')).json()) as {
+        modules: Array<{ id: string; comingSoon: boolean; lessons: unknown[]; attachments: unknown[] }>;
+        summary: { totalLessons: number };
+      };
+      return { mod: data.modules.find((m) => m.id === id), total: data.summary.totalLessons };
+    };
+
+    const before = await seen();
+    assert.equal(before.mod?.comingSoon, true);
+    assert.deepEqual([before.mod?.lessons.length, before.mod?.attachments.length], [0, 0]);
+    assert.equal((await get(`/api/member/lessons/${lesson.id}`)).status, 403);
+    assert.equal((await get(file.attachment!.url)).status, 403);
+
+    await send('PUT', `/modules/${id}`, { ...base, status: 'published', comingSoon: false });
+    const after = await seen();
+    assert.equal(after.mod?.comingSoon, false);
+    assert.equal(after.mod?.lessons.length, 1);
+    assert.equal(after.total, before.total + 1);
+    const opened = (await (await get(`/api/member/lessons/${lesson.id}`)).json()) as { lesson: { mediaUrl: string } };
+    assert.equal(opened.lesson.mediaUrl, 'https://youtu.be/dQw4w9WgXcQ');
+  } finally {
+    server.close();
+    await db.close();
+  }
+});
+
+test('Documents attached to a lesson show inside it, not in the module files, and respect access', async () => {
+  const { db, server, baseUrl } = await startTestServer();
+  try {
+    const admin = await loginAs(baseUrl, env.adminEmail, env.adminInitialPassword, 'admin');
+    const headers = { 'Content-Type': 'application/json', Cookie: admin.cookie };
+    const lesson = await db.get<{ id: string; module_id: string }>(
+      "SELECT l.id, l.module_id FROM lessons l JOIN modules m ON m.id = l.module_id WHERE l.status = 'published' ORDER BY m.sort_order LIMIT 1",
+    );
+    const attach = (lessonId: string) =>
+      fetch(`${baseUrl}/api/admin/modules/${lesson!.module_id}/attachments`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'Guia.pdf', storageFilename: 'g.pdf', mimeType: 'application/pdf', lessonId }),
+      });
+    assert.equal((await attach('outra-aula')).status, 404);
+    assert.equal((await attach(lesson!.id)).status, 201);
+
+    const mariana = await loginAs(baseUrl, 'mariana@exemplo.com', 'Mentoria@2026', 'member');
+    const beatriz = await loginAs(baseUrl, 'beatriz@exemplo.com', 'Mentoria@2026', 'member');
+    const get = (path: string, cookie: string) => fetch(`${baseUrl}${path}`, { headers: { Cookie: cookie } });
+    const opened = (await (await get(`/api/member/lessons/${lesson!.id}`, mariana.cookie)).json()) as {
+      materials: Array<{ title: string; url: string }>;
+    };
+    assert.deepEqual(opened.materials.map((m) => m.title), ['Guia.pdf']);
+    assert.notEqual((await get(opened.materials[0].url, mariana.cookie)).status, 403);
+    assert.equal((await get(opened.materials[0].url, beatriz.cookie)).status, 403);
+    const contents = (await (await get('/api/member/contents', mariana.cookie)).json()) as {
+      modules: Array<{ attachments: unknown[] }>;
+    };
+    assert.ok(contents.modules.every((m) => m.attachments.length === 0));
+
+    await fetch(`${baseUrl}/api/admin/lessons/${lesson!.id}`, { method: 'DELETE', headers });
+    assert.equal((await db.all('SELECT id FROM module_attachments')).length, 0);
+  } finally {
+    server.close();
+    await db.close();
+  }
+});

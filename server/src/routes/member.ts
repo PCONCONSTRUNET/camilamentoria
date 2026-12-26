@@ -206,9 +206,18 @@ export function createMemberRouter(getDb: () => DbClient): Router {
   }
 
   async function getAccessibleModulesData(db: DbClient, userId: string) {
-    const { accessibleLessonIds, accessibleModuleIds, giftModuleIds, giftLessonIds } =
-      await getMemberContentAccess(db, userId);
-    if (accessibleLessonIds.size === 0 && accessibleModuleIds.size === 0) {
+    const {
+      accessibleLessonIds,
+      accessibleModuleIds,
+      comingSoonModuleIds,
+      giftModuleIds,
+      giftLessonIds,
+    } = await getMemberContentAccess(db, userId);
+    if (
+      accessibleLessonIds.size === 0 &&
+      accessibleModuleIds.size === 0 &&
+      comingSoonModuleIds.size === 0
+    ) {
       return [];
     }
 
@@ -263,6 +272,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
       }>(
         `SELECT id, module_id, title, mime_type, file_size_bytes, created_at
          FROM module_attachments
+         WHERE lesson_id IS NULL
          ORDER BY created_at ASC`,
       ),
     ]);
@@ -301,7 +311,8 @@ export function createMemberRouter(getDb: () => DbClient): Router {
             }))
         : [];
 
-      if (modLessons.length === 0 && modAttachments.length === 0) continue;
+      const comingSoon = comingSoonModuleIds.has(mod.id);
+      if (!comingSoon && modLessons.length === 0 && modAttachments.length === 0) continue;
       const completedCount = modLessons.filter((l) => l.completed).length;
       const giftLessonsCount = modLessons.filter((l) => l.isGift).length;
 
@@ -311,6 +322,7 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         description: mod.description,
         coverImageUrl: mod.cover_image_url,
         categoryName: mod.category_name,
+        comingSoon,
         isGift: isModGift,
         giftLessonsCount,
         totalLessons: modLessons.length,
@@ -545,6 +557,17 @@ export function createMemberRouter(getDb: () => DbClient): Router {
         lessonId,
       );
 
+      const materials = await db.all<{
+        id: string;
+        title: string;
+        mime_type: string;
+        file_size_bytes: number;
+      }>(
+        `SELECT id, title, mime_type, file_size_bytes
+         FROM module_attachments WHERE lesson_id = ? ORDER BY created_at ASC`,
+        lessonId,
+      );
+
       let secureMediaUrl = lesson.storage_filename
         ? `/api/media/lessons/${lesson.id}`
         : (lesson.media_url as string) || null;
@@ -590,6 +613,13 @@ export function createMemberRouter(getDb: () => DbClient): Router {
           lastPositionSeconds: progress?.last_position_seconds ?? 0,
           exerciseNotes: progress?.exercise_notes ?? '',
         },
+        materials: materials.map((m) => ({
+          id: m.id,
+          title: m.title,
+          mimeType: m.mime_type,
+          fileSizeBytes: Number(m.file_size_bytes ?? 0),
+          url: `/api/media/module-attachments/${m.id}`,
+        })),
         attachments: attachments.map((att) => ({
           id: att.id,
           kind: att.kind,
