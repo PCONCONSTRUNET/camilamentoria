@@ -319,10 +319,12 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
         cause?: Array<{ description?: string }>;
       };
       const detail = errBody.cause?.[0]?.description || errBody.message;
+      // The gateway's English detail is for diagnosis; the customer gets something to act on
+      console.error('[MP CARD] Cobrança não criada', res.status, detail);
       throw new Error(
-        detail
-          ? `Pagamento recusado pelo Mercado Pago: ${detail}`
-          : `Erro ao processar cartão no Mercado Pago (${res.status}).`,
+        res.status >= 500
+          ? 'O Mercado Pago está instável no momento. Aguarde um instante e tente de novo, ou pague com Pix.'
+          : 'O Mercado Pago não aceitou os dados deste cartão. Confira número, validade, CVV e CPF do titular, ou pague com Pix.',
       );
     }
 

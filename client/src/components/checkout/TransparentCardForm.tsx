@@ -6,6 +6,7 @@ import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { apiFetch, ApiError, formatCpfMask, formatCurrencyBrl, isValidCpf } from '../../lib/api';
+import { brandFromMethodId, guessCardBrand, type CardBrand } from '../../lib/cardBrand';
 import { describeCardRefusal } from '../../lib/cardErrors';
 import {
   calculateCardInstallmentOption,
@@ -18,7 +19,7 @@ import {
 
 interface MercadoPagoSdkInstance {
   getPaymentMethods: (args: { bin: string }) => Promise<{
-    results?: Array<{ id: string; issuer?: { id?: string | number } }>;
+    results?: Array<{ id: string; payment_type_id?: string }>;
   }>;
   createCardToken: (args: {
     cardNumber: string;
@@ -36,6 +37,17 @@ declare global {
     MP_DEVICE_SESSION_ID?: string;
     MercadoPago?: new (publicKey: string, options?: { locale?: string }) => MercadoPagoSdkInstance;
   }
+}
+
+/** Looks up the card's payment method, preferring credit when the BIN also works as debit. */
+async function findCardMethodId(mp: MercadoPagoSdkInstance, digits: string): Promise<string | null> {
+  for (const length of [8, 6]) {
+    const res = await mp.getPaymentMethods({ bin: digits.slice(0, length) }).catch(() => null);
+    const results = res?.results ?? [];
+    const method = results.find((m) => m.payment_type_id === 'credit_card') ?? results[0];
+    if (method?.id) return method.id;
+  }
+  return null;
 }
 
 interface TransparentCardFormProps {
@@ -97,6 +109,7 @@ export function TransparentCardForm({
   const [holderName, setHolderName] = useState(defaultHolderName);
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
+  const [confirmed, setConfirmed] = useState<{ bin: string; brand: CardBrand | null } | null>(null);
   const [holderCpf, setHolderCpf] = useState(formatCpfMask(defaultCpf));
   const [installments, setInstallments] = useState(clampedInitial);
   const [installmentsSheetOpen, setInstallmentsSheetOpen] = useState(false);
@@ -140,6 +153,25 @@ export function TransparentCardForm({
     document.head.appendChild(script);
   }, []);
 
+  const cardDigits = cardNumber.replace(/\D/g, '');
+  const bin = cardDigits.length >= 8 ? cardDigits.slice(0, 8) : '';
+  const brand = (confirmed && confirmed.bin === bin ? confirmed.brand : null) ?? guessCardBrand(cardDigits);
+
+  useEffect(() => {
+    if (!bin || !sdkReady || !window.MercadoPago) return;
+    let active = true;
+    findCardMethodId(new window.MercadoPago(publicKey, { locale: 'pt-BR' }), bin)
+      .then((id) => {
+        if (active && id) setConfirmed({ bin, brand: brandFromMethodId(id) });
+      })
+      .catch(() => {
+        // The local guess stays on screen; payment looks the brand up again
+      });
+    return () => {
+      active = false;
+    };
+  }, [bin, sdkReady, publicKey]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -173,10 +205,8 @@ export function TransparentCardForm({
     setProcessing(true);
     try {
       const mp = new window.MercadoPago(publicKey, { locale: 'pt-BR' });
-      const bin = rawCard.slice(0, 6);
-      const pmRes = await mp.getPaymentMethods({ bin });
-      const pm = pmRes.results?.[0];
-      if (!pm?.id) {
+      const methodId = await findCardMethodId(mp, rawCard);
+      if (!methodId) {
         throw new Error('Não foi possível identificar a bandeira do cartão. Confira os dígitos.');
       }
 
@@ -200,8 +230,9 @@ export function TransparentCardForm({
         body: JSON.stringify({
           paymentId,
           token: tokenRes.id,
-          paymentMethodId: pm.id,
-          issuerId: pm.issuer?.id ? String(pm.issuer.id) : undefined,
+          // The issuer is left out on purpose: Mercado Pago derives it from the card token, while the
+          // one listed for the BIN may belong to another bank and gets the payment rejected
+          paymentMethodId: methodId,
           installments: selectedQuote.installments,
           payerEmail: defaultEmail || undefined,
           payerCpf: cleanCpf,
@@ -268,15 +299,25 @@ export function TransparentCardForm({
         </button>
       </div>
 
-      <Input
-        label="Número do cartão"
-        inputMode="numeric"
-        autoComplete="cc-number"
-        placeholder="0000 0000 0000 0000"
-        value={cardNumber}
-        onChange={(e) => setCardNumber(formatCardNumberInput(e.target.value))}
-        required
-      />
+      <div className="relative">
+        <Input
+          label="Número do cartão"
+          inputMode="numeric"
+          autoComplete="cc-number"
+          placeholder="0000 0000 0000 0000"
+          value={cardNumber}
+          onChange={(e) => setCardNumber(formatCardNumberInput(e.target.value))}
+          required
+        />
+        {brand && (
+          <span
+            aria-live="polite"
+            className={`absolute right-0 top-0 rounded-md px-2 py-0.5 text-[11px] font-bold ${brand.className}`}
+          >
+            {brand.label}
+          </span>
+        )}
+      </div>
 
       <Input
         label="Nome impresso no cartão"
