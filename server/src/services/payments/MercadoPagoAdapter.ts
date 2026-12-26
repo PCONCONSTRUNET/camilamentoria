@@ -354,7 +354,9 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
         res.status >= 500
           ? 'O Mercado Pago está instável no momento. Aguarde um instante e tente de novo, ou pague com Pix.'
           : /\b(10102|10111):/.test(detail)
-            ? 'O Mercado Pago não aceita este cartão para compras no crédito. Use outro cartão de crédito ou pague com Pix.'
+            ? input.debit
+              ? 'O Mercado Pago não aceita este cartão no débito online. Pague com Pix ou use um cartão de crédito.'
+              : 'O Mercado Pago não aceita este cartão para compras no crédito. Use outro cartão de crédito ou pague com Pix.'
             : 'O Mercado Pago não aceitou este cartão. Confira número, validade, CVV e CPF do titular, use outro cartão ou pague com Pix.',
         detail,
       );
@@ -382,6 +384,24 @@ export class MercadoPagoAdapter implements PaymentGatewayAdapter {
       cardLast4: data.card?.last_four_digits,
       cardBrand: data.payment_method_id ?? input.paymentMethodId,
     };
+  }
+
+  /** Debit cards active for this seller account; the list differs from account to account. */
+  async listActiveDebitMethods(): Promise<Array<{ id: string; name: string }>> {
+    if (!env.mercadoPagoAccessToken) return [];
+    const res = await fetch('https://api.mercadopago.com/v1/payment_methods', {
+      headers: { Authorization: `Bearer ${env.mercadoPagoAccessToken}` },
+    });
+    if (!res.ok) throw new Error(`Falha ao listar meios de pagamento (${res.status}).`);
+    const methods = (await res.json()) as Array<{
+      id: string;
+      name: string;
+      status?: string;
+      payment_type_id?: string;
+    }>;
+    return methods
+      .filter((m) => m.payment_type_id === 'debit_card' && m.status === 'active')
+      .map((m) => ({ id: m.id, name: m.name }));
   }
 
   /** Returns null when the payment does not exist; throws when Mercado Pago could not be consulted. */

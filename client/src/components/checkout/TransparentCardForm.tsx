@@ -57,15 +57,17 @@ declare global {
 async function findCardMethod(
   mp: MercadoPagoSdkInstance,
   digits: string,
-  debit = false,
+  /** Debit methods active in the seller account; omitted for credit. */
+  debitIds?: string[],
 ): Promise<CardMethod | null> {
   for (const length of [8, 6]) {
     const res = await mp.getPaymentMethods({ bin: digits.slice(0, length) }).catch(() => null);
     const results = res?.results ?? [];
-    if (debit) {
-      const found = results.find((m) => m.payment_type_id === 'debit_card');
+    if (debitIds) {
+      const found = results.find((m) => debitIds.includes(m.id));
       if (found) return found;
-      if (results.some((m) => m.id === 'elo')) return { id: 'debelo', payment_type_id: 'debit_card' };
+      if (debitIds.includes('debelo') && results.some((m) => m.id === 'elo'))
+        return { id: 'debelo', payment_type_id: 'debit_card' };
       continue;
     }
     const method = results.find((m) => m.payment_type_id === 'credit_card') ?? results[0];
@@ -147,6 +149,16 @@ export function TransparentCardForm({
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
   const [debit, setDebit] = useState(false);
+  const [debitMethods, setDebitMethods] = useState<Array<{ id: string; name: string }>>([]);
+  const debitNames = debitMethods.map((m) => m.name).join(', ');
+
+  useEffect(() => {
+    apiFetch<{ methods: Array<{ id: string; name: string }> }>('/api/checkout/debit-methods')
+      .then((res) => setDebitMethods(res.methods))
+      .catch(() => {
+        // Without the list, debit is not offered
+      });
+  }, []);
   const [challenge, setChallenge] = useState<BankChallengeInfo | null>(null);
   const [confirmed, setConfirmed] = useState<{ bin: string; brand: CardBrand | null } | null>(null);
   const [holderCpf, setHolderCpf] = useState(formatCpfMask(defaultCpf));
@@ -273,9 +285,15 @@ export function TransparentCardForm({
     setProcessing(true);
     try {
       const mp = new window.MercadoPago(publicKey, { locale: 'pt-BR' });
-      const method = await findCardMethod(mp, rawCard, debit);
+      const method = await findCardMethod(
+        mp,
+        rawCard,
+        debit ? debitMethods.map((m) => m.id) : undefined,
+      );
       if (!method && debit) {
-        throw new Error('No débito online, o Mercado Pago só aceita Elo e o cartão virtual da Caixa. Escolha Crédito ou pague com Pix.');
+        throw new Error(
+          `Este cartão não é aceito no débito online (somente ${debitNames}). Escolha Crédito ou pague com Pix.`,
+        );
       }
       if (!method) {
         throw new Error('Não foi possível identificar a bandeira do cartão. Confira os dígitos.');
@@ -347,10 +365,11 @@ export function TransparentCardForm({
         </span>
       </div>
 
+      {debitMethods.length > 0 && (
       <div role="radiogroup" aria-label="Função do cartão" className="grid grid-cols-2 gap-2">
         {[
           { value: false, label: 'Crédito', hint: `Em até ${effectiveConfig.maxInstallments}x` },
-          { value: true, label: 'Débito', hint: 'À vista • Elo ou Caixa virtual' },
+          { value: true, label: 'Débito', hint: `À vista • ${debitNames}` },
         ].map((option) => (
           <button
             key={option.label}
@@ -372,6 +391,7 @@ export function TransparentCardForm({
           </button>
         ))}
       </div>
+      )}
 
       <div className={debit ? 'hidden' : 'space-y-1'}>
         <label className="block text-sm font-medium text-[#1F1722]">

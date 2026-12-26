@@ -553,6 +553,26 @@ export function createCheckoutRouter(getDb: () => DbClient): Router {
     }
   });
 
+  let debitCache: { until: number; methods: Array<{ id: string; name: string }> } | null = null;
+
+  router.get('/debit-methods', async (_req, res) => {
+    if (!debitCache || debitCache.until < Date.now()) {
+      try {
+        await ensureFreshMercadoPagoToken(getDb()).catch(() => null);
+        const mpAdapter = getGatewayAdapter('mercadopago') as MercadoPagoAdapter;
+        debitCache = {
+          until: Date.now() + 10 * 60_000,
+          methods: await mpAdapter.listActiveDebitMethods(),
+        };
+      } catch (err) {
+        console.error('[MP CARD] Débito indisponível', err);
+        res.json({ methods: [] }); // Debit simply is not offered
+        return;
+      }
+    }
+    res.json({ methods: debitCache.methods });
+  });
+
   const transparentCardSchema = z.object({
     paymentId: z.string().min(1),
     token: z.string().min(8, 'Token do cartão inválido.'),

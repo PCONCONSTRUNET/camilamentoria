@@ -3660,6 +3660,13 @@ test('Debit card: single payment with bank confirmation, released when the confi
         { status: 201 },
       );
     }
+    if (u.endsWith('/v1/payment_methods')) {
+      return Response.json([
+        { id: 'visa', name: 'Visa', status: 'active', payment_type_id: 'credit_card' },
+        { id: 'debelo', name: 'Elo Débito', status: 'active', payment_type_id: 'debit_card' },
+        { id: 'debvisa', name: 'Visa Débito', status: 'testing', payment_type_id: 'debit_card' },
+      ]);
+    }
     if (u.includes('/search')) return Response.json({ results: [] });
     return Response.json({ id: nextId, status: mpStatus, external_reference: sent?.external_reference });
   }) as typeof fetch;
@@ -3677,6 +3684,8 @@ test('Debit card: single payment with bank confirmation, released when the confi
     const pay = (installments: number) =>
       post('/mercadopago-card', { paymentId: payment.id, token: 'tok-abcdefgh', paymentMethodId: 'debelo', debit: true, installments });
 
+    const debit = await prevFetch(`${baseUrl}/api/checkout/debit-methods`);
+    assert.deepEqual(await debit.json(), { methods: [{ id: 'debelo', name: 'Elo Débito' }] });
     assert.equal((await pay(2)).code, 400);
     const started = await pay(1);
     assert.deepEqual(started.body.challenge, { url: 'https://banco.example/acs', creq: 'abc' });
